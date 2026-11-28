@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {snapshot,preferences,groups,members,delay,state,nodeLabel,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,resolvedNode,members,delay,state,nodeLabel,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
 
 const raw={mode:'rule',testUrl:'https://example.test/default',subs:[],proxies:{
   GLOBAL:{type:'Selector',all:['Auto','Main','A','DIRECT','REJECT'],now:'Main'},
@@ -16,6 +16,31 @@ test('a PPsub selector with failover keeps manual switching and manual test beha
   assert.equal(lockable(data.proxies.Main),false);
   assert.deepEqual(members(data,'Main'),['A','B','C']);
   assert.equal(testUrl(data,'Main',preferences({})),raw.testUrl);
+});
+
+test('tier order, mixed pools, explicit collapse and single-level defaults',()=>{
+  const data=snapshot({mode:'rule',proxies:{...raw.proxies,
+    GLOBAL:{all:['Mixed','Policy','Builtins','Auto']},Policy:{all:['Auto','DIRECT'],now:'Auto'},
+    Builtins:{all:['DIRECT','REJECT-DROP']},Mixed:{type:'Selector',all:['Auto','A']},Empty:{all:[]},Missing:{all:['absent']}}});
+  const tiers=classifyGroups(data);
+  assert.deepEqual(tiers.policyGroups,['Policy','Builtins']);
+  assert.deepEqual(tiers.nodeGroups,['Mixed','Auto','Main','Hidden']);
+  assert.equal(tiers.hasTiers,true);
+  const prefs=preferences({viewMode:'invalid',accordion:'true'});
+  assert.equal(prefs.viewMode,'tiered');assert.equal(prefs.accordion,false);
+  assert.equal(groupOpen(data,'Mixed',tiers,prefs),false);
+  assert.equal(groupOpen(data,'Policy',tiers,prefs),true);
+  assert.equal(groupOpen(data,'Mixed',tiers,preferences({gcollapse:{Mixed:false}})),true);
+  assert.equal(groupOpen(data,'Mixed',tiers,preferences({viewMode:'original'})),true);
+  assert.equal(classifyGroups(snapshot(raw)).hasTiers,false);
+  assert.equal(classifyGroups(snapshot({proxies:{Main:{all:['DIRECT']}}})).hasTiers,false);
+});
+test('resolved delay belongs to the final member and its parent; cycles have no landing node',()=>{
+  const data=snapshot({proxies:{...raw.proxies,Policy:{all:['Auto'],now:'Auto'}}});
+  data.proxies.Auto.now='A';
+  assert.deepEqual(resolvedNode(data,'Policy'),{chain:['Auto','A'],leaf:'A',latency:51});
+  data.proxies.Auto.now='Policy';
+  assert.deepEqual(resolvedNode(data,'Policy'),{chain:['Auto'],leaf:null,latency:null});
 });
 
 test('legacy usage rows never become switchable candidates and snapshot order follows GLOBAL',()=>{

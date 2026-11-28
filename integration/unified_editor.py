@@ -180,16 +180,20 @@ def candidate(admin, body, preview=None):
             value.pop('exported_at', None)
         return value
 
-    options = {'ppsub_update': raw if stable(old) != stable(submitted) else None}
+    runtime = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+    comparison = old if old is not None else json.loads(runtime.read_bytes()) if runtime.is_file() else None
+    schedule_only = bool(patch.get('ini')) and stable(comparison) == stable(submitted)
+    options = {'ppsub_update': raw if stable(old) != stable(submitted) and not schedule_only else None,
+               'native_reload': True}
     if preview is not None:
-        runtime = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
-        comparison = old if old is not None else json.loads(runtime.read_bytes()) if runtime.is_file() else None
         preview['summary'] = native_summary(comparison, submitted)
         preview['source'] = source_details(layout, load_settings(layout)['ini'], native=True)
-        preview['source']['materializes_native'] = old is None
+        preview['source']['materializes_native'] = old is None and options['ppsub_update'] is not None
     # Saving a remote PPsub materializes it as the local authoritative source.
     patch = deepcopy(patch)
-    patch.setdefault('ini', {}).update(mode='suburl', suburl='ppsub@http://127.0.0.1/ppsub.json', fast_node='no')
+    local_url = 'ppsub@http://127.0.0.1/ppsub.json'
+    if options['ppsub_update'] is not None and (old is None or load_settings(layout)['ini']['suburl'] != local_url):
+        patch.setdefault('ini', {}).update(mode='suburl', suburl=local_url, fast_node='no')
 
     def verify():
         if not admin.core.request('/sniffbox/info').get('ppsub'):

@@ -31,6 +31,7 @@ export function snapshot(value){
 export function preferences(value){
   const raw=record(value),sort=sorts.some(([key])=>key===raw.sort)?raw.sort:'natural';
   return {...raw,sort,hideUnavail:raw.hideUnavail===true,hideInfoNodes:raw.hideInfoNodes===true,autoClose:raw.autoClose===true,optimize:raw.optimize!==false,showUdp:raw.showUdp===true,
+    viewMode:['tiered','policy','nodes','original'].includes(raw.viewMode)?raw.viewMode:'tiered',accordion:raw.accordion===true,
     curve:typeof raw.curve==='number'&&Number.isFinite(raw.curve)?Math.max(0,Math.min(100,raw.curve)):100,
     hiddenNames:[...new Set(strings(raw.hiddenNames).filter(name=>name.trim()))],hiddenKeywords:[...new Set(strings(raw.hiddenKeywords).map(word=>word.normalize('NFKC').trim().toLowerCase()).filter(Boolean))],
     testUrl:typeof raw.testUrl==='string'?raw.testUrl:'',gsort:Object.assign(Object.create(null),record(raw.gsort)),gcollapse:Object.assign(Object.create(null),record(raw.gcollapse))};
@@ -40,6 +41,41 @@ export function groups(data,globalOnly=true){
   const ordered=[...new Set([...(data.proxies.GLOBAL?.all||[]).filter(name=>names.includes(name)),...names])];
   if(isGroup(data.proxies.GLOBAL))ordered.push('GLOBAL');
   return globalOnly&&data.mode==='global'?ordered.filter(name=>name==='GLOBAL'):ordered;
+}
+export function classifyGroups(data){
+  const policyGroups=[],nodeGroups=[];
+  for(const name of groups(data,false)){
+    if(name==='GLOBAL')continue;
+    const all=data.proxies[name].all;
+    const subgroup=key=>isGroup(data.proxies[key]);
+    const builtin=key=>key==='DIRECT'||rejected(key);
+    if(all.length&&all.every(key=>key!==name&&(subgroup(key)||builtin(key))))policyGroups.push(name);
+    else if(all.some(key=>Object.hasOwn(data.proxies,key)&&!subgroup(key)&&!builtin(key)))nodeGroups.push(name);
+  }
+  return {policyGroups,nodeGroups,hasTiers:policyGroups.length>0&&nodeGroups.length>0};
+}
+export function groupOpen(data,name,tiers,prefs){
+  if(Object.hasOwn(prefs.gcollapse,name)&&typeof prefs.gcollapse[name]==='boolean')return !prefs.gcollapse[name];
+  if(name==='GLOBAL')return data.mode==='global';
+  if(tiers.hasTiers&&prefs.viewMode!=='original'){
+    if(tiers.policyGroups.includes(name))return true;
+    if(tiers.nodeGroups.includes(name))return false;
+  }
+  return data.proxies[name]?.type==='Selector';
+}
+export function proxyChain(proxies,start){
+  const chain=[],seen=new Set([start]);let current=start;
+  while(chain.length<64){
+    const node=Object.hasOwn(proxies,current)?proxies[current]:null;
+    if(!isGroup(node)||typeof node.now!=='string'||!node.now||seen.has(node.now))break;
+    current=node.now;chain.push(current);seen.add(current);
+  }
+  return chain;
+}
+export function resolvedNode(data,name,parent){
+  const chain=proxyChain(data.proxies,name),last=chain.at(-1)??name;
+  const leaf=isGroup(data.proxies[last])?null:last;
+  return {chain,leaf,latency:leaf===null?null:delay(data,leaf,chain.at(-2)??(chain.length?name:parent))};
 }
 export function delay(data,name,group){
   const node=data.proxies[name],parent=data.proxies[group],url=automatic(parent)?parent.testUrl:'';

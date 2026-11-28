@@ -75,8 +75,7 @@
 .proxies-page .proxy-group-info{margin:0 0 12px}
 
 /* Rules put occasional tools before the list without two large open panels. */
-.rules-page .rule-test{padding:0;border-radius:12px;align-self:start}
-.rules-page .rule-data-tools{align-self:start}
+.rules-page :is(.rule-test,.rule-data-tools){padding:16px 18px;border-radius:var(--r-card)}
 .rules-page .rules-geo-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:0 0 14px}
 .rules-page .rule-providers h2{margin:0;font-size:13px}
 .rules-page .rules-provider-actions{padding:10px 0}
@@ -171,3 +170,11 @@
 @media(max-width:760px){.layout-page{--layout-gap:14px}.layout-heading{gap:10px}.layout-heading h1,.layout-heading .page-title{font-size:20px}.layout-actions{gap:6px}.layout-heading .btn,.layout-toolbar .btn,.layout-toolbar input:not([type=checkbox]),.layout-toolbar select{min-height:36px}.layout-toolbar--panel{padding:10px 12px}.layout-tools-grid{grid-template-columns:minmax(0,1fr)}.layout-page .monitor-card{padding:12px}}
 @media(max-width:760px){.layout-analysis-columns{grid-template-columns:minmax(0,1fr)}.source-editor .editor-commitbar{top:64px}.logs-page .monitor-log-pane{padding:12px}.logs-page .monitor-action-popup{left:0;right:auto}.proxies-page .proxy-group-option-fields{grid-template-columns:minmax(0,1fr)}.proxies-page .proxy-group-option-fields label{flex-wrap:nowrap}.proxies-page .proxy-group-option-fields label select{width:auto}}
 @media(max-width:639.5px){.layout-page .monitor-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.layout-page .monitor-metric{padding:11px 12px}.layout-page .monitor-metric:nth-child(odd){border-left:0}.layout-page .monitor-metric:nth-child(n+3){border-top:1px solid var(--edge)}.layout-page .monitor-metric strong{font-size:16px}.layout-toolbar>input[type=search]{flex-basis:100%;width:100%;min-width:0}.layout-heading .layout-actions{max-width:100%}.proxies-page .proxy-preferences>label:has(input[type=url]){grid-column:auto;flex-wrap:wrap}.proxies-page .proxy-preferences>label:has(input[type=url]) input{flex-basis:100%;width:100%}.proxy-group>summary>strong{max-width:calc(100% - 30px)}.proxy-group-options>summary{min-height:32px;box-sizing:border-box}.source-editor .editor-section{padding:0}.source-editor .editor-item-tools strong{flex-basis:calc(100% - 25px);min-width:0}.source-editor .editor-commitbar{padding:10px 12px}.source-editor .editor-commitbar .btn{padding:7px 10px;font-size:12px}.monitor-region-head{padding:10px 12px;gap:8px}.monitor-region-head h2{font-size:13px}.monitor-region-section>.monitor-region-grid{padding:0 12px 12px}.region-page .monitor-region-tile{padding:10px}.region-page .monitor-region-tile .btn{font-size:11px;padding:5px 8px}.diagnostic-page.layout-page .card,.overview-page>.glass,.overview-page .overview-columns>.glass{padding:12px}.layout-page .monitor-metrics:has(>:nth-child(3):last-child)>:first-child{grid-column:1/-1}.layout-page .monitor-metrics:has(>:nth-child(3):last-child)>:nth-child(2){border-left:0;border-top:1px solid var(--edge)}.layout-page .monitor-metrics:has(>:nth-child(3):last-child)>:nth-child(3){border-left:1px solid var(--edge)}}
+
+@media(max-width:760px){
+  .proxies-page :is(.layout-toolbar,.layout-actions,.proxy-tabs,.proxy-jumps,.proxy-group,.proxy-preferences) :is(button,summary,select,input:not([type=checkbox],[type=range])),
+  .rules-page :is(.layout-actions,.layout-toolbar,.rule-group-dialog,.rule-test,.rules-columns,.rules-pagination) :is(button,summary,select,input:not([type=checkbox])),
+  .rules-page .rule-target{min-height:44px}
+  .proxies-page :is(.proxy-chain-link,.proxy-node-action,.proxy-node-footer .btn){min-width:44px}
+  .proxies-page .proxy-preferences>label{min-height:44px}
+}

@@ -8,6 +8,7 @@ const {createHash}=require('node:crypto');
 const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const baseline=process.argv.includes('--baseline'),evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/proxies-source-20261105'));
+const tieredOnly=process.argv.includes('--tiered');
 const performanceOnly=process.argv.includes('--performance');
 const origin='http://127.0.0.1:18892',main='Fixture Main /?#',alpha='Sub_🇯🇵 Tokyo /?#',beta='Sub_香港 Two',offline='Sub_US Timeout',evil='<img src=x onerror="window.untrustedRan=true">',provider='Fixture Sub /?#';
 const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'Sub',upload:1024,download:4096,total:1024**3,expire:1893456000,at:1793890000}],proxies:{
@@ -28,6 +29,17 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     await page.addInitScript(()=>{localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token',name:'saved-profile'}],unrelatedPreference:17}));if(!localStorage.getItem('ppgw-proxy-settings'))localStorage.setItem('ppgw-proxy-settings',JSON.stringify({sort:'natural',showUdp:true,optimize:true,curve:50,unrelated:'retained',gcollapse:{'Fixture Auto':true,'Fixture Smart':true,'Fixture Balance':true,GLOBAL:true}}));});
     let data=structuredClone(fixture),expectedSecret='fixture-token',version=1,readStatus=200,notModified=0,holdSelect=false,releaseSelect,failSelect=false,denyMutation=false,holdRead=false,releaseRead,heldReads=[],holdTests=false,heldTests=[],activeTests=0,maxTests=0,testFailures=false,closeFailures=false,failedProvider='',infoMode='suburl';
     if(performanceOnly){const names=Array.from({length:1000},(_,index)=>'Fixture 🇯🇵 Node '+String(index).padStart(4,'0'));data.proxies={...Object.fromEntries(names.map(name=>[name,{type:'Trojan',udp:true,delay:90,hist:[83,90,92,90]}])),GLOBAL:{type:'Selector',all:[main,...names],now:main},[main]:{type:'Selector',all:names,now:names[0]},...Object.fromEntries(Array.from({length:58},(_,index)=>['Scale Group '+index,{type:'URLTest',all:names,now:names[0]}]))};data.providers={};}
+    if(tieredOnly){
+      const leaves=Array.from({length:187},(_,i)=>'Node '+i),pools=['香港','美国','新加坡','日本','自建','其他','Premium'],policies=['默认代理','AI','Youtube','Google','Telegram','Emby'];
+      const nodes=Object.fromEntries(leaves.map(key=>[key,{type:'Trojan',delay:142}]));
+      for(const [i,name] of pools.entries()){
+        const all=i===0?leaves.slice(0,40):i===1?leaves.slice(39,68):leaves.slice(68+(i-2)*24,92+(i-2)*24);
+        nodes[name]={type:'Selector',all,now:all[0]};
+      }
+      for(const name of policies)nodes[name]={type:'Selector',all:[...pools,'DIRECT'],now:'美国'};
+      nodes.GLOBAL={type:'Selector',all:[policies[0],...pools,...policies.slice(1),...leaves],now:policies[0]};
+      data={mode:'rule',proxies:nodes,providers:{},subs:[]};
+    }
     releasePending=()=>{holdSelect=holdRead=holdTests=false;releaseSelect?.();for(const release of [...heldReads,...heldTests])release();};
     const writes=()=>requests.filter(row=>!['GET','HEAD'].includes(row.method));
     const sessions=sessionFixture({proof:()=>expectedSecret});
@@ -89,8 +101,36 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     const proxies=page.locator('#proxies-page'),group=name=>proxies.locator('.proxy-group').filter({has:page.locator('summary>strong').filter({hasText:new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$')})});
     const exactCard=(groupName,name)=>group(groupName).locator('.proxy-node').filter({has:page.locator('.proxy-node-name').and(page.locator('[title='+JSON.stringify(name)+']'))});
     await proxies.getByRole('heading',{name:'代理',exact:true}).waitFor();
+    if(tieredOnly){
+      const tabs=proxies.getByRole('navigation',{name:'节点组视图'}),jumps=proxies.getByRole('navigation',{name:'节点组快速跳转'});
+      await tabs.getByRole('button',{name:'策略组 (6)',exact:true}).waitFor();
+      const opened=name=>group(name).evaluate(node=>node.open);
+      assert.equal(await opened('美国'),false);assert.equal(await opened('AI'),true);
+      assert.equal(await group('AI').getByRole('searchbox').isVisible(),false);
+      assert.match(await group('AI').locator('.proxy-current').innerText(),/美国 → Node 39 · 142 ms/);
+      const originalPrefs=()=>page.evaluate(()=>JSON.stringify(JSON.parse(localStorage.getItem('ppgw-proxy-settings')).gcollapse));
+      const old=await originalPrefs(),search=proxies.getByRole('searchbox',{name:'搜索全部组和节点'});
+      await search.fill('Node 186');await exactCard('Premium','Node 186').waitFor();assert.equal(old,await originalPrefs());
+      await search.fill('');assert.equal(await opened('Premium'),false);
+      await tabs.getByRole('button',{name:'策略组 (6)',exact:true}).click();
+      await group('AI').locator('.proxy-chain-link').click();await exactCard('美国','Node 39').waitFor();
+      await proxies.getByRole('button',{name:'页面设置'}).click();await proxies.getByLabel('单组展开（手风琴）').check();
+      await jumps.getByRole('button',{name:'香港 (40)',exact:true}).click();
+      assert.equal(await opened('美国'),false);assert.equal(await group('香港').locator('.proxy-node').count(),32);
+      await group('香港').getByRole('button',{name:/显示更多/}).click();assert.equal(await group('香港').locator('.proxy-node').count(),40);
+      await tabs.getByRole('button',{name:'节点组 (7)',exact:true}).click();assert.equal(await proxies.locator('.proxy-group').count(),7);
+      await tabs.getByRole('button',{name:'原始顺序',exact:true}).click();assert.equal(await proxies.locator('.proxy-group').count(),14);
+      await proxies.getByRole('button',{name:'全部展开'}).click();assert.equal(await proxies.locator('.proxy-group[open]').count(),14);
+      await proxies.getByRole('button',{name:'全部折叠'}).click();assert.equal(await proxies.locator('.proxy-group[open]').count(),0);
+      await tabs.getByRole('button',{name:'分层视图'}).click();
+      await group('AI').locator('summary>strong').click();
+      for(const width of [1440,375,320]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        if(width<=375)assert.ok(await jumps.getByRole('button').first().evaluate(node=>node.offsetHeight>=44));await capture('tiered-'+width+'.png');}
+      assert.equal(writes().length,0);assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
+      console.log('Verified tiered view, search restoration, jumps, accordion and mobile sizes');return;
+    }
     if(performanceOnly){
-      await group(main).locator('.proxy-node').nth(119).waitFor();const samples=[];
+      await group(main).locator('.proxy-node').nth(31).waitFor();const samples=[];
       for(let index=0;index<23;index++){
         version++;
         await group(main).evaluate(node=>{window.refreshMetrics={mutations:0,start:performance.now()};window.refreshObserver=new MutationObserver(records=>{window.refreshMetrics.mutations+=records.filter(row=>row.type==='childList').length;});window.refreshObserver.observe(node,{childList:true,subtree:true});document.querySelector('#proxies-page .proxies-head .layout-actions > .btn:nth-last-child(2)').click();});
@@ -236,12 +276,12 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     // The last node remains reachable without mounting all 1000 cards at once.
     const candidates=Object.fromEntries(Array.from({length:1000},(_,index)=>['Scale Node '+String(index).padStart(4,'0'),{type:'Shadowsocks',delay:index+1}]));
     data={...data,mode:'rule',proxies:{...candidates,GLOBAL:{type:'Selector',all:[main,...Object.keys(candidates)],now:main},[main]:{type:'Selector',all:Object.keys(candidates),now:'Scale Node 0999'},...Object.fromEntries(Array.from({length:58},(_,index)=>['Scale Group '+index,{type:'Selector',all:['Scale Node '+String(index).padStart(4,'0')],now:'Scale Node '+String(index).padStart(4,'0')}]))},providers:{},subs:[]};version++;
-    await page.locator('#shell-nav [data-route=proxies]').click();await exactCard(main,'Scale Node 0000').waitFor();assert.equal(await group(main).locator('.proxy-node').count(),120);await group(main).getByRole('button',{name:/显示更多/}).click();assert.equal(await group(main).locator('.proxy-node').count(),240);await group(main).getByRole('searchbox').fill('0999');await exactCard(main,'Scale Node 0999').waitFor();assert.equal(await group(main).locator('.proxy-node').count(),1);await capture('proxies-source-scale-desktop.png');
+    await page.locator('#shell-nav [data-route=proxies]').click();await exactCard(main,'Scale Node 0000').waitFor();assert.equal(await group(main).locator('.proxy-node').count(),32);await group(main).getByRole('button',{name:/显示更多/}).click();assert.equal(await group(main).locator('.proxy-node').count(),64);await group(main).getByRole('searchbox').fill('0999');await exactCard(main,'Scale Node 0999').waitFor();assert.equal(await group(main).locator('.proxy-node').count(),1);await capture('proxies-source-scale-desktop.png');
     await page.setViewportSize({width:320,height:900});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await capture('proxies-source-scale-mobile-320.png');
     await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});const hiddenAt=requests.filter(row=>row.target==='/sniffbox/proxies').length;await page.waitForTimeout(5300);assert.equal(requests.filter(row=>row.target==='/sniffbox/proxies').length,hiddenAt,'hidden pages must stop polling');await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});await page.waitForFunction(()=>!document.querySelector('#proxies-page .proxies-head .layout-actions > .btn:nth-last-child(2)')?.disabled);
     holdTests=true;const batchAt=requests.filter(row=>row.target.endsWith('/delay')||row.target.endsWith('/healthcheck')).length;await page.locator('#proxies-page').getByRole('button',{name:'全部测速',exact:true}).click();for(let i=0;i<100&&heldTests.length<8;i++)await page.waitForTimeout(20);assert.equal(heldTests.length,8);await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();holdTests=false;for(const release of heldTests)release();await page.waitForTimeout(400);assert.equal(requests.filter(row=>row.target.endsWith('/delay')||row.target.endsWith('/healthcheck')).length,batchAt+8,'leaving stops all queued batch tests');
     assert.ok(notModified>0);assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-    const report={syntheticOnly:true,sourceWithoutCompatibilityBundle:true,initialReadsOnly:true,selectorSwitchAndDefiniteFailure:true,duplicateSubmitBlocked:true,autoGroupsRequireLock:true,longPressLock:true,smartFixAndRelease:true,groupTestReleasesLock:true,providerEncodedPaths:true,providerUpdateAndHealthcheck:true,scopedOldConnections:true,globalModeOnlyPatch:true,filtersSortingPreferences:true,informationNoticesHiddenAndRestored:true,informationPreferenceSurvivesRemount:true,informationHidingNeverMutates:true,customNameAndKeywordRules:true,customHidingSurvivesReload:true,customRulesRestoredAndCleared:true,customRulesRenderedAsText:true,focusRetainedDuringRefresh:true,detailsAllowlistedTextOnly:true,customUrlAndInvalidProtocol:true,latencyFailureAndBoundedBatch:true,maxConcurrentTests:maxTests,reauthWithoutMutationReplay:true,etagAndReadFailureRecovery:true,notModifiedResponses:notModified,backForwardWithSourceRoutes:true,hiddenPollingPaused:true,disposedPollingAndLateResponse:true,batchQueueStoppedOnDispose:true,mobileWidths:[375,320],intermediateWidths:[1440,1120,750],scale:{groups:60,candidates:1000,initialMainCards:120,lastCandidateReachable:true},pageErrors:errors};
+    const report={syntheticOnly:true,sourceWithoutCompatibilityBundle:true,initialReadsOnly:true,selectorSwitchAndDefiniteFailure:true,duplicateSubmitBlocked:true,autoGroupsRequireLock:true,longPressLock:true,smartFixAndRelease:true,groupTestReleasesLock:true,providerEncodedPaths:true,providerUpdateAndHealthcheck:true,scopedOldConnections:true,globalModeOnlyPatch:true,filtersSortingPreferences:true,informationNoticesHiddenAndRestored:true,informationPreferenceSurvivesRemount:true,informationHidingNeverMutates:true,customNameAndKeywordRules:true,customHidingSurvivesReload:true,customRulesRestoredAndCleared:true,customRulesRenderedAsText:true,focusRetainedDuringRefresh:true,detailsAllowlistedTextOnly:true,customUrlAndInvalidProtocol:true,latencyFailureAndBoundedBatch:true,maxConcurrentTests:maxTests,reauthWithoutMutationReplay:true,etagAndReadFailureRecovery:true,notModifiedResponses:notModified,backForwardWithSourceRoutes:true,hiddenPollingPaused:true,disposedPollingAndLateResponse:true,batchQueueStoppedOnDispose:true,mobileWidths:[375,320],intermediateWidths:[1440,1120,750],scale:{groups:60,candidates:1000,initialMainCards:32,lastCandidateReachable:true},pageErrors:errors};
     await fs.writeFile(path.join(evidence,'proxies-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
   }finally{releasePending();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();console.log('Browser cleanup complete');}
 // Held-route cancellation can retain Playwright driver handles after browser cleanup.

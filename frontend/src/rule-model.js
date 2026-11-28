@@ -1,6 +1,24 @@
 const record=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};
 const text=value=>typeof value==='string'?value:'';
 export const ruleType=value=>String(value??'').toUpperCase().replace(/[-_\s]/g,'');
+export const ruleColumns=[
+  ['enabled','启用'],['index','优先级'],['type','类型'],['payload','匹配内容'],['proxy','目标代理'],
+  ['hits','命中'],['hitAt','最近命中'],['size','数量'],['misses','未命中'],['missAt','最近未命中'],
+];
+const legacyColumns=['enabled','proxy','type','payload','size','hits','misses','hitAt','missAt','index'];
+export function columnPreferences(saved){
+  const values=record(saved);
+  return Object.fromEntries(ruleColumns.map(([key],index)=>{
+    const value=values[key]??values[legacyColumns.indexOf(key)];
+    return [key,typeof value==='boolean'?value:index<7];
+  }));
+}
+export function date(value){
+  if(!value)return '—';
+  const numeric=typeof value==='number'||(typeof value==='string'&&/^-?\d+$/.test(value));
+  const parsed=new Date(numeric?Number(value)*(Number(value)>1e12?1:1000):value);
+  return parsed.getTime()>=Date.UTC(1971,0,1)?parsed.toLocaleString('zh-CN'):'—';
+}
 export function rulesSnapshot(value){
   if(!Array.isArray(value?.rules))throw Error('规则状态暂不可用，请稍后重试。');
   const rows=value.rules.flatMap((row,position)=>{
@@ -16,17 +34,14 @@ export function providersSnapshot(value){
   if(!value?.providers||typeof value.providers!=='object'||Array.isArray(value.providers))throw Error('规则订阅状态暂不可用。');
   return Object.entries(value.providers).map(([key,item])=>({...record(item),name:typeof item?.name==='string'?item.name:key}));
 }
-export function rulePage(rows,{query='',located=null,page=1,pageSize='auto'}={}){
-  const term=query.trim().toLocaleLowerCase(),filtered=located!==null?rows.filter(row=>row.index===located):rows.filter(row=>!term||[row.type,row.payload,row.proxy].some(value=>value.toLocaleLowerCase().includes(term)));
+export function rulePage(rows,{query='',type='',target='',located=null,page=1,pageSize='auto'}={}){
+  const term=query.trim().toLocaleLowerCase(),filtered=located!==null?rows.filter(row=>row.index===located):rows.filter(row=>
+    (!type||row.type===type)&&(!target||row.proxy===target)&&(!term||[row.type,row.payload,row.proxy].some(value=>value.toLocaleLowerCase().includes(term))));
   const limit=pageSize==='all'?Infinity:pageSize==='auto'?(rows.length<=150?Infinity:100):['20','50','100'].includes(pageSize)?Number(pageSize):100;
   const pages=Math.max(1,Math.ceil(filtered.length/limit)),current=Math.min(Math.max(Number.isSafeInteger(page)?page:1,1),pages);
   return {rows:limit===Infinity?filtered:filtered.slice((current-1)*limit,current*limit),total:filtered.length,page:current,pages,limit};
 }
-export function proxyChain(proxies,start){
-  const chain=[],seen=new Set([start]);let current=start;
-  while(chain.length<64){const node=Object.hasOwn(proxies,current)?proxies[current]:null;if(!Array.isArray(node?.all)||typeof node.now!=='string'||!node.now||seen.has(node.now))break;current=node.now;chain.push(current);seen.add(current);}
-  return chain;
-}
+export {proxyChain} from './proxy-model.js';
 function logTarget(chain,names){
   if(!chain.endsWith(']')||names.includes(chain))return {chain,root:chain,node:''};
   const named=names.reduce((best,name)=>name&&name.length>best.length&&chain.startsWith(name+'[')?name:best,'');

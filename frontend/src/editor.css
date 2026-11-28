@@ -15,9 +15,7 @@
 .source-editor .editor-item-tools .btn:nth-of-type(3) {color:var(--err-text);border-color:color-mix(in srgb,var(--err) 30%,transparent)}
 .source-editor .editor-item-tools .btn:last-child {color:var(--down-text);border-color:color-mix(in srgb,var(--down) 30%,transparent)}
 .source-editor .editor-section-footer {display:flex;justify-content:center;padding-top:2px}
-.source-editor .editor-add {padding:7px 14px;min-height:34px;font-size:12px;color:#fff;background:var(--brand-grad);border:0}
-.source-editor .subs .editor-add {background:linear-gradient(135deg,var(--up),#159b69)}
-.source-editor .rules .editor-add {background:var(--err-grad)}
+.source-editor .editor-add {padding:7px 14px;min-height:34px;font-size:12px;color:var(--brand-text);background:var(--brand-soft);border:1px solid var(--edge)}
 .source-editor .editor-grid,.source-editor .item>.row.editor-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}
 .source-editor .subs .item>.row.editor-grid {grid-template-columns:minmax(180px,240px) minmax(0,1fr)}
 .source-editor .editor-field {display:flex;flex-direction:column;gap:5px;min-width:0;margin:0;font-size:12px}

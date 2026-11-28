@@ -200,8 +200,8 @@ impl SharedState {
             stats_enabled: stats_enabled(cfg),
             net_cleanday: AtomicU8::new(stats_net_cleanday(cfg)),
             web_admin: admin_handle(AdminAcl::new(cfg.web.admin_cidr.nets().to_vec())),
-            web_token: token_handle(derive_secret(&cfg.web.password)),
             web_sessions: Arc::new(sb_web::session::Sessions::default()),
+            web_token: token_handle(derive_secret(&cfg.web.password)),
             openport_auth: ArcSwap::from_pointee(cfg.inbound_proxy.auth.clone().map(Arc::new)),
             openport_listen: ArcSwap::from_pointee(Vec::new()),
             node_dist: Arc::new(NodeDist::new()),
@@ -307,6 +307,11 @@ impl SharedState {
         self.web_token.clone()
     }
 
+    pub(crate) fn load_web_sessions(&mut self) -> std::io::Result<()> {
+        self.web_sessions = Arc::new(sb_web::session::Sessions::from_environment(self.web_token.load().as_str())?);
+        Ok(())
+    }
+
     pub fn web_sessions(&self) -> Arc<sb_web::session::Sessions> {
         self.web_sessions.clone()
     }
@@ -384,8 +389,8 @@ impl SharedState {
 
         let new_token = derive_secret(&new_cfg.web.password);
         let password_changed = self.web_token.load().as_str() != new_token;
-        self.web_token.store(Arc::new(new_token));
-        if password_changed { self.web_sessions.revoke_all(); }
+        self.web_token.store(Arc::new(new_token.clone()));
+        if password_changed { self.web_sessions.revoke_all(&new_token); }
 
         self.outbound.reload(new_cfg);
 

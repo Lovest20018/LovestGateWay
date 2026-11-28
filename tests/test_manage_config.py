@@ -116,6 +116,14 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(self.apply({'ini': {'openport_auth': 'alice:private-password'}}, dry_run=True)['action'], 'reload')
         self.assertEqual(self.apply({'ini': {'box': 'route.block_quic=false'}}, dry_run=True)['action'], 'restart')
 
+    def test_only_native_scheduler_changes_use_core_reload(self):
+        patch = {'ini': {'subtime': '9h', 'subcron': 3}}
+        self.assertEqual(self.apply(patch, dry_run=True)['action'], 'restart')
+        self.ini.write_bytes(self.original.replace(b'mode=free', b'mode=suburl\nsuburl=ppsub@http://127.0.0.1/ppsub.json'))
+        self.assertEqual(self.apply(patch, dry_run=True)['action'], 'reload')
+        self.assertEqual(self.apply(patch, dry_run=True, ppsub_update=b'{}')['action'], 'restart')
+        self.assertEqual(self.apply({'ini': {**patch['ini'], 'udp_enable': True}}, dry_run=True)['action'], 'restart')
+
     def test_reload_fence_precedes_persistent_write_and_failure_recovers(self):
         prepared = []
         def prepare(action, before):

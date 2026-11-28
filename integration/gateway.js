@@ -914,6 +914,10 @@
         // The response can be lost after the server accepted a restart. Poll by ID.
       }
       finally { finish(); }
+      if (kind === 'config' && Object.hasOwn(payload.patch?.ini || {}, 'clash_web_password')) {
+        record.passwordChanged = true;
+        sessionStorage.setItem('lovestgateway-job', JSON.stringify(record));
+      }
       dirty.clear();
       passwordConfirmation = '';
       proxyCredentials = null;
@@ -961,7 +965,7 @@
           }
         } catch (error) {
           if (stopped || pending()?.id !== record.id) return;
-          if (error.status === 401) { notice(message('LOGIN_REQUIRED'), 'error'); updateDirty(); return; }
+          if (error.status === 401) { notice(record.passwordChanged ? '管理密码已更新，请使用新密码重新登录。' : message('LOGIN_REQUIRED'), 'error'); updateDirty(); return; }
           if (error.code === 'JOB_NOT_FOUND') { showUnknownJob(record); return; }
         }
         await pause(1500);

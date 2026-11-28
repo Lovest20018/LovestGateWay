@@ -358,6 +358,29 @@ fn merge_ips(known: &mut Vec<String>, fresh: &[IpAddr]) -> usize {
     added
 }
 
+pub(super) fn offline_resolution(
+    state: &RetryState, providers: &[super::SubProvider], results: &[SubResult], ex_dns: &str,
+) -> Result<super::proxies::Resolution, super::PpsubErr> {
+    let incomplete = || super::PpsubErr::Config("incomplete offline DNS snapshot".into());
+    if !state.dns_burn || state.pending() || state.ex_dns != ex_dns
+        || state.subs.len() != providers.len() || providers.len() != results.len() {
+        return Err(incomplete());
+    }
+    for ((old, provider), result) in state.subs.iter().zip(providers).zip(results) {
+        if old.name != provider.name || old.url != provider.url || !result.success {
+            return Err(incomplete());
+        }
+        for domain in super::proxies::lookup_domains(result) {
+            let burn = state.burn.get(&domain).ok_or_else(incomplete)?;
+            let cached = old.domains.get(&domain).ok_or_else(incomplete)?;
+            if burn.is_empty() || burn.iter().chain(&cached.ips).any(|ip| ip.parse::<IpAddr>().is_err()) {
+                return Err(incomplete());
+            }
+        }
+    }
+    Ok(to_resolution(state, results, crate::dnsutil::ipv6_enabled()))
+}
+
 fn to_resolution(
     st: &RetryState,
     sub_results: &[SubResult],
@@ -940,6 +963,27 @@ mod tests {
             raw_yaml: yaml.into(),
             error: String::new(),
         }
+    }
+
+    #[test]
+    fn offline_dns_requires_matching_complete_provider_state() {
+        let providers = [super::super::SubProvider {
+            name: "S".into(), url: "https://s.invalid".into(), is_forced: false,
+        }];
+        let results = [cached_sub("S", "proxies:\n  - {name: HK, server: node.example}\n")];
+        let mut state = RetryState {
+            dns_burn: true,
+            subs: vec![SubState { name: "S".into(), url: providers[0].url.clone(), ok: true, ..Default::default() }],
+            ..Default::default()
+        };
+        assert!(offline_resolution(&state, &providers, &results, "").is_err());
+        state.subs[0].domains.insert("node.example".into(), DomainState::default());
+        state.burn.insert("node.example".into(), vec!["192.0.2.8".into()]);
+        let resolution = offline_resolution(&state, &providers, &results, "").unwrap();
+        assert_eq!(resolution.burn["node.example"][0].to_string(), "192.0.2.8");
+        assert!(offline_resolution(&state, &providers, &results, "other-dns").is_err());
+        state.subs[0].url = "https://changed.invalid".into();
+        assert!(offline_resolution(&state, &providers, &results, "").is_err());
     }
 
     #[test]

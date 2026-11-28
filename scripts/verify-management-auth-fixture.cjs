@@ -4,7 +4,7 @@ const {execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const {sessionFixture}=require('./browser-session-fixture.cjs');
-const root=path.resolve(__dirname,'..'),ui=path.resolve(process.argv[2]||'frontend/dist'),evidence=path.join(root,'dist/management-auth-evidence');
+const root=path.resolve(__dirname,'..'),ui=path.resolve(process.argv[2]||'frontend/dist'),evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/management-auth-evidence'));
 const origin='http://management-auth.invalid',password='SyntheticRecovery8';
 const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"import sys,json;sys.path.insert(0,'integration');from manage_model import SCHEMA,SECRET_KEYS,public_settings;s={ns:{k:v[1] for k,v in f.items()} for ns,f in SCHEMA.items()};s['ini'].update(mode='suburl',suburl='ppsub@http://127.0.0.1/ppsub.json');print(json.dumps({'settings':public_settings(s),'schema':{ns:{k:{'type':v[0],'secret':k in SECRET_KEYS,'constraints':v[2:]} for k,v in f.items()} for ns,f in SCHEMA.items()}}))"],{cwd:root,encoding:'utf8'}));
 (async()=>{
@@ -24,7 +24,8 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
     };
     const model={...defaults,revision:'a'.repeat(64),assets:[],source:{native_ppsub:true,local_policy:false},mihomo_installed:true,management:{state:'loaded',recent:[]},running_mode:'suburl'};
     let config={version:'PaoPaoGateWay 3.1',subs:[{name:'Synthetic provider',url:'https://example.com/sub'}],'node-groups':[{name:'Main',subs:['all'],include:['DIRECT']}],rules:[{priority:10,fixrule:['MATCH,Main']}]};
-    const sessions=sessionFixture({proof:()=>createHash('sha256').update(password).digest('hex')});
+    let currentPassword=password;
+    const sessions=sessionFixture({proof:()=>createHash('sha256').update(currentPassword).digest('hex')});
     page.on('pageerror',error=>errors.push(error.message));
     await page.route('**/*',async route=>{
       const request=route.request(),url=new URL(request.url()),target=url.pathname;
@@ -41,7 +42,7 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
         if(target==='/sniffbox/settings/status')return reply({management:model.management,running_mode:'suburl',source:model.source});
         if(target==='/sniffbox/settings/diagnostics'){diagnosticsReads++;return reply(diagnostics);}
         if(target==='/sniffbox/settings/preview')return reply({action:'reload',changes:body.patch,effects:{core:'reload',services:[]}});
-        if(target==='/sniffbox/settings/apply'){if(missingSubmit)return route.abort('failed');job=body;return reply({id:body.id,status:'queued'},202);}
+        if(target==='/sniffbox/settings/apply'){if(missingSubmit)return route.abort('failed');job=body;if(body.payload.patch?.ini?.clash_web_password)currentPassword=body.payload.patch.ini.clash_web_password;return reply({id:body.id,status:'queued'},202);}
         if(target.startsWith('/sniffbox/settings/jobs/')){
           jobReads.push(target.split('/').at(-1));
           if(!job||target.split('/').at(-1)!==job.id)return reply({error:'JOB_NOT_FOUND'},404);
@@ -181,9 +182,21 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
       assert.equal(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-core-job')),null);
       assert.equal(await page.getByRole('button',{name:'重新登录',exact:true}).count(),0);
     }
+    await page.getByRole('tab',{name:'访问与统计',exact:true}).click();
+    const replacement='SyntheticNewPassword9';
+    await page.locator('#setting-ini-clash_web_password').fill(replacement);
+    await page.locator('#setting-password-confirm').fill(replacement);
+    await page.locator('#preview').click();await page.locator('#preview-dialog').waitFor({state:'visible'});
+    const submitted=writes.filter(row=>row.target.endsWith('/settings/apply')).length;
+    await page.locator('#apply').click();
+    const panel=page.locator('#reauth-panel');await panel.getByText('管理密码已更新，请使用新密码重新登录。',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(secret=>JSON.stringify([localStorage,sessionStorage]).includes(secret),replacement),false);
+    await panel.getByLabel('管理密码',{exact:true}).fill(replacement);await panel.getByRole('button',{name:'登录',exact:true}).click();
+    await panel.waitFor({state:'detached'});await page.waitForFunction(()=>!sessionStorage.getItem('lovestgateway-job'));
+    assert.equal(writes.filter(row=>row.target.endsWith('/settings/apply')).length,submitted+1);
     assert.deepEqual(errors,[]);
     await page.screenshot({path:path.join(evidence,'recovered.png')});
-    const report={syntheticOnly:true,immediateReauth:true,settingsDraftPreserved:true,sameTaskResumed:true,pendingTaskLocked:true,definiteRejectionKeepsDraft:true,subscriptionDraftPreserved:true,subscriptionTaskResumed:true,late401KeepsNewSession:true,unknownTaskExplicitRelease:true,freshDiagnosticsBeforeRelease:true,recoveryAndActiveTaskBlockRelease:true,coreSubmissionLockedAcrossLogin:true,coreRejectedSubmissionUnlocks:true,noMutationReplay:true,pageErrors:errors};
+    const report={syntheticOnly:true,passwordRotationNotice:true,immediateReauth:true,settingsDraftPreserved:true,sameTaskResumed:true,pendingTaskLocked:true,definiteRejectionKeepsDraft:true,subscriptionDraftPreserved:true,subscriptionTaskResumed:true,late401KeepsNewSession:true,unknownTaskExplicitRelease:true,freshDiagnosticsBeforeRelease:true,recoveryAndActiveTaskBlockRelease:true,coreSubmissionLockedAcrossLogin:true,coreRejectedSubmissionUnlocks:true,noMutationReplay:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
     await context.tracing.stop();await context.close();
   }catch(error){

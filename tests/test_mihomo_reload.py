@@ -22,7 +22,9 @@ class Controller:
             if not self.ignore:self.doc=json.loads(body['payload']);self.selected='Fixture'
             if self.changed:self.peer=(999,'999')
             result=None
-        elif path=='/proxies':result={'proxies':{'MAIN':{'type':'Selector','all':self.doc['proxy-groups'][0]['proxies'],'now':self.selected}}}
+        elif path=='/proxies':
+            group = self.doc['proxy-groups'][0]
+            result = {'proxies': {group['name']: {'type':'Selector','all':group['proxies'],'now':self.selected}}}
         elif path.startswith('/proxies/'):
             self.selected=body['name'];result=None
         elif path=='/rules':result={'rules':[{'type':kind,'payload':payload,'proxy':proxy} for kind,payload,proxy in rule_rows(self.doc)]}

@@ -20,7 +20,16 @@ history.replaceState({...history.state,ppgwIndex:navigationIndex},'');
 const el=(tag,attrs={},children=[])=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='text')n.textContent=v;else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else n.setAttribute(k,v);}n.append(...children);return n;};
 const button=(text,onclick)=>el('button',{type:'button',class:'btn',text,onclick});
 const routeIcons={overview:'gauge',proxies:'globe',rules:'filter',connections:'swap',traffic:'history',distribution:'pie',logs:'terminal',region:'radio',subscriptions:'package',settings:'settings',diagnostics:'activity'};
-function expired(){runtimePaused=true;clearTimeout(timer);monitor?.expire();if(document.getElementById('reauth-panel'))return;const status=document.getElementById('shell-status');if(status){status.hidden=false;status.replaceChildren(document.createTextNode('登录已失效，任务与未保存的编辑仍保留。 '),button('重新登录',()=>login(true)));}}
+function passwordChangeNotice(){
+  try {
+    const job=JSON.parse(sessionStorage.getItem('lovestgateway-job'));
+    if(job?.passwordChanged!==true)return '';
+    delete job.passwordChanged;
+    sessionStorage.setItem('lovestgateway-job',JSON.stringify(job));
+    return '管理密码已更新，请使用新密码重新登录。';
+  } catch {return '';}
+}
+function expired(){runtimePaused=true;clearTimeout(timer);monitor?.expire();if(document.getElementById('reauth-panel'))return;const status=document.getElementById('shell-status');if(status){const notice=passwordChangeNotice();if(notice){login(true,notice);return;}status.hidden=false;status.replaceChildren(document.createTextNode('登录已失效，任务与未保存的编辑仍保留。 '),button('重新登录',()=>login(true)));}}
 window.addEventListener('ppgw:unauthorized',expired);
 window.addEventListener('ppgw:login',()=>login(true));
 const systemTheme=matchMedia('(prefers-color-scheme: dark)');
@@ -149,7 +158,7 @@ function shell(){
   app.append(backdrop,nav,el('div',{class:'shell-main'},[el('header',{class:'shell-bar'},[menu,el('img',{src:'/ui/lovestgateway.svg',width:'26',height:'26',alt:''}),el('strong',{id:'shell-page-title'})]),el('p',{id:'shell-status',role:'status',hidden:''}),el('p',{id:'shell-loading',role:'status',hidden:''}),main]));
   syncSidebar();setNavigation(false,false);show();scheduleRuntime();
 }
-function login(reauth=false){if(reauth&&document.getElementById('reauth-panel'))return;let panel;const password=el('input',{type:'password',autocomplete:'current-password',required:'',placeholder:'管理密码','aria-label':'管理密码'}),status=el('p',{role:'status'}),submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'}),form=el('form',{class:'shell-login glass'},[el('img',{src:'/ui/lovestgateway.svg',width:'54',height:'54',alt:''}),el('h1',{text:'LovestGateWay'}),el('label',{},[el('span',{text:'管理密码'}),password]),submit,status]);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;status.textContent='正在验证…';try{await loginSession(password.value);password.value='';if(!await runtime())throw Error('登录后读取网关状态失败，请重试。');authenticated=true;if(reauth){panel.remove();document.getElementById('shell-status').hidden=true;await runtime();scheduleRuntime();diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();gateway?.resumeAfterLogin();}else shell();password.value='';}catch(error){status.textContent=error.name==='TimeoutError'?'连接超时，请重试。':error.message;}finally{submit.disabled=false;}};if(reauth){panel=el('section',{id:'reauth-panel','aria-label':'重新登录',class:'shell-reauth'},[form,button('返回编辑',()=>{panel.remove();expired();})]);const region=document.getElementById('shell-status');region.hidden=false;region.replaceChildren(panel);}else app.replaceChildren(form);password.focus();}
+function login(reauth=false,notice=''){if(reauth&&document.getElementById('reauth-panel'))return;let panel;const password=el('input',{type:'password',autocomplete:'current-password',required:'',placeholder:'管理密码','aria-label':'管理密码'}),status=el('p',{role:'status',text:notice}),submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'}),form=el('form',{class:'shell-login glass'},[el('img',{src:'/ui/lovestgateway.svg',width:'54',height:'54',alt:''}),el('h1',{text:'LovestGateWay'}),el('label',{},[el('span',{text:'管理密码'}),password]),submit,status]);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;status.textContent='正在验证…';try{await loginSession(password.value);password.value='';if(!await runtime())throw Error('登录后读取网关状态失败，请重试。');authenticated=true;if(reauth){panel.remove();document.getElementById('shell-status').hidden=true;await runtime();scheduleRuntime();diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();gateway?.resumeAfterLogin();}else shell();password.value='';}catch(error){status.textContent=error.name==='TimeoutError'?'连接超时，请重试。':error.message;}finally{submit.disabled=false;}};if(reauth){panel=el('section',{id:'reauth-panel','aria-label':'重新登录',class:'shell-reauth'},[form,button('返回编辑',()=>{panel.remove();expired();})]);const region=document.getElementById('shell-status');region.hidden=false;region.replaceChildren(panel);}else app.replaceChildren(form);password.focus();}
 function finishTraversal(){
   const move=pendingTraversal;
   if(!move.restored||move.accepted===null||move.replaying)return;
@@ -189,4 +198,4 @@ window.addEventListener('storage',event=>{if(event.key?.startsWith('ppgw-'))appl
 if(localStorage.getItem('ppgw-theme')==='custom')localStorage.setItem('ppgw-theme','system');
 localStorage.removeItem('ppgw-theme-base');localStorage.removeItem('ppgw-custom-colors');
 systemTheme.addEventListener('change',applyTheme);
-applyTheme();try{if(await restoreSession()&&await runtime()){authenticated=true;shell();}else login();}catch{login();}
+applyTheme();try{if(await restoreSession()&&await runtime()){authenticated=true;shell();}else login(false,passwordChangeNotice());}catch{login();}

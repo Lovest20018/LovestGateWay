@@ -392,6 +392,7 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
     };
 
     let mut state = SharedState::new(&cfg);
+    state.load_web_sessions()?;
     state.pplog = pplog;
     let shared = Arc::new(state);
 
@@ -744,6 +745,9 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
     let term = install_signals();
     let _ = term.await;
     tracing::info!("shutdown signal received");
+    if shared.web_sessions().shutdown().is_err() {
+        tracing::warn!("could not flush browser sessions during shutdown");
+    }
     let _ = shutdown_tx.send(true);
 
     if let Some(sup) = ovpn_sup {

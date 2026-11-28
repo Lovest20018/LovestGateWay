@@ -4,7 +4,9 @@
 
 ## 产品支持范围
 
-兼容策略管理接口会在预览中选择 `mihomo_reload` 或 `restart`。只有 `rules`、`proxy-groups` 变化、节点凭据和其余顶层字段保持一致时才考虑热加载。支持 select、url-test、fallback、load-balance 的明确静态成员和有限选项。未知组选项、动态成员、provider、RULE-SET、GEO 与复合规则不进入热加载。支持的基础规则由 `integration/mihomo_reload.py` 的白名单定义。LovestSub 配置有变更时按重启事务应用。来源切换、策略重置、监听、DNS、路由、凭据和高级功能修改也适用重启事务。
+兼容策略管理接口和原生 LovestSub 编辑器均在预览中给出 `mihomo_reload` 或 `restart`。仅修改 `rules`、`proxy-groups` 且节点凭据和其余顶层字段一致时，可以热加载。支持 select、url-test、fallback、load-balance 的明确静态成员和有限选项。未知组选项、动态成员、provider、RULE-SET、GEO 与复合规则走重启事务。支持的基础规则由 `integration/mihomo_reload.py` 的白名单定义。来源切换、策略重置、监听、DNS、路由、凭据和托管功能修改也走重启事务。
+
+对于运行中的 Debian 原生 LovestSub，编辑器先核对已保存和已加载的订阅源，在私有临时目录用现有节点缓存生成候选。开启 DNS 预解析时复用本次运行的解析结果。远程规则、缓存缺项、订阅列表或托管选项变动均回到重启事务。候选与同一运行实例的 `clash_base.yaml` 合并并应用现有本地策略，通过白名单比较和 `clash -t` 后才可热加载。提交时在管理锁内重新计算。成功后同步两份 `ppsub.json`、运行 YAML、规则和订阅摘要，并回读核心身份、组选择和规则。仅改 `subtime` / `subcron` 时由调度服务采用新计划，核心热更新回执须与实际加载的 INI 一致。
 
 加载通过核心私有 Unix socket 执行，不新增公开写配置接口。先核对运行规则、组与快照，再用实际 Mihomo 预检候选；保留运行模式和仍有效的 Selector 选择，包括 GLOBAL 的显式 DIRECT。每次 controller 请求核对进程 PID 和启动时间，加载后逐项回读规则、组类型与成员、模式和选择。HTTP 204 本身不构成验收。成功后同步持久策略摘要、最后成功配置和原生健康循环的规则基线。
 

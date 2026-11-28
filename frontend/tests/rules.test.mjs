@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rulesSnapshot,providersSnapshot,rulePage,proxyChain,matchLog,testAddress,geoResult} from '../src/rule-model.js';
+import {rulesSnapshot,providersSnapshot,rulePage,proxyChain,matchLog,testAddress,geoResult,columnPreferences,date} from '../src/rule-model.js';
+
+test('zero and pre-1971 rule timestamps are empty in all time zones',()=>{
+  for(const value of ['1970-01-01T08:00:00+08:00','0001-01-01T00:00:00Z','1970-12-31T12:00:00Z',0,'0',-1,null,'bad'])assert.equal(date(value),'—');
+  assert.equal(date(1793890000),date(1793890000000));assert.notEqual(date(1793890000),'—');
+});
+test('column preferences migrate by meaning and filters combine without changing rule indexes',()=>{
+  const defaults=columnPreferences(null);
+  assert.deepEqual(Object.keys(defaults).filter(key=>defaults[key]),['enabled','index','type','payload','proxy','hits','hitAt']);
+  assert.deepEqual(columnPreferences({4:true,7:false,9:false}),{...defaults,size:true,hitAt:false,index:false});
+  assert.equal(columnPreferences({7:false,hitAt:true}).hitAt,true);
+  const rows=rulesSnapshot({rules:[{index:19,type:'Domain',payload:'local',proxy:'DIRECT'},{index:21,type:'Match',proxy:'DIRECT'},{index:24,type:'Domain',payload:'local',proxy:'AUTO'}]});
+  assert.deepEqual(rulePage(rows,{type:'Domain',target:'DIRECT',query:'loc'}).rows.map(row=>row.index),[19]);
+  assert.equal(rulePage(rows,{located:24,target:'DIRECT'}).rows[0].index,24);
+});
 
 test('rule toggle addresses retain backend indexes and reject ambiguous or malformed indexes',()=>{
   const rows=rulesSnapshot({rules:[null,{type:'Domain',payload:'a',proxy:'Main',extra:{}},{index:40,type:'Match',extra:{disabled:true}},{index:40,extra:{}},{index:'41',extra:{}},{index:-1,extra:{}},{index:42}]});

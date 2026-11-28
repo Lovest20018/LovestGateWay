@@ -3,7 +3,7 @@ import json
 from manage_common import ManagementError, operation_lock, atomic_write, read_bytes, write_json, digest
 from manage_model import load_settings, public_settings, render_updates, settings_revision
 from manage_backup import BackupStore
-from manage_runtime import System
+from manage_runtime import System, native_schedule_only
 
 JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
 SAFE_RELOAD = {'max_rec', 'net_cleanday', 'admin_cidr', 'proxy_cidr',
@@ -35,13 +35,15 @@ class ConfigManager:
             for path in conflicts: updates[path] = None
         action = 'none'
         if changes.get('ini'): action = 'reload' if set(changes['ini']) <= SAFE_RELOAD else 'restart'
+        if changes.get('ini') and native_schedule_only(load_settings(self.layout)['ini'], changes):
+            action = 'reload'
         if set(changes.get('ini', {})) & {'max_rec', 'net_cleanday'} and not load_settings(self.layout)['ini']['net_rec']:
             action = 'restart'
         if changes.get('service'): action = 'restart'
         return updates, changes, action
     def apply(self, patch, base_revision, dry_run=False, reset_source=False, restart=False,
-              policy_update=None, verify=None, ppsub_update=None, mihomo_update=None):
-        def policy_action():
+              policy_update=None, verify=None, ppsub_update=None, mihomo_update=None, native_reload=False):
+        def policy_action(changes):
             if mihomo_update is not None:
                 from mihomo_reload import plan
                 if (not isinstance(mihomo_update, dict)
@@ -61,18 +63,32 @@ class ConfigManager:
             return 'restart'
         if ppsub_update is not None and (not isinstance(ppsub_update, bytes) or len(ppsub_update) > 1024*1024):
             raise ManagementError('INVALID_PPSUB_UPDATE')
-        # Preview does not create a lock, journal or backup.
-        updates, changes, action = self.plan(patch, reset_source)
-        if policy_update is not None:
-            if policy_update is not False and not isinstance(policy_update, bytes): raise ManagementError('INVALID_POLICY_UPDATE')
-            updates['etc/paopaogw/files/clash-policy.json'] = None if policy_update is False else policy_update
-            action = policy_action()
-        if ppsub_update is not None:
-            updates['etc/paopaogw/files/ppsub.json'] = ppsub_update
-            action = 'restart'
-        if restart: action = 'restart'
+        def transaction_plan():
+            updates, changes, action = self.plan(patch, reset_source)
+            if policy_update is not None:
+                if policy_update is not False and not isinstance(policy_update, bytes):
+                    raise ManagementError('INVALID_POLICY_UPDATE')
+                updates['etc/paopaogw/files/clash-policy.json'] = None if policy_update is False else policy_update
+                action = policy_action(changes)
+            if ppsub_update is not None:
+                from mihomo_reload import NATIVE_SOURCE, NATIVE_RUNTIME, native_candidate
+                updates[NATIVE_SOURCE] = ppsub_update
+                action = 'restart'
+                if native_reload and not restart and policy_update is None and self.layout.live:
+                    ini = load_settings(self.layout)['ini']
+                    schedule = native_schedule_only(ini, changes)
+                    if not changes or schedule:
+                        candidate = native_candidate(self.system, ini, ppsub_update)
+                        if candidate is not None:
+                            updates[NATIVE_RUNTIME] = ppsub_update
+                            action = 'mihomo_reload'
+                            if not dry_run:
+                                self.system._mihomo_update = {**candidate, 'schedule_only': schedule}
+            return updates, changes, 'restart' if restart else action
+
         if dry_run:
             if settings_revision(self.layout) != base_revision: raise ManagementError('CONFIG_REVISION_CONFLICT')
+            updates, changes, action = transaction_plan()
             settings = load_settings(self.layout)
             for namespace, fields in changes.items(): settings[namespace].update(fields)
             self.system.preflight(settings)
@@ -80,23 +96,23 @@ class ConfigManager:
         with operation_lock(self.layout):
             if self.journal() and self.journal()['phase'] not in {'complete', 'rolled_back'}: raise ManagementError('RECOVERY_REQUIRED')
             if settings_revision(self.layout) != base_revision: raise ManagementError('CONFIG_REVISION_CONFLICT')
-            updates, changes, action = self.plan(patch, reset_source)
-            if policy_update is not None:
-                updates['etc/paopaogw/files/clash-policy.json'] = None if policy_update is False else policy_update
-                action = policy_action()
-            if ppsub_update is not None:
-                updates['etc/paopaogw/files/ppsub.json'] = ppsub_update
-                action = 'restart'
-            if restart: action = 'restart'
+            updates, changes, action = transaction_plan()
             if not updates and not restart: return {'status': 'unchanged', 'revision': base_revision}
             settings = load_settings(self.layout)
             for namespace, fields in changes.items(): settings[namespace].update(fields)
             self.system.preflight(settings)
             before = self.system.status()
+            if action == 'mihomo_reload' and native_reload and not before.get('paopaogw', {}).get('active'):
+                from mihomo_reload import NATIVE_RUNTIME
+                updates.pop(NATIVE_RUNTIME, None)
+                action = 'restart'
             backup = self.backups.create(updates, {'services': before, 'kind': 'config'})
             original = self.backups.index(backup)['files']
             journal = {'kind': 'config', 'phase': 'prepared', 'backup': backup, 'services': before,
                        'expected': {path: [None if raw is None else digest(raw), None if original[path] is None else original[path]['sha256']] for path, raw in updates.items()}}
+            if action == 'mihomo_reload' and native_reload:
+                journal['restore_services'] = {'paopaogw': before['paopaogw']}
+                journal['verify_native_restore'] = True
             if action == 'none' and set(changes) <= {'api', 'maintenance'}:
                 affected = set()
                 if changes.get('api'): affected.add('paopaogw-api')
@@ -147,6 +163,8 @@ class ConfigManager:
                 settings = load_settings(self.layout)
                 if restore.get('paopaogw', {}).get('active'):
                     runtime = self.system.wait(settings)
+                    if journal.get('verify_native_restore'):
+                        self.system.verify_current(settings)
                     from manage_operations import remember_loaded
                     remember_loaded(self.layout, settings_revision(self.layout), runtime)
                 if restore.get('paopaogw-api', {}).get('active'):

@@ -18,6 +18,12 @@ SERVICES = ('paopaogw', 'paopaogw-api', 'paopaogw-subscription', 'paopaogw-obser
             'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local')
 
 
+def native_schedule_only(ini, changes):
+    return (set(changes) == {'ini'} and bool(changes['ini'])
+            and set(changes['ini']) <= {'subtime', 'subcron'}
+            and ini['mode'] == 'suburl' and ini['suburl'].startswith('ppsub@'))
+
+
 class MihomoPolicyError(ManagementError):
     def __init__(self, detail):
         super().__init__('MIHOMO_POLICY_INVALID')
@@ -202,8 +208,8 @@ class System:
         if self.layout.live and action in {'reload', 'restart', 'mihomo_reload'} and before.get('paopaogw', {}).get('active'):
             try: self._old_runtime = self.runtime()
             except Exception: pass  # CLI can repair a saved listener that no longer matches the running core.
-            if action == 'reload' and self._old_runtime:
-                from pathlib import Path
+            schedule = action == 'mihomo_reload' and self._mihomo_update.get('schedule_only')
+            if (action == 'reload' or schedule) and self._old_runtime:
                 pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
                 if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
                 # Fence the controller before the persistent INI can change. The
@@ -214,7 +220,6 @@ class System:
     def verify_loaded(self, settings):
         pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ValueError()
-        from pathlib import Path
         path = Path('/proc') / pid / 'root/tmp/sniffbox_running.ini'
         if path.stat().st_size > 2*1024*1024: raise ValueError()
         values = parse_assignments(path.read_bytes())
@@ -282,7 +287,7 @@ class System:
             System(self.layout, timeout=2).wait_api(settings)
             checks.append('observer_api')
         return checks
-    def wait(self, settings, old=None, action=None):
+    def wait(self, settings, old=None, action=None, *, schedule_only=False):
         if not self.layout.live: return {'status': 'staged'}
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
@@ -293,7 +298,14 @@ class System:
                 actual = runtime.get('data', runtime)
                 previous = old.get('data', old) if old else {}
                 if not isinstance(actual.get('boot_id'), str) or not re.fullmatch(r'[0-9a-f-]{36}', actual['boot_id']) or not re.fullmatch(r'[0-9a-f]{64}', actual.get('config_revision', '')): raise ValueError()
-                if action == 'reload' and (actual.get('boot_id') != previous.get('boot_id') or actual.get('config_revision') == previous.get('config_revision')): raise ValueError()
+                if action == 'reload':
+                    if actual['boot_id'] != previous.get('boot_id'): raise ValueError()
+                    # These scheduler inputs appear in the accepted INI, outside the Rust Config.
+                    if schedule_only:
+                        if (actual['config_revision'] != previous.get('config_revision')
+                                or not previous.get('loaded_at') or not actual.get('loaded_at')
+                                or actual['loaded_at'] == previous['loaded_at']): raise ValueError()
+                    elif actual['config_revision'] == previous.get('config_revision'): raise ValueError()
                 if action == 'restart' and previous.get('boot_id') and actual.get('boot_id') == previous.get('boot_id'): raise ValueError()
                 self.verify_loaded(settings)
                 if settings['ini']['mode'] in {'yaml', 'suburl'}:
@@ -333,17 +345,25 @@ class System:
         if action == 'mihomo_reload' and before.get('paopaogw', {}).get('active'):
             if not old: raise ManagementError('MIHOMO_RELOAD_IDENTITY_UNAVAILABLE')
             from mihomo_reload import apply_policy
+            if self._mihomo_update.get('schedule_only'):
+                self.client().request('/sniffbox/reload/core', {})
+                self.wait(settings, old, 'reload', schedule_only=True)
             evidence = apply_policy(self, self._mihomo_update, settings)
             result = self.wait(settings)
             previous = old.get('data', old)
             if result.get('boot_id') != previous.get('boot_id'):
                 raise ManagementError('MIHOMO_RELOAD_CORE_CHANGED')
+            if 'source_revision' in self._mihomo_update:
+                self.verify_current(settings)
             result['application'] = evidence
         elif action in {'reload', 'restart'} and before.get('paopaogw', {}).get('active'):
             if action == 'reload' and not old: action = 'restart'
             if action == 'reload': self.client().request('/sniffbox/reload/core', {})
             else: self.command('systemctl', 'restart', 'paopaogw')
-            result = self.wait(settings, old, action)
+            if action == 'reload' and native_schedule_only(settings['ini'], changes):
+                result = self.wait(settings, old, action, schedule_only=True)
+            else:
+                result = self.wait(settings, old, action)
         else: result = {'status': 'saved', 'reason': 'core_unchanged' if before.get('paopaogw', {}).get('active') else 'core_inactive'}
         api = changes.get('api', {})
         if api:

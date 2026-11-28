@@ -7,6 +7,8 @@ use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+mod store;
+use store::Store;
 
 pub const COOKIE: &str = "ppgw_session";
 pub const ABSOLUTE_SECONDS: u64 = 12 * 60 * 60;
@@ -22,12 +24,15 @@ struct Session {
 #[derive(Default)]
 struct State {
     credential: String,
+    last_write: Option<Instant>,
+    closed: bool,
     sessions: HashMap<String, Session>,
     attempts: HashMap<IpAddr, VecDeque<Instant>>,
     global_attempts: VecDeque<Instant>,
 }
 pub struct Sessions {
     state: Mutex<State>,
+    store: Option<Store>,
     absolute: Duration,
     idle: Duration,
 }
@@ -40,7 +45,7 @@ pub struct Lease {
 
 impl Default for Sessions {
     fn default() -> Self {
-        Self { state: Mutex::new(State::default()), absolute: Duration::from_secs(ABSOLUTE_SECONDS), idle: Duration::from_secs(IDLE_SECONDS) }
+        Self { state: Mutex::new(State::default()), store: None, absolute: Duration::from_secs(ABSOLUTE_SECONDS), idle: Duration::from_secs(IDLE_SECONDS) }
     }
 }
 fn digest(value: &str) -> String { hex::encode(Sha256::digest(value.as_bytes())) }
@@ -54,6 +59,40 @@ fn source_prefix(ip: IpAddr) -> IpAddr {
     }
 }
 impl Sessions {
+    pub fn from_environment(credential: &str) -> io::Result<Self> {
+        let Some(path) = std::env::var_os("PPGW_SESSION_STORE") else { return Ok(Self::default()); };
+        let store = Store::new(path.into())?;
+        Ok(Self::open(store, credential, Instant::now()))
+    }
+    fn open(store: Store, credential: &str, now: Instant) -> Self {
+        let mut result = Self::default();
+        let sessions = store.load(credential, now, result.absolute, result.idle).unwrap_or_default();
+        result.store = Some(store);
+        let mut state = result.state.lock().unwrap();
+        state.credential = credential.to_owned();
+        state.sessions = sessions;
+        // Replace rejected snapshots and drop expired entries before serving requests.
+        let _ = result.persist(&mut state, now);
+        drop(state);
+        result
+    }
+    fn persist(&self, state: &mut State, now: Instant) -> io::Result<()> {
+        if let Some(store) = &self.store {
+            if let Err(error) = store.save(state) {
+                tracing::warn!("could not save browser session state");
+                store.invalidate()?;
+                return Err(error);
+            }
+            state.last_write = Some(now);
+        }
+        Ok(())
+    }
+    pub fn shutdown(&self) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if state.closed { return Ok(()); }
+        state.closed = true;
+        self.persist(&mut state, Instant::now())
+    }
     #[cfg(test)]
     pub(crate) fn with_limits(absolute: Duration, idle: Duration) -> Self {
         Self { absolute, idle, ..Default::default() }
@@ -66,6 +105,7 @@ impl Sessions {
             for session in state.sessions.values() { let _ = session.revoke.send(true); }
             state.sessions.clear();
             state.credential = credential.to_owned();
+            let _ = self.persist(state, now);
         }
         state.sessions.retain(|_, session| {
             let keep = self.fresh(session, now);
@@ -100,38 +140,52 @@ impl Sessions {
     }
     pub fn issue(&self, credential: &str, old: Option<&str>, now: Instant) -> io::Result<String> {
         let mut state = self.state.lock().unwrap();
+        if state.closed { return Err(io::Error::other("server shutting down")); }
         self.synchronize(&mut state, credential, now);
+        let mut bytes = [0u8; 32];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
         if let Some(old) = old {
             if let Some(session) = state.sessions.remove(&digest(old)) { let _ = session.revoke.send(true); }
         }
         if state.sessions.len() >= MAX_SESSIONS { return Err(io::Error::other("session capacity")); }
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
         let raw = hex::encode(bytes);
         let (revoke, _) = watch::channel(false);
         state.sessions.insert(digest(&raw), Session { created: now, used: now, revoke });
+        if let Err(error) = self.persist(&mut state, now) {
+            state.sessions.remove(&digest(&raw));
+            return Err(error);
+        }
         Ok(raw)
     }
     pub fn authorize(&self, raw: &str, credential: &str, now: Instant) -> Option<Lease> {
         let mut state = self.state.lock().unwrap();
+        if state.closed { return None; }
         self.synchronize(&mut state, credential, now);
         let key = digest(raw);
         let session = state.sessions.get_mut(&key)?;
         session.used = now;
-        Some(Lease { context: key[..24].into(), key, remaining: (self.absolute - now.duration_since(session.created)).as_secs(), revoked: session.revoke.subscribe() })
+        let lease = Lease { context: key[..24].into(), key, remaining: (self.absolute - now.duration_since(session.created)).as_secs(), revoked: session.revoke.subscribe() };
+        if self.store.is_some() && state.last_write.is_none_or(|last| now.duration_since(last).as_secs() >= 60) {
+            let _ = self.persist(&mut state, now);
+        }
+        Some(lease)
     }
     pub fn valid(&self, lease: &Lease, credential: &str, now: Instant) -> bool {
         let mut state = self.state.lock().unwrap();
         self.synchronize(&mut state, credential, now);
         state.sessions.contains_key(&lease.key)
     }
-    pub fn revoke(&self, raw: &str) {
-        if let Some(session) = self.state.lock().unwrap().sessions.remove(&digest(raw)) { let _ = session.revoke.send(true); }
+    pub fn revoke(&self, raw: &str) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.remove(&digest(raw)) { let _ = session.revoke.send(true); }
+        self.persist(&mut state, Instant::now())
     }
-    pub fn revoke_all(&self) {
+    pub fn revoke_all(&self, credential: &str) {
         let mut state = self.state.lock().unwrap();
         for session in state.sessions.values() { let _ = session.revoke.send(true); }
         state.sessions.clear();
+        state.credential = credential.to_owned();
+        let _ = self.persist(&mut state, Instant::now());
     }
 }
 
@@ -240,7 +294,11 @@ pub async fn handle(stream: &mut tokio::net::TcpStream, req: &ReqHead, cfg: &cra
             } else { (401, "Unauthorized", serde_json::json!({"error":"LOGIN_REQUIRED"})) }
         }
         ("POST", "/sniffbox/auth/logout") if same_origin(req) && cookie_allowed(req) => {
-            if let Some(raw) = cookie(req) { cfg.sessions.revoke(raw); }
+            if let Some(raw) = cookie(req) {
+                if cfg.sessions.revoke(raw).is_err() {
+                    return respond::send(stream, 503, "Service Unavailable", &[("Cache-Control", "no-store"), ("Content-Type", "application/json")], br#"{"error":"SESSION_UNAVAILABLE"}"#, ka).await;
+                }
+            }
             set_cookie = Some(cookie_header(req, "", 0));
             (200, "OK", serde_json::json!({"authenticated":false}))
         }
@@ -255,6 +313,113 @@ pub async fn handle(stream: &mut tokio::net::TcpStream, req: &ReqHead, cfg: &cra
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::path::Path;
+
+    fn reopen(path: &Path, credential: &str, now: Instant) -> Sessions {
+        Sessions::open(Store::new(path.into()).unwrap(), credential, now)
+    }
+
+    #[test]
+    fn runtime_snapshot_preserves_only_digests_and_throttles_touches() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sessions.json");
+        let now = Instant::now();
+        let sessions = reopen(&path, "core-secret", now);
+        let raw = sessions.issue("core-secret", None, now).unwrap();
+        let snapshot = || fs::read_to_string(&path).unwrap();
+        let first = snapshot();
+        assert!(!first.contains(&raw) && !first.contains("core-secret"));
+        assert!(first.contains(&digest(&raw)));
+        assert!(first.contains(&digest("ppgw-session-store-v1:core-secret")));
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let touch = |seconds| sessions.authorize(&raw, "core-secret", now + Duration::from_secs(seconds)).unwrap();
+        touch(59);
+        assert_eq!(snapshot(), first);
+        touch(60);
+        let second = snapshot();
+        assert_ne!(second, first);
+        touch(110);
+        sessions.shutdown().unwrap();
+        assert_ne!(snapshot(), second);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        let later = now + Duration::from_secs(110 + IDLE_SECONDS - 5);
+        let restored = reopen(&path, "core-secret", later);
+        assert!(restored.authorize(&raw, "core-secret", later).is_some());
+        restored.revoke(&raw).unwrap();
+        assert!(reopen(&path, "core-secret", later).authorize(&raw, "core-secret", later).is_none());
+    }
+
+    #[test]
+    fn stored_sessions_expire_and_password_changes_survive_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sessions.json");
+        let now = Instant::now();
+        for elapsed in [IDLE_SECONDS, ABSOLUTE_SECONDS] {
+            let sessions = reopen(&path, "old", now);
+            let raw = sessions.issue("old", None, now).unwrap();
+            if elapsed == ABSOLUTE_SECONDS {
+                for step in (900..ABSOLUTE_SECONDS).step_by(900) {
+                    sessions.authorize(&raw, "old", now + Duration::from_secs(step)).unwrap();
+                }
+            }
+            let later = now + Duration::from_secs(elapsed + 1);
+            assert!(reopen(&path, "old", later).authorize(&raw, "old", later).is_none());
+        }
+        let sessions = reopen(&path, "old", now);
+        let raw = sessions.issue("old", None, now).unwrap();
+        assert!(reopen(&path, "new", now).authorize(&raw, "new", now).is_none());
+        let raw = sessions.issue("old", None, now).unwrap();
+        assert!(sessions.authorize(&raw, "changed", now).is_none());
+        assert!(reopen(&path, "old", now).authorize(&raw, "old", now).is_none());
+        let raw = sessions.issue("changed", None, now).unwrap();
+        sessions.revoke_all("next");
+        assert!(reopen(&path, "next", now).authorize(&raw, "next", now).is_none());
+    }
+
+    #[test]
+    fn corrupt_foreign_oversize_and_unsafe_snapshots_are_discarded() {
+        use serde_json::{Value, json};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sessions.json");
+        let now = Instant::now();
+        let sessions = reopen(&path, "proof", now);
+        let raw = sessions.issue("proof", None, now).unwrap();
+        let original = fs::read(&path).unwrap();
+        let original_doc: Value = serde_json::from_slice(&original).unwrap();
+        let rejected = || {
+            assert!(reopen(&path, "proof", now).authorize(&raw, "proof", now).is_none());
+            let doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(doc["sessions"], json!([]));
+        };
+        for (field, value) in [("schema", json!(2)), ("boot_id", json!("another-boot")),
+            ("sessions", json!(vec![original_doc["sessions"][0].clone(); MAX_SESSIONS + 1]))] {
+            let mut doc = original_doc.clone();
+            doc[field] = value;
+            fs::write(&path, doc.to_string()).unwrap();
+            rejected();
+        }
+        for (field, value) in [("key", json!("invalid")), ("created_mono_secs", json!(-1)),
+            ("used_mono_secs", json!(u64::MAX))] {
+            let mut doc = original_doc.clone();
+            doc["sessions"][0][field] = value;
+            fs::write(&path, doc.to_string()).unwrap();
+            rejected();
+        }
+        fs::write(&path, "{").unwrap();
+        rejected();
+        fs::write(&path, &original).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        rejected();
+        let other = directory.path().join("other");
+        fs::rename(&path, &other).unwrap();
+        fs::write(&other, &original).unwrap();
+        symlink(&other, &path).unwrap();
+        rejected();
+        assert_eq!(fs::read(other).unwrap(), original);
+        assert!(fs::symlink_metadata(path).unwrap().is_file());
+    }
     fn request(method: &str, headers: &[(&str, &str)]) -> ReqHead {
         ReqHead { method: method.into(), path: "/sniffbox/auth/login".into(), http11: true,
             headers: headers.iter().map(|(key, value)| ((*key).into(), value.as_bytes().to_vec())).collect() }
@@ -267,7 +432,7 @@ mod tests {
         let second = sessions.issue("password-proof", None, now).unwrap();
         assert_eq!(first.len(), 64); assert_ne!(first, second);
         let first_lease = sessions.authorize(&first, "password-proof", now).unwrap();
-        sessions.revoke(&first);
+        sessions.revoke(&first).unwrap();
         assert!(*first_lease.revoked.borrow()); assert!(!sessions.valid(&first_lease, "password-proof", now));
         assert!(sessions.authorize(&second, "password-proof", now + Duration::from_secs(2)).is_some());
         assert!(sessions.authorize(&second, "password-proof", now + Duration::from_secs(5)).is_none());

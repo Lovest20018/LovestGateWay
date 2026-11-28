@@ -147,6 +147,11 @@ pub fn process_ppsub(
         serde_json::from_str(&content).map_err(|e| PpsubErr::Config(e.to_string()))?;
 
     let subs = parse_subs(&cfg);
+    let offline = std::env::var_os("PPGW_SUB_RESOLUTION_CACHE");
+    if offline.is_some() && (std::env::var("PPGW_SUB_CACHE_ONLY").as_deref() != Ok("1")
+        || parse_rules(&cfg).iter().any(|r| !r.url.is_empty() || r.typ == "url" || r.typ == "rule-set")) {
+        return Err(PpsubErr::Config("offline candidate requires cached subscriptions and static rules".into()));
+    }
 
     pp_log(&format!(
         "config={config_file} output={output_file} dns_burn={dns_burn}"
@@ -190,7 +195,11 @@ pub fn process_ppsub(
         "Step 2/4: processing proxy nodes{}",
         if dns_burn { " (dns_burn ON)" } else { "" }
     ));
-    let resolution = if dns_burn {
+    let resolution = if dns_burn && let Some(path) = &offline {
+        let cached = path.to_str().and_then(state::RetryState::load)
+            .ok_or_else(|| PpsubErr::Config("missing offline DNS snapshot".into()))?;
+        retry::offline_resolution(&cached, &subs, &sub_results, ex_dns)?
+    } else if dns_burn {
         let dns_servers = proxies::collect_dns_servers(ex_dns);
         proxies::resolve_all(&sub_results, &dns_servers, crate::dnsutil::ipv6_enabled())
     } else {
@@ -202,6 +211,10 @@ pub fn process_ppsub(
     std::fs::write(output_file, buf)
         .map_err(|e| PpsubErr::Write(output_file.to_string(), e.to_string()))?;
     pp_log(&format!("wrote {output_file} ({bytes} bytes)"));
+    if offline.is_some() {
+        // The editor only consumes the fragment and cache status, not retry jobs or proxy probes.
+        return Ok(());
+    }
 
     let at = subinfo::now();
     let entries: Vec<subinfo::Entry> = sub_results

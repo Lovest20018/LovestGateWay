@@ -18,6 +18,8 @@ TimeoutStopSec=30
 LimitNOFILE=1048576
 UMask=0027
 RuntimeDirectory=paopaogw
+RuntimeDirectoryPreserve=restart
+Environment=PPGW_SESSION_STORE=/run/paopaogw/sessions.json
 RuntimeDirectoryMode=0750
 PrivateTmp=yes
 ProtectHome=yes

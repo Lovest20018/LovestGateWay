@@ -149,7 +149,7 @@ pub async fn run(
         }
     }
     tracing::info!("web server shutting down");
-    Ok(())
+    cfg.sessions.shutdown()
 }
 
 async fn handle_conn(
@@ -876,7 +876,7 @@ mod session_http_tests {
         let raw = cfg.sessions.issue(&proof, None, std::time::Instant::now()).unwrap();
         let lease = cfg.sessions.authorize(&raw, &proof, std::time::Instant::now()).unwrap();
         let work = session::guard(&cfg, Some(&lease), std::future::pending::<io::Result<()>>());
-        let cancel = async { tokio::task::yield_now().await; cfg.sessions.revoke(&raw); };
+        let cancel = async { tokio::task::yield_now().await; cfg.sessions.revoke(&raw).unwrap(); };
         let (result, _) = tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(work, cancel) }).await.unwrap();
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         let raw = cfg.sessions.issue(&proof, None, std::time::Instant::now()).unwrap();

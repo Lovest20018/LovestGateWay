@@ -60,8 +60,24 @@ def render_effective_candidate(layout, ini, target):
 
     path = layout.path('etc/paopaogw/files/clash-policy.json')
     policy = json.loads(path.read_bytes()) if path.is_file() else None
-    _, effective = read_effective_policy(target, policy, source_identity(ini))
+    document, effective = read_effective_policy(target, policy, source_identity(ini))
     target.write_text(yaml.safe_dump(effective, allow_unicode=True, sort_keys=False), encoding='utf-8')
+    return document, effective
+
+
+def generate_ppsub(layout, pid, source, output, env, timeout):
+    binary = layout.path('usr/local/lib/paopaogw/bin/sniffbox')
+    subprocess.run(['nsenter', '-t', pid, '-m', '--', str(binary), 'ppgw', '-ppsub', str(source),
+                    '-output', str(output)], env=env, check=True, timeout=timeout,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def merge_ppsub(layout, pid, ini, output, merged):
+    binary = layout.path('usr/local/lib/paopaogw/bin/sniffbox')
+    subprocess.run(['nsenter', '-t', pid, '-m', '--', str(binary), 'ppgw', '-input', str(output),
+                    '-input', '/tmp/clash_base.yaml', '-output', str(merged)],
+                   check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return render_effective_candidate(layout, ini, merged)
 
 
 def payload_content(raw):
@@ -169,17 +185,12 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             progress('fetching')
             # No controller script runs in another service's cgroup. The live
             # controller keeps forwarding while these downloads are validated.
-            subprocess.run(prefix + [str(code / 'sniffbox'), 'ppgw', '-ppsub',
-                str(source), '-output', str(output)],
-                env=env, check=True, timeout=240, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            generate_ppsub(layout, pid, source, output, env, 240)
             progress('validating')
             phase = 'validating'
             # Match the controller's merge, including its existing geodata mode,
             # listeners and paths. A raw PPsub fragment lacks those defaults.
-            subprocess.run(prefix + [str(code / 'sniffbox'), 'ppgw', '-input', str(output),
-                '-input', '/tmp/clash_base.yaml', '-output', str(merged)],
-                check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            render_effective_candidate(layout, ini, merged)
+            merge_ppsub(layout, pid, ini, output, merged)
             subprocess.run(prefix + [str(code / 'clash'), '-t', '-d', '/etc/config/clash', '-f', str(merged)],
                 check=True, timeout=45, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             status = json.loads((stage / 'status.json').read_bytes())

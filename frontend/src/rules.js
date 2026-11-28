@@ -1,45 +1,91 @@
 import {modeControl} from './mode-control.js';
 import {icon} from './icons.js';
 import {snapshot,isGroup,segment,nodeLabel,delay} from './proxy-model.js';
-import {rulesSnapshot,providersSnapshot,rulePage,proxyChain,matchLog,testAddress,geoResult} from './rule-model.js';
+import {rulesSnapshot,providersSnapshot,rulePage,proxyChain,matchLog,testAddress,geoResult,ruleColumns,columnPreferences,date,ruleType} from './rule-model.js';
+import {metrics} from './monitor-view.js';
 
 const make=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const button=(text,callback)=>{const node=make('button',text,'btn');node.type='button';node.addEventListener('click',callback);return node;};
 const field=(name,input)=>{const node=make('label');node.append(make('span',name),input);return node;};
-const date=value=>{if(!value)return '—';const parsed=new Date(typeof value==='number'?(value>1e12?value:value*1000):value);return Number.isFinite(parsed.getTime())?parsed.toLocaleString('zh-CN'):'—';};
 const groupType=node=>node?.smart?'智能测速':node?.type==='Selector'&&node.failover===true?'手动 · 故障转移':({Selector:'手动选择',URLTest:'测速模式',Fallback:'故障转移',LoadBalance:'负载均衡',Relay:'中继'})[node?.type]||node?.type||'未知';
 
 export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const supported=!initialInfo||['yaml','suburl'].includes(initialInfo.mode);
-  let rows=[],providers=[],proxies={},mode='',geo=[],loaded=false,rulesCurrent=false,proxiesCurrent=false,disposed=false,paused=false,busy=false,reading=false,resumeRequested=false,query='',pageNumber=1,located=null,testResult=null,drawerPath=[],drawerLimit=120;
+  let rows=[],providers=[],providersLoaded=false,proxies={},mode='',geo=[],loaded=false,rulesCurrent=false,proxiesCurrent=false,disposed=false,paused=false,busy=false,reading=false,resumeRequested=false,query='',pageNumber=1,located=null,testResult=null,drawerPath=[],drawerLimit=120;
   let ruleReadError='';
   let pageSize='auto';try{const saved=sessionStorage.getItem('rules_pageSize');if(['auto','20','50','100','all'].includes(saved))pageSize=saved;}catch{}
   let timer=null,sequence=0,readController=null;const controllers=new Set(),rowViews=new Map(),providerViews=new Map();
   const page=make('section',undefined,'rules-page layout-page');page.id='rules-page';
-  const header=make('header',undefined,'rules-head layout-heading'),titles=make('div',undefined,'layout-title'),actions=make('div',undefined,'layout-actions'),toolbar=make('div',undefined,'layout-toolbar layout-toolbar--panel'),title=make('h1','规则'),count=make('span','正在读取…','rules-count'),search=make('input');search.type='search';search.placeholder='搜索规则、目标或匹配内容';search.setAttribute('aria-label','搜索规则');
+  const header=make('header',undefined,'rules-head layout-heading'),titles=make('div',undefined,'layout-title'),actions=make('div',undefined,'layout-actions'),title=make('h1','规则'),count=make('span','正在读取…','rules-count'),search=make('input');search.type='search';search.placeholder='搜索规则、目标或匹配内容';search.setAttribute('aria-label','搜索规则');
   search.addEventListener('input',()=>{query=search.value;if(located!==null)setLocated(null);else{pageNumber=1;renderRows();}renderProviders();});
   const geoVersion=make('small',undefined,'rules-geo-version'),geoButton=button('手动更新 GEO 数据',()=>{if(!busy&&!paused){confirmText.textContent='数据库每 24 小时会自动尝试更新。手动下载并重新加载 GEO 数据会引起连接中断，确认立即更新吗？';confirmDialog.showModal();}}),modes=modeControl(next=>perform('切换模式',async()=>{await request('/configs',{method:'PATCH',body:{mode:next}});mode=next;})),modeButton=modes.root,refreshButton=button('刷新',()=>refresh());
-  geoButton.dataset.action='geo';refreshButton.prepend(icon('history'));titles.append(title,count);actions.append(modeButton,refreshButton);header.append(titles,actions);toolbar.append(search);
+  geoButton.dataset.action='geo';refreshButton.prepend(icon('history'));titles.append(title,count,geoVersion);actions.append(modeButton,refreshButton);header.append(titles,actions);
+  const metricBar=make('div',undefined,'monitor-metrics');
+  function panel(title,id,className){
+    const section=make('section',undefined,'glass monitor-card '+className);
+    section.id=id;section.hidden=true;section.setAttribute('aria-label',title);
+    const toggle=button(title,()=>{section.hidden=!section.hidden;toggle.setAttribute('aria-expanded',String(!section.hidden));});
+    toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls',id);actions.append(toggle);
+    section.append(make('h2',title));return section;
+  }
   const status=make('p',undefined,'rules-status');status.setAttribute('role','status');status.hidden=true;const notice=make('p','当前为 GLOBAL 全局模式，规则未生效。','rules-notice');notice.hidden=true;
-  const testSection=make('details',undefined,'rule-test layout-disclosure'),testTitle=make('summary','规则测试'),testBody=make('div',undefined,'layout-disclosure-body'),testForm=make('form'),testInput=make('input');testInput.type='text';testInput.autocomplete='off';testInput.spellcheck=false;testInput.placeholder='输入网址，例如 https://example.com';testInput.setAttribute('aria-label','规则测试网址');
+  const testSection=panel('规则测试','rule-test-panel','rule-test'),testForm=make('form'),testInput=make('input');testInput.type='text';testInput.autocomplete='off';testInput.spellcheck=false;testInput.placeholder='输入网址，例如 https://example.com';testInput.setAttribute('aria-label','规则测试网址');
   const testButton=make('button','测试','btn');testButton.type='submit';testButton.dataset.action='test';const clearInput=button('清空',()=>{testInput.value='';testInput.focus();});testForm.append(testInput,clearInput,testButton);
-  const testOutput=make('div',undefined,'rule-test-output');testBody.append(testForm,testOutput);testSection.append(testTitle,testBody);testForm.addEventListener('submit',event=>{event.preventDefault();runTest();});
-  const dataSection=make('details',undefined,'rule-data-tools layout-disclosure'),dataTitle=make('summary','数据管理'),dataBody=make('div',undefined,'layout-disclosure-body'),geoTools=make('div',undefined,'layout-toolbar rules-geo-tools');geoTools.append(geoVersion,geoButton);
-  const providerSection=make('section',undefined,'rule-providers'),providerHeading=make('h2','规则订阅'),providerActions=make('div',undefined,'rules-provider-actions'),updateAll=button('全部更新',()=>perform('全部更新',async()=>{for(const provider of providers){if(disposed||paused)break;await request('/providers/rules/'+segment(provider.name),{method:'PUT'});}},true)),providerList=make('div',undefined,'rule-provider-list');updateAll.dataset.action='update-all';providerActions.append(updateAll);providerSection.append(providerHeading,providerActions,providerList);dataBody.append(geoTools,providerSection);dataSection.append(dataTitle,dataBody);
-  const tableCard=make('section',undefined,'glass rules-table-card'),tip=make('p','把命中频率高的规则排在更前可以提高匹配效率。','rules-order-tip'),tableWrap=make('div',undefined,'rules-table-wrap');tableWrap.tabIndex=0;tableWrap.setAttribute('aria-label','规则列表，可横向滚动');
-  const table=make('table'),thead=make('thead'),headRow=make('tr');for(const name of ['启用','目标代理','类型','匹配内容','数量','命中','未命中','最近命中','最近未命中','优先级']){const th=make('th',name);th.scope='col';headRow.append(th);}thead.append(headRow);const tbody=make('tbody');table.append(thead,tbody);tableWrap.append(table);
-  const columnPanel=make('details',undefined,'monitor-columns rules-columns'),columnTitle=make('summary','列设置'),visibleColumns={};let savedColumns={};try{savedColumns=JSON.parse(localStorage.getItem('ppgw-rules-columns')||'{}')||{};}catch{}columnPanel.append(columnTitle);
-  function applyColumns(){for(const row of [headRow,...tbody.children]){if(row.classList.contains('rules-empty'))continue;[...row.children].forEach((cell,index)=>{cell.hidden=visibleColumns[index]===false;});}table.style.minWidth=Object.values(visibleColumns).some(value=>!value)?'760px':'990px';}
-  for(const [index,cell]of [...headRow.children].entries()){if(index<4)continue;const control=make('input');control.type='checkbox';control.checked=visibleColumns[index]=savedColumns[index]!==false;control.setAttribute('aria-label','显示规则列 '+cell.textContent);control.addEventListener('change',()=>{visibleColumns[index]=control.checked;try{localStorage.setItem('ppgw-rules-columns',JSON.stringify(visibleColumns));}catch{}applyColumns();});columnPanel.append(field(cell.textContent,control));}
-  const tableTools=make('div',undefined,'layout-toolbar layout-table-tools');tableTools.append(make('h2','规则列表'),columnPanel);tableCard.prepend(tableTools);
+  const testOutput=make('div',undefined,'rule-test-output');testSection.append(testForm,testOutput);testForm.addEventListener('submit',event=>{event.preventDefault();runTest();});
+  const dataSection=panel('数据与 GEO','rule-data-panel','rule-data-tools'),geoTools=make('div',undefined,'layout-toolbar rules-geo-tools'),geoFiles=make('span');geoTools.append(geoFiles,geoButton);
+  const providerSection=make('section',undefined,'rule-providers'),providerHeading=make('h2','规则订阅'),providerActions=make('div',undefined,'rules-provider-actions'),updateAll=button('全部更新',()=>perform('全部更新',async()=>{for(const provider of providers){if(disposed||paused)break;await request('/providers/rules/'+segment(provider.name),{method:'PUT'});}},true)),providerList=make('div',undefined,'rule-provider-list');updateAll.dataset.action='update-all';providerActions.append(updateAll);providerSection.append(providerHeading,providerActions,providerList);dataSection.append(geoTools,providerSection);
+  const tableCard=make('section',undefined,'glass monitor-card rules-table-card'),tableWrap=make('div',undefined,'rules-table-wrap');
+  tableWrap.tabIndex=0;tableWrap.setAttribute('aria-label','规则列表，可横向滚动');
+  const table=make('table'),thead=make('thead'),headRow=make('tr'),tbody=make('tbody');
+  const numericColumns=new Set(['index','size','hits','misses']);
+  const columnPanel=make('details',undefined,'monitor-columns rules-columns');columnPanel.append(make('summary','列设置'));
+  let savedColumns;try{savedColumns=JSON.parse(localStorage.getItem('ppgw-rules-columns'));}catch{}
+  const visibleColumns=columnPreferences(savedColumns);
+  function applyColumns(){
+    for(const row of [headRow,...tbody.children]){
+      if(row.classList.contains('rules-empty'))continue;
+      for(const cell of row.children)cell.hidden=!visibleColumns[cell.dataset.column];
+    }
+  }
+  for(const [key,name] of ruleColumns){
+    const th=make('th',name,numericColumns.has(key)?'num':'');th.scope='col';th.dataset.column=key;headRow.append(th);
+    if(['enabled','type','payload','proxy'].includes(key))continue;
+    const control=make('input');control.type='checkbox';control.checked=visibleColumns[key];control.setAttribute('aria-label','显示规则列 '+name);
+    control.addEventListener('change',()=>{visibleColumns[key]=control.checked;try{localStorage.setItem('ppgw-rules-columns',JSON.stringify(visibleColumns));}catch{}applyColumns();});
+    columnPanel.append(field(name,control));
+  }
+  thead.append(headRow);table.append(thead,tbody);tableWrap.append(table);
+  function filterSelect(label){
+    const select=make('select');select.setAttribute('aria-label',label);
+    select.addEventListener('change',()=>{setLocated(null);});
+    return select;
+  }
+  const typeFilter=filterSelect('规则类型'),targetFilter=filterSelect('目标代理');
+  function updateFilter(control,title,values){
+    const choices=[...new Set(values.filter(Boolean))].sort(),signature=JSON.stringify(choices);
+    if(control.dataset.choices===signature)return;
+    const previous=control.value;control.dataset.choices=signature;
+    control.replaceChildren(...['',...choices].map(key=>{const option=make('option',key||title);option.value=key;return option;}));
+    if(choices.includes(previous))control.value=previous;
+  }
+  const tableTools=make('div',undefined,'layout-toolbar layout-table-tools');
+  tableTools.append(make('h2','规则列表'),search,typeFilter,targetFilter,columnPanel);tableCard.append(tableTools);
   const locationBar=make('div',undefined,'layout-toolbar'),locationText=make('span');
   locationBar.hidden=true;locationText.setAttribute('role','status');
   locationBar.append(locationText,button('清除定位',()=>{setLocated(null);search.focus();}));
   const pagination=make('div',undefined,'rules-pagination'),size=make('select');size.setAttribute('aria-label','每页规则数');for(const value of ['auto','20','50','100','all']){const option=make('option',({auto:'自动',all:'全部'})[value]||value);option.value=value;size.append(option);}size.value=pageSize;size.addEventListener('change',()=>{pageSize=size.value;pageNumber=1;try{sessionStorage.setItem('rules_pageSize',pageSize);}catch{}renderRows();});
-  const previous=button('上一页',()=>{pageNumber--;renderRows();}),next=button('下一页',()=>{pageNumber++;renderRows();}),pageCount=make('span');pagination.append(field('每页',size),previous,pageCount,next);tableCard.append(tip,locationBar,tableWrap,pagination);
+  const previous=button('上一页',()=>{pageNumber--;renderRows();}),next=button('下一页',()=>{pageNumber++;renderRows();}),pageCount=make('span');pagination.append(field('每页',size),previous,pageCount,next);tableCard.append(locationBar,tableWrap,pagination);
   const confirmDialog=make('dialog',undefined,'rules-dialog rules-confirm');confirmDialog.setAttribute('aria-label','确认更新 GEO 数据');const confirmTitle=make('h2','更新 GEO 数据'),confirmText=make('p'),cancel=button('取消',()=>confirmDialog.close()),confirm=button('确认更新',()=>{if(!confirmDialog.open)return;confirmDialog.close();perform('GEO 更新',async()=>{const result=geoResult(await request('/upgrade/geo',{method:'POST',timeout:120000}));geo=result.files;renderGeo();if(!result.complete)throw Error(result.message);return result.message;},true);});confirm.dataset.action='confirm-geo';confirmDialog.append(confirmTitle,confirmText,cancel,confirm);
-  const drawer=make('dialog',undefined,'rules-dialog rule-group-dialog');drawer.setAttribute('aria-label','目标节点组');const drawerHead=make('header'),back=button('返回上层',()=>{drawerPath.pop();drawerLimit=120;renderDrawer();}),drawerTitle=make('h2'),close=button('关闭',()=>drawer.close());drawerHead.append(back,drawerTitle,close);const drawerHint=make('p',undefined,'rule-group-hint'),drawerList=make('div',undefined,'rule-group-list'),more=button('显示更多',()=>{drawerLimit+=120;renderDrawer();});drawer.append(drawerHead,drawerHint,drawerList,more);drawer.addEventListener('close',()=>{drawerPath=[];});
-  const feedback=make('div',undefined,'layout-feedback'),tools=make('div',undefined,'layout-tools-grid');feedback.append(status,notice);tools.append(testSection,dataSection);page.append(header,toolbar,feedback,tools,tableCard,confirmDialog,drawer);host.replaceChildren(page);
+  const drawer=make('dialog',undefined,'rules-dialog rule-group-dialog');drawer.setAttribute('aria-label','目标节点组');
+  const drawerHead=make('header'),drawerTitle=make('h2'),close=button('关闭',()=>drawer.close());
+  const back=button('返回上层',()=>navigateDrawer(drawerPath.slice(0,-1)));drawerHead.append(drawerTitle,back,close);
+  const crumbs=make('nav',undefined,'rule-crumbs');crumbs.setAttribute('aria-label','节点组路径');
+  const drawerSearch=make('input');drawerSearch.type='search';drawerSearch.placeholder='搜索组内节点';drawerSearch.setAttribute('aria-label',drawerSearch.placeholder);
+  drawerSearch.addEventListener('input',()=>{drawerLimit=120;renderDrawer();});
+  const drawerHint=make('p',undefined,'rule-group-hint'),drawerList=make('div',undefined,'rule-group-list'),more=button('显示更多',()=>{drawerLimit+=120;renderDrawer();});
+  drawer.append(drawerHead,crumbs,drawerSearch,drawerHint,drawerList,more);drawer.addEventListener('close',()=>{drawerPath=[];});
+  const feedback=make('div',undefined,'layout-feedback');feedback.append(status,notice);
+  page.append(header,feedback,metricBar,testSection,dataSection,tableCard,confirmDialog,drawer);host.replaceChildren(page);
 
   function message(text,readError=false){if(disposed)return;status.textContent=text;status.hidden=!text;status.dataset.readError=String(readError);}
   function actionState(){
@@ -70,7 +116,7 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
         if(rulesResult.status==='rejected')throw rulesResult.reason;
         rows=rulesSnapshot(rulesResult.value);loaded=true;rulesCurrent=true;
       }catch(error){if(!loaded)ruleReadError=error.message;errors.push('规则：'+error.message);}
-      if(providerResult.status==='fulfilled'){try{providers=providersSnapshot(providerResult.value);}catch(error){errors.push(error.message);}}else errors.push('规则订阅：'+providerResult.reason.message);
+      if(providerResult.status==='fulfilled'){try{providers=providersSnapshot(providerResult.value);providersLoaded=true;}catch(error){errors.push(error.message);}}else errors.push('规则订阅：'+providerResult.reason.message);
       if(configResult.status==='fulfilled'&&typeof configResult.value?.mode==='string')mode=configResult.value.mode.toLowerCase();else{mode='';errors.push('运行模式未确认。');}
       proxiesCurrent=false;if(proxyResult.status==='fulfilled'&&proxyResult.value?.proxies&&typeof proxyResult.value.proxies==='object'){proxies=snapshot(proxyResult.value).proxies;proxiesCurrent=true;}else errors.push('目标节点状态未确认。');
       if(geoState.status==='fulfilled'&&Array.isArray(geoState.value?.files))geo=geoState.value.files;else errors.push('GEO 状态未确认。');
@@ -84,20 +130,29 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
     catch(error){if(!disposed)message(description+'未完成：'+(error.name==='AbortError'?'响应未确认，请刷新状态后再决定是否重试。':error.message));}
     finally{busy=false;if(!disposed){render();if(resumeRequested){resumeRequested=false;refresh();}else if(reload)refresh(false);else schedule();}}
   }
-  function renderGeo(){const version=geo.find(file=>typeof file?.version==='string'&&file.version)?.version;geoVersion.textContent=version?'GEO '+version.slice(0,10):'';}
+  function renderGeo(){geoFiles.textContent=geo.map(file=>[file?.name,file?.version].filter(Boolean).join(' ')).filter(Boolean).join(' · ');const version=geo.find(file=>typeof file?.version==='string'&&file.version)?.version;geoVersion.textContent=version?'GEO '+version.slice(0,10):'';}
   function createRow(row){
-    const tr=make('tr');const cells=Array.from({length:10},()=>make('td'));tr.append(...cells);const toggle=make('input');toggle.type='checkbox';toggle.setAttribute('aria-label','启用规则 '+row.index);cells[0].append(toggle);
-    const target=button('',()=>{if(isGroup(proxies[view.row.proxy]))openGroup(view.row.proxy);});target.className='rule-target';const chain=make('span',undefined,'rule-chain');cells[1].append(target,chain);
-    const view={tr,cells,toggle,target,chain,row};toggle.addEventListener('change',()=>{const current=view.row,disabled=!toggle.checked;toggle.checked=current.extra.disabled!==true;if(!current.canToggle||busy||paused||reading||!rulesCurrent||!mode||mode!=='rule')return;perform(disabled?'临时停用规则':'临时启用规则',async()=>{await request('/rules/disable',{method:'PATCH',body:{[String(current.index)]:disabled}});if(disposed)return;current.extra.disabled=disabled;return '下次配置重载后恢复。';});});return view;
+    const tr=make('tr'),cells={};
+    for(const [key] of ruleColumns){const cell=make('td',undefined,numericColumns.has(key)?'num':'');cell.dataset.column=key;cells[key]=cell;tr.append(cell);}
+    const toggle=make('input');toggle.type='checkbox';toggle.setAttribute('aria-label','启用规则 '+row.index);cells.enabled.append(toggle);
+    const target=button('',()=>{if(isGroup(proxies[view.row.proxy]))openGroup(view.row.proxy);});target.className='rule-target';
+    const chain=make('span',undefined,'rule-chain'),badge=make('span',undefined,'rule-type');cells.proxy.append(target,chain);cells.type.append(badge);
+    const view={tr,cells,toggle,target,chain,badge,row};
+    toggle.addEventListener('change',()=>{const current=view.row,disabled=!toggle.checked;toggle.checked=current.extra.disabled!==true;if(!current.canToggle||busy||paused||reading||!rulesCurrent||!mode||mode!=='rule')return;perform(disabled?'临时停用规则':'临时启用规则',async()=>{await request('/rules/disable',{method:'PATCH',body:{[String(current.index)]:disabled}});if(disposed)return;current.extra.disabled=disabled;return '下次配置重载后恢复。';});});return view;
   }
   function renderRows(){
     count.textContent=loaded?rows.length+' 条规则':ruleReadError?'读取失败':'正在读取…';
-    const selection=rulePage(rows,{query,located,page:pageNumber,pageSize}),matched=matchLog(testResult?.logs,rows,proxies)?.row;pageNumber=selection.page;const keep=new Set(),optimized=optimize();
+    const selection=rulePage(rows,{query,type:typeFilter.value,target:targetFilter.value,located,page:pageNumber,pageSize}),matched=matchLog(testResult?.logs,rows,proxies)?.row;pageNumber=selection.page;const keep=new Set(),optimized=optimize();
     locationBar.hidden=located===null;locationText.textContent=located===null?'':'当前仅显示定位规则 #'+located;
     for(const [position,row]of selection.rows.entries()){
       const key=String(row.position);keep.add(key);let view=rowViews.get(key);if(!view){view=createRow(row);rowViews.set(key,view);}view.row=row;view.tr.dataset.index=String(row.index);view.toggle.setAttribute('aria-label','启用规则 '+row.index);view.toggle.checked=row.extra.disabled!==true;view.toggle.hidden=!row.canToggle;view.tr.classList.toggle('off',row.extra.disabled===true);view.tr.classList.toggle('matched',matched===row);
-      view.target.textContent=row.proxy||'—';view.target.title=row.proxy;view.target.disabled=!proxiesCurrent||!isGroup(proxies[row.proxy]);const chain=proxyChain(proxies,row.proxy),end=chain.at(-1),label=end?nodeLabel(end,optimized):null;view.chain.textContent=label?'→ '+[label.flag,label.display].filter(Boolean).join(' '):'';view.chain.title=chain.join(' → ');
-      for(const [index,value]of [[2,row.type||'—'],[3,row.payload||'—'],[4,typeof row.size==='number'&&row.size>=0?String(row.size):'—'],[5,row.extra.hitCount??'—'],[6,row.extra.missCount??'—'],[7,date(row.extra.hitAt)],[8,date(row.extra.missAt)],[9,String(row.index)]])view.cells[index].textContent=typeof value==='string'||typeof value==='number'?value:'—';
+      view.target.textContent=row.proxy||'—';view.target.dataset.kind=row.proxy;view.target.setAttribute('aria-label',row.proxy||'—');view.target.title=row.proxy;view.target.disabled=!proxiesCurrent||!isGroup(proxies[row.proxy]);const chain=proxyChain(proxies,row.proxy),end=chain.at(-1),label=end?nodeLabel(end,optimized):null;view.chain.textContent=label?'→ '+[label.flag,label.display].filter(Boolean).join(' '):'';view.chain.title=chain.join(' → ');
+      const kind=ruleType(row.type),catchAll=kind==='MATCH'&&!row.payload;
+      view.badge.textContent=row.type||'—';view.badge.dataset.family=kind.startsWith('DOMAIN')?'domain':['GEOIP','GEOSITE'].includes(kind)?'geo':kind==='RULESET'?'set':'other';
+      view.cells.payload.classList.toggle('catch-all',catchAll);
+      const values={index:row.index,payload:row.payload||(catchAll?'全部剩余流量':'—'),size:typeof row.size==='number'&&row.size>=0?row.size:null,
+        hits:row.extra.hitCount,misses:row.extra.missCount,hitAt:date(row.extra.hitAt),missAt:date(row.extra.missAt)};
+      for(const [key,value] of Object.entries(values))view.cells[key].textContent=typeof value==='string'||typeof value==='number'?value:'—';
       if(tbody.children[position]!==view.tr)tbody.insertBefore(view.tr,tbody.children[position]||null);
     }
     for(const [key,view]of rowViews)if(!keep.has(key)){view.tr.remove();rowViews.delete(key);}
@@ -112,7 +167,7 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
         if(loaded&&!rows.length){const link=make('a','前往订阅与策略');link.href='#/subscriptions';cell.append(' ',link);}
       }
     }else empty?.remove();
-    pageCount.textContent=selection.page+' / '+selection.pages+' · '+selection.total+' 条';previous.disabled=selection.page<=1;next.disabled=selection.page>=selection.pages;tip.hidden=rows.length<=3;tableCard.classList.toggle('global',mode!=='rule');applyColumns();actionState();
+    pageCount.textContent=selection.page+' / '+selection.pages+' · '+selection.total+' 条';previous.disabled=selection.page<=1;next.disabled=selection.page>=selection.pages;tableCard.classList.toggle('global',mode!=='rule');applyColumns();actionState();
   }
   function renderProviders(){
     providerSection.hidden=!providers.length;providerHeading.textContent='规则订阅（'+providers.length+'）';const term=query.trim().toLocaleLowerCase(),visible=providers.filter(provider=>!term||provider.name.toLocaleLowerCase().includes(term)),keep=new Set();
@@ -120,17 +175,23 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
     for(const [name,view]of providerViews)if(!keep.has(name)){view.card.remove();providerViews.delete(name);}
   }
   function optimize(){try{return JSON.parse(localStorage.getItem('ppgw-proxy-settings')||'{}').optimize!==false;}catch{return true;}}
-  function openGroup(name){drawerPath=[name];drawerLimit=120;renderDrawer();if(!drawer.open)drawer.showModal();}
+  function navigateDrawer(path){drawerPath=path;drawerSearch.value='';drawerLimit=120;renderDrawer();}
+  function openGroup(name){navigateDrawer([name]);if(!drawer.open)drawer.showModal();}
   function renderDrawer(){
     const name=drawerPath.at(-1),group=proxies[name];if(!name||!isGroup(group)){if(drawer.open)drawer.close();return;}
     const optimized=optimize();
     const manual=group.type==='Selector'&&!group.smart;
     const hint=manual?(group.failover===true?'支持点击手动切换；当前节点健康检查失败时会自动故障转移。':'点击节点即可切换。'):'由核心自动选择；锁定操作请使用代理页。';
-    drawerTitle.textContent=name;back.hidden=drawerPath.length<=1;drawerHint.textContent=drawerPath.join(' → ')+' · '+groupType(group)+' · '+group.all.length+' 个节点。'+hint;drawerList.replaceChildren();
-    for(const member of group.all.slice(0,drawerLimit)){const child=proxies[member],row=make('div',undefined,'rule-group-row'),info=nodeLabel(member,optimized),choose=button([info.flag,info.display].filter(Boolean).join(' '),()=>perform('切换目标节点',async()=>{const live=proxies[name];if(!proxiesCurrent||!isGroup(live)||live.type!=='Selector'||live.smart||!live.all.includes(member)||live.now===member)return;await request('/proxies/'+segment(name),{method:'PUT',body:{name:member}});if(!disposed)live.now=member;}));choose.dataset.action='group-select';choose.dataset.unavailable=String(!proxiesCurrent||group.type!=='Selector'||group.smart===true||group.now===member);choose.setAttribute('aria-pressed',String(group.now===member));choose.title=member;row.dataset.node=member;const latency=delay({proxies},member,name);row.append(choose,make('span',isGroup(child)?groupType(child):latency===null?'—':latency===0?'超时':latency+' ms'));
-      if(isGroup(child)){const drill=button('查看子组',()=>{if(drawerPath.includes(member)){message('节点组存在循环引用，已停止继续展开。');return;}drawerPath.push(member);drawerLimit=120;renderDrawer();});drill.setAttribute('aria-label','查看子组 '+member);row.append(drill);}drawerList.append(row);
+    drawerTitle.textContent=name;back.hidden=drawerPath.length<=1;drawerHint.textContent=groupType(group)+' · '+group.all.length+' 个节点。'+hint;drawerList.replaceChildren();
+    crumbs.replaceChildren();drawerPath.forEach((key,index)=>{if(index)crumbs.append(' › ');crumbs.append(index===drawerPath.length-1?make('span',key):button(key,()=>navigateDrawer(drawerPath.slice(0,index+1))));});
+    const term=drawerSearch.value.trim().toLocaleLowerCase(),matches=group.all.filter(key=>key.toLocaleLowerCase().includes(term));
+    if(!matches.length)drawerList.append(make('p','没有匹配的节点。'));
+    for(const member of matches.slice(0,drawerLimit)){const child=proxies[member],row=make('div',undefined,'rule-group-row'),info=nodeLabel(member,optimized),choose=button([info.flag,info.display].filter(Boolean).join(' '),()=>perform('切换目标节点',async()=>{const live=proxies[name];if(!proxiesCurrent||!isGroup(live)||live.type!=='Selector'||live.smart||!live.all.includes(member)||live.now===member)return;await request('/proxies/'+segment(name),{method:'PUT',body:{name:member}});if(!disposed)live.now=member;}));choose.dataset.action='group-select';choose.dataset.unavailable=String(!proxiesCurrent||group.type!=='Selector'||group.smart===true||group.now===member);choose.setAttribute('aria-pressed',String(group.now===member));choose.title=member;row.dataset.node=member;const latency=delay({proxies},member,name);row.classList.toggle('selected',group.now===member);
+      const speed=make('span',latency===null?'—':latency===0?'超时':latency+' ms','rule-speed');speed.dataset.state=latency===null?'unknown':latency===0?'offline':'online';
+      row.append(choose,make('span',isGroup(child)?groupType(child):child?.type||'未知','rule-protocol'),speed);
+      if(isGroup(child)){const drill=button('查看子组',()=>{if(drawerPath.includes(member)){message('节点组存在循环引用，已停止继续展开。');return;}navigateDrawer([...drawerPath,member]);});drill.setAttribute('aria-label','查看子组 '+member);row.append(drill);}drawerList.append(row);
     }
-    more.hidden=drawerLimit>=group.all.length;more.textContent='显示更多（剩余 '+Math.max(0,group.all.length-drawerLimit)+' 个）';actionState();
+    more.hidden=drawerLimit>=matches.length;more.textContent='显示更多（剩余 '+Math.max(0,matches.length-drawerLimit)+' 个）';actionState();
   }
   function setLocated(index){
     located=index;pageNumber=1;renderTest();renderRows();
@@ -156,8 +217,13 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
     else testOutput.append(make('p','未取得可识别的匹配日志，不能据此确定命中规则。'));
     const details=make('details'),heading=make('summary','相关日志（'+logs.length+'）'),log=make('pre');log.textContent=logs.slice(0,2000).map(item=>(typeof item?.type==='string'?'['+item.type+'] ':'')+(typeof item?.payload==='string'?item.payload:'')).join('\n')||testResult.logsError||'暂无日志。';details.append(heading,log);testOutput.append(details);
   }
-  function render(){if(disposed)return;notice.hidden=mode==='rule'||!mode;notice.textContent=mode==='direct'?'当前为直连模式，规则未生效。':'当前为 GLOBAL 全局模式，规则未生效。';renderGeo();renderRows();renderProviders();if(drawer.open)renderDrawer();actionState();}
+  function render(){if(disposed)return;notice.hidden=mode==='rule'||!mode;notice.textContent=mode==='direct'?'当前为直连模式，规则未生效。':'当前为 GLOBAL 全局模式，规则未生效。';
+    updateFilter(typeFilter,'全部类型',rows.map(row=>row.type));updateFilter(targetFilter,'全部目标',rows.map(row=>row.proxy));
+    const hits=rows.map(row=>row.extra.hitCount).filter(Number.isFinite);
+    metrics(metricBar,[['规则总数',loaded?rows.length:'—'],['已启用',loaded?rows.filter(row=>row.extra.disabled!==true).length:'—'],
+      ['累计命中',hits.length?hits.reduce((sum,n)=>sum+n,0).toLocaleString():'—'],['规则订阅',providersLoaded?providers.length+' 个':'—']]);
+    renderGeo();renderRows();renderProviders();if(drawer.open)renderDrawer();actionState();}
   const visibility=()=>{if(document.hidden){clearTimeout(timer);sequence++;readController?.abort();reading=false;}else if(!disposed&&!paused)refresh(false);},focus=()=>{if(!disposed&&!paused&&!busy)refresh(false);};document.addEventListener('visibilitychange',visibility);window.addEventListener('focus',focus);
-  if(!supported){message('当前出站模式不使用 Mihomo 规则，请在网关设置中选择配置来源。');count.textContent='当前模式无规则';tools.hidden=toolbar.hidden=tableCard.hidden=true;geoButton.hidden=modeButton.hidden=refreshButton.hidden=true;}else if(!document.hidden)refresh();
+  if(!supported){message('当前出站模式不使用 Mihomo 规则，请在网关设置中选择配置来源。');count.textContent='当前模式无规则';metricBar.hidden=tableCard.hidden=actions.hidden=true;}else if(!document.hidden)refresh();
   return {refresh,dispose(){disposed=true;sequence++;clearTimeout(timer);for(const controller of controllers)controller.abort();document.removeEventListener('visibilitychange',visibility);window.removeEventListener('focus',focus);for(const dialog of [confirmDialog,drawer])if(dialog.open)dialog.close();host.replaceChildren();}};
 }
