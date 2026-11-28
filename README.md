@@ -1,6 +1,6 @@
 # LovestGateWay
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.9/lovestgateway.svg" width="320" height="96" alt="LovestGateWay">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.10/lovestgateway.svg" width="320" height="96" alt="LovestGateWay">
 
 [![正式版](https://img.shields.io/github/v/release/Lovest20018/LovestGateWay)](https://github.com/Lovest20018/LovestGateWay/releases/latest)
 [![Debian CI](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml/badge.svg)](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml)
@@ -43,26 +43,26 @@
 
 LovestSub 合并订阅的有效 `hosts`，网关的基础 DNS 和 `paopaogateway.dns` 仍由 `base.yaml` 决定。节点使用 `hosts` 域名别名时会展开到目标域名并保留原 TLS SNI。 [完整差异与上游评审记录](docs/project-differences-and-web-settings.md)
 
-## v0.2.9
+## v0.2.10
 
-- 代理与规则页显示「手动 · 故障转移」并保留手动切换；顶部模式切换收口为「规则」与「全局」，外部直连时提示恢复。
-- 订阅与策略编辑器收口为原生 LovestSub（默认导出 `lovestsub.json`，兼容旧 `ppsub.json`），支持三模式选择与手动组故障转移。
-- 多订阅私有 DoH/DoT 按节点域名隔离写入 Mihomo `proxy-server-nameserver-policy`，保留并展开 `hosts` 域名别名且保护 TLS SNI。
+- 常规服务重启保留当前浏览器管理会话，不再反复退出重新登录；显式停服、主机重启、退出与修改密码仍立即失效。
+- 原生 LovestSub 仅调整更新计划免重启，符合静态白名单的规则与节点组编辑通过 Mihomo 热加载生效并保留现有连接与选点。
+- 代理页新增分层视图与紧凑双栏置顶策略组，支持落点链路、快捷跳转、全局搜索与手风琴展开；规则页全面对齐面板视觉体系并修复零值时间显示。
 
-升级沿用已有的配置、订阅及节点组设置。详细说明见 [v0.2.9 发布说明](docs/releases/0.2.9.md)。
+升级沿用已有的配置、订阅及节点组设置。详细说明见 [v0.2.10 发布说明](docs/releases/0.2.10.md)。
 
 ## 界面预览
 
-以下为 v0.2.9 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
+以下为 v0.2.10 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
 
-![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.9/docs/images/overview.png)
+![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.10/docs/images/overview.png)
 
 <details>
 <summary>查看代理页面与暗色手机界面</summary>
 
-![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.9/docs/images/proxies.png)
+![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.10/docs/images/proxies.png)
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.9/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.10/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
 
 </details>
 
@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 | 节点失败后自动切换 | 在 **订阅 → 策略编辑 → 节点组** 选择「手动选择」，再勾选「故障转移」。日常可手动切换，全部候选失败时保留当前节点 |
 | 切换 Mihomo 运行模式 | **代理**和**规则**页顶部提供「规则」和「全局」。核心被外部设为 `direct` 时，页面会提示直连状态，点击「规则」即可恢复分流 |
 | 查看过去 1 小时 / 24 小时指标 | **设置 → 维护与 API**：开启观测 API 和 API 历史采集，然后在**概览 → 运行历史**查看；只供本机使用时 API 保留 `127.0.0.1` 监听 |
-| 更换管理密码或监听地址 | **设置**：预览影响后确认应用；密码变更或核心重启后重新登录继续查询原任务 |
+| 更换管理密码或监听地址 | **设置**：预览影响后确认应用；常规重启保留会话，密码变更后使用新密码重新登录继续查询原任务 |
 
 历史从开启后积累，不补造过去数据。连接失败率仅代表已观测 TCP 建连结果，不等同于网站成功率；延迟来自默认出口已有的近期检测，采集不会主动测速。[完整 Web 使用说明](docs/debian-web-settings.md)
 
