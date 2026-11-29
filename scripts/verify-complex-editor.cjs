@@ -20,9 +20,13 @@ const suffix = '跨区域多机场长名称'.repeat(9) + '<img src=x onerror=ale
 const providerNames = Array.from({length:counts.providers}, (_,i)=>`机场 ${i+1} ${suffix}`);
 const groupNames = Array.from({length:counts.groups}, (_,i)=>`策略组 ${i+1} ${suffix}`);
 const nodeNames = Array.from({length:counts.nodes}, (_,i)=>`节点 ${i+1} ${suffix}`);
+const policyAt = index=>index%4===1;
+const policyCount = groupNames.filter((_,index)=>policyAt(index)).length, nodeCount = counts.groups-policyCount;
 const native = {version:'PaoPaoGateWay 3.1', custom:{untouched:{credential:'hidden-extension'}},
   subs:providerNames.map((name,i)=>({name,url:`https://example.com/provider-${i}`,update_mode:i%2?'auto':'manual',update_interval:'6h',extension:{credential:`hidden-${i}`}})),
-  'node-groups':groupNames.map((name,i)=>({name,subs:[providerNames[i%counts.providers]],include:['DIRECT',nodeNames[i]],keywords:[`关键词-${i}-${suffix}`],exclude_keywords:['expired'],extension:{keep:i}})),
+  'node-groups':groupNames.map((name,i)=>({_clash_id:`g:${i}`,name,extension:{keep:i},...(policyAt(i)?
+    {subs:[],include:[groupNames[0],'DIRECT'],hidden_feature:{nested:[i]},monitor_url:'https://example.com/hidden'}:
+    {subs:[providerNames[i%counts.providers]],include:['DIRECT',nodeNames[i]],keywords:[`关键词-${i}-${suffix}`],exclude_keywords:['expired']})})),
   // Native PPsub keeps manual rule text. The last group is edited without references in this fixture.
   rules:Array.from({length:counts.rules}, (_,i)=>({priority:(i+1)*10,remark:`规则 ${i+1} ${suffix}`,fixrule:[`DOMAIN,fixture-${i}.example.com,${groupNames[i%(counts.groups-1)]}`],extension:{keep:i}}))};
 
@@ -54,7 +58,19 @@ async function exercise(browser, width) {
       if(target==='/sniffbox/subscription/apply') {
         const body=request.postDataJSON(), submitted=JSON.parse(body.value);
         assert.equal(body.edit_kind,kind);
-        python("from unified_editor import validate_ppsub;v=json.load(sys.stdin);validate_ppsub(v);print(json.dumps({'valid':True}))",submitted);
+        const validation=python(`
+from unified_editor import validate_ppsub, editor_error_details
+try:
+    validate_ppsub(json.load(sys.stdin))
+except ValueError as error:
+    details=editor_error_details(error)
+    if details is None:
+        raise
+    print(json.dumps({'failure':details}))
+else:
+    print('{}')
+`,submitted);
+        if(validation.failure)return reply(validation.failure,400);
         if(body.dry_run)return reply({action:'restart',editor_changed:true,changes:{},application:{action:'restart',core_active:true,services:[]}});
         posted=submitted;config=submitted;operation={status:'applied',message:'Complex fixture saved'};return reply(operation,202);
       }
@@ -66,26 +82,56 @@ async function exercise(browser, width) {
   const timings = {};
   const measure = async (name, action)=>{const begin=performance.now();await action();timings[name]=Math.round(performance.now()-begin);};
   const ready=()=>page.waitForFunction(()=>document.querySelector('.source-editor')?.dataset.editorState==='loaded');
-  const groups=page.locator('.groups > .item');
+  const groups=page.locator('.groups > .item'),policies=page.locator('.policy-groups > .item');
   const noOverflow=async()=>{
     const size=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
-    assert.ok(size.scroll<=size.width+1,JSON.stringify(size));
+    assert.ok(size.scroll<=size.width,JSON.stringify(size));
     return size;
   };
   try {
     await sessions.install(page);
-    await measure('load',async()=>{await page.goto(origin+'/ui/#/subscriptions');await ready();assert.equal(await groups.count(),counts.groups);});
+    await measure('load',async()=>{await page.goto(origin+'/ui/#/subscriptions');await ready();assert.equal(await groups.count(),nodeCount);assert.equal(await policies.count(),policyCount);});
     assert.equal(await page.locator('.subs > .item').count(),counts.providers);
     assert.equal(await page.locator('.rules > .item').count(),counts.rules);
     assert.equal(await page.locator('.source-editor img').count(),0,'long names must remain text');
-    assert.equal(await page.locator('.editor-section > .item[open]').count(),3,'only the first row of each section starts expanded');
+    assert.equal(await page.locator('.editor-section > .item[open]').count(),4,'only the first row of each section starts expanded');
+    assert.deepEqual(await page.locator('[data-group-index][open]').evaluateAll(cards=>cards.map(card=>card.dataset.groupIndex)),['1','0']);
     const save=page.locator('[data-ppsub-apply]');assert.equal(await save.isDisabled(),true);
-    await groups.last().getByRole('button',{name:'复制',exact:true}).click();assert.equal(await groups.count(),counts.groups+1);assert.equal(await save.isEnabled(),true,'copying a clean row enables saving');
+    for(const index of [1,2]){
+      const card=page.locator(`[data-group-index="${index}"]`),name=card.locator('[data-field=name]');
+      if(!await card.evaluate(node=>node.open))await card.locator('summary strong').click();
+      await name.fill('');await card.locator('summary strong').click();await save.click();
+      await card.locator('[data-field=name][aria-invalid=true]').waitFor();
+      assert.equal(await name.evaluate(node=>document.activeElement===node),true);
+      assert.equal(await card.locator('[data-editor-issue]').count(),1);
+      await name.fill(groupNames[index]);assert.equal(await save.isDisabled(),true);
+    }
+    await policies.nth(1).getByRole('button',{name:'上移',exact:true}).click();
+    assert.equal(await policies.first().locator('[data-field=name]').inputValue(),groupNames[5]);
+    assert.equal(await page.locator('[data-group-index="2"] [data-field=name]').inputValue(),groupNames[2]);
+    await policies.first().getByRole('button',{name:'下移',exact:true}).click();assert.equal(await save.isDisabled(),true);
+    await policies.first().getByRole('button',{name:'复制',exact:true}).click();
+    const policyCopy=policies.last(),copyJson=policyCopy.locator(':scope > .editor-advanced');
+    assert.equal(await policyCopy.getAttribute('data-group-index'),String(counts.groups));assert.equal(await policyCopy.evaluate(node=>node.open),true);
+    await copyJson.locator('summary').click();await page.waitForFunction(()=>document.querySelector('.policy-groups .item:last-of-type .editor-advanced textarea')?.value);
+    assert.deepEqual(JSON.parse(await copyJson.locator('textarea').inputValue()),{...initial['node-groups'][1],name:groupNames[1]+' 副本'});
+    const copyIncludes=policyCopy.getByRole('group',{name:'包含的组 / 策略',exact:true});
+    await copyIncludes.locator(':scope > .btn').click();
+    const choices=await copyIncludes.locator('datalist option').evaluateAll(options=>options.map(option=>option.value));
+    assert.equal(choices[0],groupNames[0]);assert.equal(choices[nodeCount],groupNames[1]);assert.deepEqual(choices.slice(nodeCount+policyCount,nodeCount+policyCount+3),['DIRECT','REJECT',nodeNames[0]]);
+    await policyCopy.getByRole('button',{name:'删除',exact:true}).click();await page.getByRole('dialog',{name:'删除策略组',exact:true}).getByRole('button',{name:'确认删除',exact:true}).click();assert.equal(await save.isDisabled(),true);
+    await page.getByRole('button',{name:'添加策略组',exact:true}).click();
+    const added=page.locator(`[data-group-index="${counts.groups}"]`);
+    assert.equal(await added.getAttribute('data-group-role'),'policy');
+    await added.getByRole('button',{name:'转为节点组',exact:true}).click();assert.equal(await added.getAttribute('data-group-role'),'node');
+    await added.getByRole('button',{name:'转为策略组',exact:true}).click();assert.equal(await added.getAttribute('data-group-role'),'policy');
+    await added.getByRole('button',{name:'删除',exact:true}).click();await page.getByRole('dialog',{name:'删除策略组',exact:true}).getByRole('button',{name:'确认删除',exact:true}).click();assert.equal(await save.isDisabled(),true);
+    await groups.last().getByRole('button',{name:'复制',exact:true}).click();assert.equal(await groups.count(),nodeCount+1);assert.equal(await save.isEnabled(),true,'copying a clean row enables saving');
     const confirmDelete=page.getByRole('dialog',{name:'删除节点组',exact:true}).getByRole('button',{name:'确认删除',exact:true});
-    await groups.last().getByRole('button',{name:'删除',exact:true}).click();await confirmDelete.click();assert.equal(await groups.count(),counts.groups);assert.equal(await save.isDisabled(),true,'deleting the unchanged copy restores the clean document');
-    await groups.last().getByRole('button',{name:'上移',exact:true}).click();assert.equal(await save.isEnabled(),true,'moving a clean row enables saving');await groups.nth(counts.groups-2).getByRole('button',{name:'下移',exact:true}).click();assert.equal(await save.isDisabled(),true,'moving the row back restores the clean document');
+    await groups.last().getByRole('button',{name:'删除',exact:true}).click();await confirmDelete.click();assert.equal(await groups.count(),nodeCount);assert.equal(await save.isDisabled(),true,'deleting the unchanged copy restores the clean document');
+    await groups.last().getByRole('button',{name:'上移',exact:true}).click();assert.equal(await save.isEnabled(),true,'moving a clean row enables saving');await groups.nth(nodeCount-2).getByRole('button',{name:'下移',exact:true}).click();assert.equal(await save.isDisabled(),true,'moving the row back restores the clean document');
     await noOverflow();
-    const target=groups.nth(counts.groups-1), editedName=`Edited ${kind} ${width} ${suffix}`;
+    const target=groups.last(), editedName=`Edited ${kind} ${width} ${suffix}`;
     await target.locator(':scope > summary').click();
     await measure('editLastGroup',()=>target.locator('[data-field=name]').fill(editedName));
     const pollBefore=providerPolls;
@@ -97,11 +143,12 @@ async function exercise(browser, width) {
     assert.equal(await target.locator('[data-field=name]').inputValue(),editedName);
     await target.scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(evidenceDir,`${kind}-${width}-groups.png`),animations:'disabled'});
-    await measure('copyLastGroup',async()=>{await target.getByRole('button',{name:'复制',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.groups > .item').length===61);});
-    assert.equal(await target.evaluate(node=>node.open),true,'summary row actions must not collapse the edited row');assert.equal(await groups.last().evaluate(node=>node.open),true,'copied rows open for editing');
+    await measure('copyLastGroup',async()=>{await target.getByRole('button',{name:'复制',exact:true}).click();assert.equal(await groups.count(),nodeCount+1);});
+    const editedCard=groups.nth(nodeCount-1);
+    assert.equal(await editedCard.evaluate(node=>node.open),true,'summary row actions must not collapse the edited row');assert.equal(await groups.last().evaluate(node=>node.open),true,'copied rows open for editing');
     assert.equal(await groups.last().locator('[data-field=name]').inputValue(),editedName+' 副本');
-    await measure('moveCopiedGroup',async()=>{await groups.last().getByRole('button',{name:'上移',exact:true}).click();assert.equal(await groups.nth(59).locator('[data-field=name]').inputValue(),editedName+' 副本');});
-    await measure('deleteCopiedGroup',async()=>{await groups.nth(59).getByRole('button',{name:'删除',exact:true}).click();await confirmDelete.click();assert.equal(await groups.count(),counts.groups);});
+    await measure('moveCopiedGroup',async()=>{await groups.last().getByRole('button',{name:'上移',exact:true}).click();assert.equal(await groups.nth(nodeCount-1).locator('[data-field=name]').inputValue(),editedName+' 副本');});
+    await measure('deleteCopiedGroup',async()=>{await groups.nth(nodeCount-1).getByRole('button',{name:'删除',exact:true}).click();await confirmDelete.click();assert.equal(await groups.count(),nodeCount);});
     const fixed=groups.last().getByRole('group',{name:'固定节点 / 组',exact:true});
     await fixed.locator(':scope > .btn').click();
     await fixed.locator('[data-field=include]').fill(nodeNames.at(-1));
@@ -133,7 +180,7 @@ async function exercise(browser, width) {
     assert.equal(posted.subs[7].update_interval,'7h');assert.deepEqual(posted.custom,native.custom);
     for(let i=0;i<counts.providers;i++)assert.deepEqual(posted.subs[i].extension,native.subs[i].extension);
     assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-    return {kind,width,counts,timings,providerPolls,backendValidated:true,untouchedDataPreserved:true,copyMoveDelete:true,tabsRetainDraft:true,longNamesAsText:true,noHorizontalOverflow:true,pageErrors:errors,unexpectedNetwork:unexpected};
+    return {kind,width,counts,timings,providerPolls,backendValidated:true,untouchedDataPreserved:true,copyMoveDelete:true,groupErrorsByDocumentIndex:true,tabsRetainDraft:true,longNamesAsText:true,noHorizontalOverflow:true,pageErrors:errors,unexpectedNetwork:unexpected};
   } catch(error) {
     await page.screenshot({path:path.join(evidenceDir,`failure-${kind}-${width}.png`)}).catch(()=>{});
     await fs.writeFile(path.join(evidenceDir,`failure-${kind}-${width}.json`),JSON.stringify({timings,providerPolls,errors,unexpected,error:String(error)},null,2)+'\n');
@@ -145,7 +192,7 @@ async function exercise(browser, width) {
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try {
     const results=[];
-    for(const width of [1440,320]) {
+    for(const width of [1440,375,320]) {
       const result=await exercise(browser,width);results.push(result);console.log(JSON.stringify(result));
       await fs.writeFile(path.join(evidenceDir,'browser-evidence.json'),JSON.stringify({syntheticOnly:true,results},null,2)+'\n');
     }

@@ -1,5 +1,7 @@
 // Copyright (c) 2026, https://blog.03k.org. All rights reserved.
 
+use crate::client_neighbors::MacBinding;
+use crate::client_remarks::{MacEdit, UpdateError, normalize_ip};
 use crate::http::ReqHead;
 use crate::server::ServerConfig;
 use crate::{respond, screen, sse};
@@ -11,6 +13,7 @@ use tokio::net::TcpStream;
 use tokio::sync::broadcast::error::RecvError;
 
 const JSON: (&str, &str) = ("Content-Type", "application/json");
+const REMARKS_HEADERS: &[(&str, &str)] = &[JSON, ("Cache-Control", "no-store")];
 
 pub async fn handle(
     stream: &mut TcpStream,
@@ -99,6 +102,10 @@ pub async fn handle(
             traffic_sse(stream, cfg, shutdown).await?;
             Ok(false)
         }
+        crate::client_remarks::PATH => {
+            client_remarks(stream, req, cfg, ka, body).await?;
+            Ok(ka)
+        }
         "/sniffbox/nodes" => {
             nodes_get(stream, cfg, ka).await?;
             Ok(ka)
@@ -174,6 +181,123 @@ pub async fn handle(
             Ok(ka)
         }
     }
+}
+
+async fn client_remarks(
+    stream: &mut TcpStream,
+    req: &ReqHead,
+    cfg: &ServerConfig,
+    ka: bool,
+    body: &[u8],
+) -> io::Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct IpChange {
+        ip: String,
+        remark: serde_json::Value,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct DeviceChange {
+        device_id: Option<u32>,
+        ips: Vec<String>,
+        remark: serde_json::Value,
+        #[serde(default)]
+        transfer_from: std::collections::BTreeMap<String, u32>,
+        mac: Option<MacChange>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+    enum MacChange {
+        Confirm { ip: String, binding: MacBinding },
+        Remove { binding: MacBinding },
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Change {
+        Ip(IpChange),
+        Device(DeviceChange),
+    }
+
+    if req.method == "GET" {
+        let body = match query_param(&req.path, "view").as_deref() {
+            Some("devices") => serde_json::to_vec(&cfg.client_remarks.device_snapshot())?,
+            Some("neighbor") => {
+                let Some(ip) = query_param(&req.path, "ip").and_then(|value| normalize_ip(&value)) else {
+                    return remarks_error(stream, 400, "Bad Request", "INVALID_IP", ka).await;
+                };
+                let source = cfg.client_neighbors.as_deref();
+                let suggestion = source.and_then(|source| cfg.client_remarks.neighbor_preview(&ip, source));
+                serde_json::to_vec(&serde_json::json!({"available": source.is_some(), "suggestion": suggestion}))?
+            }
+            _ => serde_json::to_vec(&serde_json::json!({"remarks": cfg.client_remarks.snapshot()}))?,
+        };
+        return respond::send(stream, 200, "OK", REMARKS_HEADERS, &body, ka).await;
+    }
+    if req.method != "POST" {
+        return respond::send(stream, 405, "Method Not Allowed", &[("Allow", "GET, POST")], b"", ka).await;
+    }
+    if !crate::subscription::origin_allowed(req) {
+        return reject_client_remarks_origin(stream, ka).await;
+    }
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return remarks_error(stream, 400, "Bad Request", "BAD_REQUEST", ka).await;
+    }
+    let Ok(change) = serde_json::from_slice::<Change>(body) else {
+        return remarks_error(stream, 400, "Bad Request", "BAD_REQUEST", ka).await;
+    };
+    let value = match &change { Change::Ip(change) => &change.remark, Change::Device(change) => &change.remark };
+    let remark = match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(remark) => remark.clone(),
+        _ => return remarks_error(stream, 400, "Bad Request", "BAD_REQUEST", ka).await,
+    };
+    let store = Arc::clone(&cfg.client_remarks);
+    let neighbors = cfg.client_neighbors.clone();
+    let response = tokio::task::spawn_blocking(move || {
+        let body = match change {
+            Change::Ip(change) => serde_json::to_vec(&store.update(&change.ip, &remark)?),
+            Change::Device(change) => {
+                let mac = change.mac.as_ref().map(|action| match action {
+                    MacChange::Confirm { ip, binding } => MacEdit::Confirm {
+                        ip, binding: binding.clone(), neighbors: neighbors.as_deref(),
+                    },
+                    MacChange::Remove { binding } => MacEdit::Remove(binding.clone()),
+                });
+                serde_json::to_vec(&store.update_device(change.device_id, change.ips, &remark, &change.transfer_from, mac)?)
+            }
+        };
+        body.map_err(|error| UpdateError::Persist(error.into()))
+    }).await;
+    match response {
+        Ok(Ok(body)) => {
+            return respond::send(stream, 200, "OK", REMARKS_HEADERS, &body, ka).await;
+        }
+        Ok(Err(UpdateError::Invalid(code @ ("IP_ALREADY_ASSIGNED" | "MAC_ALREADY_ASSIGNED" | "NEIGHBOR_CHANGED" | "MAC_BINDING_CHANGED")))) => {
+            return remarks_error(stream, 409, "Conflict", code, ka).await;
+        }
+        Ok(Err(UpdateError::Invalid("REMARKS_STORAGE_UNREADABLE"))) => {
+            return remarks_error(stream, 500, "Internal Server Error", "REMARKS_STORAGE_UNREADABLE", ka).await;
+        }
+        Ok(Err(UpdateError::Invalid(code))) => {
+            return remarks_error(stream, 400, "Bad Request", code, ka).await;
+        }
+        Ok(Err(UpdateError::Persist(error))) => tracing::warn!(%error, "client remarks persistence failed"),
+        Err(error) => tracing::warn!(%error, "client remarks task failed"),
+    }
+    remarks_error(stream, 500, "Internal Server Error", "PERSIST_FAILED", ka).await
+}
+
+pub(crate) async fn reject_client_remarks_origin(stream: &mut TcpStream, ka: bool) -> io::Result<()> {
+    remarks_error(stream, 403, "Forbidden", "ORIGIN_REJECTED", ka).await
+}
+
+async fn remarks_error(stream: &mut TcpStream, status: u16, reason: &str, code: &str, ka: bool) -> io::Result<()> {
+    let body = serde_json::json!({"error": code}).to_string();
+    respond::send(stream, status, reason, REMARKS_HEADERS, body.as_bytes(), ka).await
 }
 
 async fn probe(

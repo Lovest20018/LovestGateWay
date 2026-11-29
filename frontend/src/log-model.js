@@ -1,4 +1,5 @@
 import {text,number} from './monitor-model.js';
+import {replaceLogSourceIp} from './client-remarks.js';
 export const levels={trace:0,debug:1,info:2,warn:3,warning:3,error:4,fatal:4};
 export const sourceName=value=>value==='clash'?'ClashCore':value==='sniffbox'?'LovestGateWay':value;
 export const stripAnsi=value=>value.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'').replace(/\r/g,'');
@@ -54,6 +55,14 @@ export function logBuffer(limit=2000) {
     append(values){const entries=values.map(row=>({...row,id:++sequence}));if(paused)pending=[...pending,...entries].slice(-limit);else rows=[...rows,...entries].slice(-limit);},
     pause(value){paused=value;if(!paused&&pending.length){rows=[...rows,...pending].slice(-limit);pending=[];}},
     clear(){rows=[];pending=[];},
-    filter({query='',level='trace'}={}){const term=query.trim().toLowerCase(),minimum=levels[level]??2;return rows.filter(row=>(levels[row.level]??2)>=minimum&&(!term||[row.text,sourceName(row.source||'')].join(' ').toLowerCase().includes(term)));}
+    filter({query='',level='trace',remarks}={}){
+      const term=query.trim().toLowerCase(),minimum=levels[level]??2;
+      return rows.filter(row=>{
+        if((levels[row.level]??2)<minimum)return false;
+        if(!term)return true;
+        const source=sourceName(row.source||'');
+        return `${row.text} ${source}`.toLowerCase().includes(term)||Boolean(remarks&&`${replaceLogSourceIp(row.text,remarks)} ${source}`.toLowerCase().includes(term));
+      });
+    }
   };
 }

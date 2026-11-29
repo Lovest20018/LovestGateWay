@@ -23,8 +23,11 @@
 @media(pointer:coarse){.proxy-node-footer .btn{min-width:44px;min-height:44px;font-size:12px}.proxy-node-action>span{display:block}.proxy-node-action>.shell-icon{display:none}}
 
 .proxy-tabs{flex-wrap:wrap}
-.proxy-jumps{display:flex;flex-wrap:wrap;gap:6px}
-.proxy-jumps .btn{border-radius:999px;font-size:12px}
+.proxy-section-heading{margin:0 0 -6px;font-size:16px;line-height:1.5}
+.proxy-section-divider{border-top:1px solid var(--edge);padding-top:14px}
+.proxy-jumps{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.proxy-jumps .btn{border-radius:999px;font-size:12px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.proxy-group-highlight{box-shadow:inset 0 0 0 2px var(--brand);scroll-margin-top:80px}
 .proxy-policy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 .proxy-policy-grid .proxy-group{scroll-margin-top:80px}
 .proxy-policy>summary{flex-wrap:wrap;gap:6px 9px;padding:10px 14px}

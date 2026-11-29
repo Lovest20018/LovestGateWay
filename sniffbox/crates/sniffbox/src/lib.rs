@@ -611,6 +611,10 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             });
             wp
         });
+        let client_neighbors = (std::env::var("PPGW_DEBIAN").as_deref() == Ok("1"))
+            .then(|| std::env::var("PPGW_INTERFACE").ok())
+            .flatten()
+            .and_then(|interface| sb_web::client_neighbors::ClientNeighbors::start(interface, shutdown_rx.clone()));
         let web_cfg = Arc::new(sb_web::ServerConfig {
             listen: cfg.web.listen,
             token: shared.web_token(),
@@ -624,6 +628,10 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
 
             screen_history: sb_web::ScreenHistory::new(5000),
             log_tx: logging::log_sender(),
+            client_remarks: Arc::new(sb_web::client_remarks::ClientRemarksStore::load(
+                sb_web::client_remarks::state_path(),
+            )),
+            client_neighbors,
             traffic: Some(Arc::new(runtime::WebTraffic {
                 shared: Arc::clone(&shared),
             })),

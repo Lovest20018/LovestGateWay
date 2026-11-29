@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {sha256} from '../src/auth.js';
-import {documentModel,exported,move,groupMode,setGroupMode,setGroupFailover,setRuleType} from '../src/model.js';
+import {documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,setRuleType} from '../src/model.js';
 import {maskUrl} from '../src/url-privacy.js';
 test('subscription summaries hide path, query, userinfo, fragment and malformed credentials',()=>{
  for(const value of ['https://user:synthetic-password@example.com/path-token?key=query-token#fragment-token','not-a-url-synthetic-token','ss://synthetic-token']){
@@ -38,6 +38,27 @@ test('PPsub has three group modes and failover stays within manual mode',()=>{
   setGroupMode(row,'manual');
   assert.deepEqual(row,retained);
  }
+});
+test('PPsub group role requires explicit empty subscriptions and no active filters',()=>{
+ for(const row of [{subs:[],include:['Pool','DIRECT']},{subs:[],keywords:[],exclude_keywords:[],use_pre_proxy:false},{subs:[],pre_proxy_group:'unused'}])assert.equal(groupRole(row),'policy');
+ for(const row of [{},{subs:null},{subs:['all']},{subs:['Airport']},{subs:[],keywords:['HK']},{subs:[],exclude_keywords:['expired']},{subs:[],use_pre_proxy:true}])assert.equal(groupRole(row),'node');
+ for(const row of [{},{subs:[]},{subs:['all']},{include:['DIRECT'],failover:true}])assert.equal(hasNodeFilters(row),false);
+ for(const row of [{subs:['Airport']},{keywords:['HK']},{exclude_keywords:['JP']},{use_pre_proxy:true},{pre_proxy_group:'DIRECT'}])assert.equal(hasNodeFilters(row),true);
+});
+test('group conversion preserves the shared array, ordering, identity and hidden fields',()=>{
+ const hidden={_clash_id:'g:0',name:'Switch',include:['Pool'],failover:true,retries:0,monitor_url:'https://example.test/health',hidden_feature:{nested:[1,2]},extension:{opaque:{enabled:true}}};
+ const original={exported_at:'fixture','node-groups':[
+  {...hidden,subs:['Airport'],keywords:['HK'],exclude_keywords:['JP'],use_pre_proxy:true,pre_proxy_group:'DIRECT'},
+  {name:'Pool',subs:['all'],extension:{keep:true}}, {name:'Legacy',_clash_id:'g:2'},
+ ]};
+ const doc=documentModel(original),[row,,legacy]=doc['node-groups'];
+ setGroupRole(row,'policy');assert.equal(groupRole(row),'policy');assert.deepEqual(row,{...hidden,subs:[]});
+ setGroupRole(row,'node');assert.equal(groupRole(row),'node');assert.deepEqual(row,{...hidden,subs:['all']});
+ setGroupRole(legacy,'node');assert.equal(Object.hasOwn(legacy,'subs'),false);
+ const result=exported(doc);
+ assert.deepEqual(result['node-groups'].slice(1),original['node-groups'].slice(1));
+ assert.equal(Object.hasOwn(result,'policy-groups'),false);
+ assert.deepEqual(original['node-groups'][0].keywords,['HK']);
 });
 test('manual failover fills missing defaults and keeps health settings on disable',()=>{
  const row={name:'Manual',custom:{enabled:true}};

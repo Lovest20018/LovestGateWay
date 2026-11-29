@@ -46,14 +46,16 @@
     MIHOMO_POLICY_INVALID: 'Mihomo 未接受此配置。',
     SYSTEM_OPERATION_FAILED: '暂时无法运行配置校验，请检查网关核心状态后重试。',
   };
-  function knownEditorError(data) {
+  function knownEditorError(data, groupIssueLocation) {
     const mapped = Object.hasOwn(editorErrors, data?.error) ? editorErrors[data.error] : '';
     if (!mapped) return '';
     const sections = {subs:'订阅提供商', 'node-groups':'节点组', rules:'规则'};
     const issue = data.issue;
-    const section = Object.hasOwn(sections, issue?.section) ? sections[issue.section] : '';
-    const location = section && Number.isSafeInteger(issue.index) && issue.index >= 0
-      ? `${section}第 ${issue.index + 1} 项${Number.isSafeInteger(issue.line) && issue.line >= 0 ? `第 ${issue.line + 1} 行` : ''}：`
+    const indexed = Number.isSafeInteger(issue?.index) && issue.index >= 0;
+    const group = indexed && issue.section === 'node-groups' ? groupIssueLocation?.(issue.index) : null;
+    const section = group?.section ?? (Object.hasOwn(sections, issue?.section) ? sections[issue.section] : '');
+    const location = section && indexed
+      ? `${section}第 ${(group?.index ?? issue.index) + 1} 项${Number.isSafeInteger(issue.line) && issue.line >= 0 ? `第 ${issue.line + 1} 行` : ''}：`
       : '';
     return location + mapped + (data.error === 'MIHOMO_POLICY_INVALID' && typeof data.detail === 'string' ? ' ' + data.detail : '');
   }
@@ -62,7 +64,7 @@
   }
 
   function secret() { return window.ppgwAuth?.active() ? 'session' : ''; }
-  async function api(path, body, signal) {
+  async function api(path, body, signal, groupIssueLocation) {
     const token = secret();
     if (!token) { window.ppgwAuth?.expired(); throw Object.assign(Error(loginRequired), {status:401}); }
     const session = window.ppgwAuth?.identity();
@@ -76,10 +78,10 @@
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const staleSession = response.status === 401 && window.ppgwAuth?.active() && session !== window.ppgwAuth?.identity();
-      if (staleSession && body === undefined) return api(path, body, signal);
+      if (staleSession && body === undefined) return api(path, body, signal, groupIssueLocation);
       if (response.status === 401 && !staleSession) window.ppgwAuth?.expired();
       const error = Error(staleSession ? '登录状态已更新，请重新预览后再提交。' : response.status === 401 ? loginRequired :
-        knownEditorError(data) || localizedMessage(data.message) || localizedMessage(data.error) || '请求未完成，请核对配置后重试。');
+        knownEditorError(data, groupIssueLocation) || localizedMessage(data.message) || localizedMessage(data.error) || '请求未完成，请核对配置后重试。');
       error.issue = data.issue;
       error.status = response.status;
       error.staleSession = staleSession;
@@ -97,7 +99,7 @@
     state.authPaused = false;
     const request = async (path, body) => {
       if (state.authPaused) throw Object.assign(Error(loginRequired), {status:401});
-      try { return await api(path, body, lifetime.signal); }
+      try { return await api(path, body, lifetime.signal, editor.groupIssueLocation); }
       catch (error) { if (error.status === 401 && !error.staleSession) { state.authPaused = true; clearTimeout(state.providerTimer); } throw error; }
     };
     current = state;
@@ -204,7 +206,7 @@
     }
     function showOperation(operation, prefix = '') {
       const failed = ['failed', 'interrupted'].includes(operation.status);
-      const message = failed && knownEditorError(operation) || operation.message;
+      const message = failed && knownEditorError(operation, editor.groupIssueLocation) || operation.message;
       show(prefix + message, failed);
       if (failed && operation.issue) editor.showIssue?.(operation.issue, message);
     }

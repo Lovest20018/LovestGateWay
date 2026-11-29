@@ -57,11 +57,19 @@ export function classifyGroups(data){
 export function groupOpen(data,name,tiers,prefs){
   if(Object.hasOwn(prefs.gcollapse,name)&&typeof prefs.gcollapse[name]==='boolean')return !prefs.gcollapse[name];
   if(name==='GLOBAL')return data.mode==='global';
+  if(prefs.viewMode==='nodes'&&tiers.nodeGroups.includes(name)){
+    return name===tiers.nodeGroups[0]&&!tiers.nodeGroups.some(group=>prefs.gcollapse[group]===false);
+  }
   if(tiers.hasTiers&&prefs.viewMode!=='original'){
     if(tiers.policyGroups.includes(name))return true;
     if(tiers.nodeGroups.includes(name))return false;
   }
   return data.proxies[name]?.type==='Selector';
+}
+export function jumpGroups(data,tiers,viewMode,shown){
+  if(data.mode==='global'||viewMode==='policy')return [];
+  const names=tiers.nodeGroups.filter(name=>shown.includes(name));
+  return names.length>=2?names:[];
 }
 export function proxyChain(proxies,start){
   const chain=[],seen=new Set([start]);let current=start;

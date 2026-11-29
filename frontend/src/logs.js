@@ -1,6 +1,7 @@
 import {monitorClient} from './monitor-client.js';
 import {date} from './monitor-model.js';
 import {levels,sourceName,stripAnsi,ansiSegments,logReplay,logBuffer} from './log-model.js';
+import {getClientRemarks,logSourceIp,mountRemarkTools,replaceLogAnsiSegments} from './client-remarks.js';
 import {el,button,input,select,page,download,streamState,actionMenu} from './monitor-view.js';
 
 export function mountLogs(host,{onUnauthorized=()=>{}}={}) {
@@ -34,13 +35,15 @@ export function mountLogs(host,{onUnauthorized=()=>{}}={}) {
     body.addEventListener('dblclick',()=>{buffer.pause(!buffer.paused);render();});
     section.append(head,count,latest,body);panes.append(section);views.push(state);
   }
-  function filtered(state){return state.buffer.filter({query:state.query,level:state.name==='core'?level:'trace'});}
+  function filtered(state){return state.buffer.filter({query:state.query,level:state.name==='core'?level:'trace',remarks:state.name==='core'?getClientRemarks():undefined});}
   function schedule(){if(scheduled===null)scheduled=setTimeout(()=>{scheduled=null;render();},200);}
   function makeLine(row,name){
     const line=el('div',undefined,'monitor-log-line');line.dataset.level=row.level;
     if(name==='core')line.append(el('span','['+date(row.ts)+'] ['+sourceName(row.source)+'] ['+row.level+'] ','monitor-log-prefix'));
-    for(const segment of ansiSegments(row.raw)){
+    const segments=ansiSegments(row.raw);
+    for(const segment of name==='core'?replaceLogAnsiSegments(segments,getClientRemarks()):segments){
       const span=el('span',segment.text);
+      if(segment.title)span.title=segment.title;
       if(segment.fg)span.style.color=segment.fg;
       if(segment.bg)span.style.backgroundColor=segment.bg;
       if(segment.bold)span.style.fontWeight='700';
@@ -110,5 +113,9 @@ export function mountLogs(host,{onUnauthorized=()=>{}}={}) {
       try{while(!signal.aborted){const chunk=await reader.read();if(chunk.done)break;renew();events.push(decoder.decode(chunk.value,{stream:true}));}}finally{clearTimeout(idle);await reader.cancel().catch(()=>{});reader.releaseLock();}
     }});
   },{interval:2000,onError:error=>ui.message(error.message)});
-  render();return {expire(){client.expire();},refresh(){screenLoaded=false;client.refresh();},dispose(){clearTimeout(scheduled);client.dispose();host.replaceChildren();}};
+  const remarkTools=mountRemarkTools({onUnauthorized,knownIps:()=>core.rows.map(row=>logSourceIp(row.text)),onChange:()=>{
+    const coreView=views[0];coreView.visible=[];render(coreView);
+  }});
+  ui.toolbar.append(remarkTools.manage);
+  render();return {expire(){client.expire();},refresh(){screenLoaded=false;client.refresh();remarkTools.refresh();},dispose(){remarkTools.dispose();clearTimeout(scheduled);client.dispose();host.replaceChildren();}};
 }

@@ -3,6 +3,7 @@ import * as urlPrivacy from './url-privacy.js';
 import {restoreSession,loginSession,logoutSession} from './auth.js';
 import {pendingRecoveryJob} from './recovery-job.js';
 import {confirmAction,showDialog} from './dialog.js';
+import {clearClientRemarksCache} from './client-remarks.js';
 const loaders={
   overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
   connections:()=>import('./connections.js'),traffic:()=>import('./traffic.js'),distribution:()=>import('./distribution.js'),
@@ -150,7 +151,7 @@ function shell(){
     }
     links.append(group);
   }
-  const logout=button('',async()=>{if(!(await allowed('#/logout')))return;try{await logoutSession();authenticated=false;location.reload();}catch{const status=document.getElementById('shell-status');status.hidden=false;status.textContent='退出未确认，请重试以撤销服务器会话。';}});
+  const logout=button('',async()=>{if(!(await allowed('#/logout')))return;try{await logoutSession();clearClientRemarksCache();authenticated=false;location.reload();}catch{const status=document.getElementById('shell-status');status.hidden=false;status.textContent='退出未确认，请重试以撤销服务器会话。';}});
   logout.id='shell-logout';logout.setAttribute('aria-label','退出登录');logout.title='退出登录';logout.append(icon('logout'),el('span',{class:'shell-nav-label',text:'退出'}));
   nav.append(links,el('div',{class:'shell-nav-footer'},[themeControl(),logout]));
   const menu=button('',()=>setNavigation(!nav.classList.contains('open')));menu.append(icon('menu'));menu.id='shell-menu';menu.setAttribute('aria-label','打开导航');menu.setAttribute('aria-expanded','false');menu.setAttribute('aria-controls','shell-nav');

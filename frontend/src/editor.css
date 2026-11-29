@@ -1,9 +1,10 @@
 /* Retain the original PPsub editor's compact cards and inline token controls. */
 .source-editor {margin:0;display:flex;flex-direction:column;gap:12px;min-width:0;font-size:13px}
 .source-editor .editor-body {display:flex;flex-direction:column;gap:16px;min-width:0}
-.source-editor .editor-body>:is(.monitor,.subs,.groups,.rules) {width:100%;min-width:0}
+.source-editor .editor-body>:is(.monitor,.editor-section) {width:100%;min-width:0}
 .source-editor .editor-section,.source-editor .monitor {padding:16px 18px;border:1px solid var(--edge);border-left:3px solid var(--down);border-radius:var(--r-card);background:var(--panel);margin:0}
 .source-editor .editor-section.subs {border-left-color:var(--up)}
+.source-editor .editor-section.policy-groups {border-left-color:var(--down)}
 .source-editor .editor-section.groups {border-left-color:var(--lock)}
 .source-editor .editor-section.rules {border-left-color:var(--brand)}
 .source-editor .editor-section-heading {display:flex;align-items:center;gap:10px;margin-bottom:12px}
@@ -13,7 +14,8 @@
 .source-editor .editor-item-tools strong {flex:1;min-width:100px;font-size:12px;overflow-wrap:anywhere}
 .source-editor .editor-item-tools .btn {padding:3px 8px;min-height:26px;font-size:11px;border-radius:7px;background:transparent;box-shadow:none}
 .source-editor .editor-item-tools .btn:nth-of-type(3) {color:var(--err-text);border-color:color-mix(in srgb,var(--err) 30%,transparent)}
-.source-editor .editor-item-tools .btn:last-child {color:var(--down-text);border-color:color-mix(in srgb,var(--down) 30%,transparent)}
+.source-editor .editor-item-tools .editor-copy {color:var(--down-text);border-color:color-mix(in srgb,var(--down) 30%,transparent)}
+.source-editor .editor-empty {margin:0 0 10px;color:var(--text-2);font-size:12px}
 .source-editor .editor-section-footer {display:flex;justify-content:center;padding-top:2px}
 .source-editor .editor-add {padding:7px 14px;min-height:34px;font-size:12px;color:var(--brand-text);background:var(--brand-soft);border:1px solid var(--edge)}
 .source-editor .editor-grid,.source-editor .item>.row.editor-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}

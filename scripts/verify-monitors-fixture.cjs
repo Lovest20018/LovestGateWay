@@ -5,11 +5,20 @@ const assert=require('node:assert/strict'),http=require('node:http'),fs=require(
 const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||'dist/runtime-five-source-20261106/source-ui'),evidence=path.resolve(process.argv[3]||'dist/runtime-five-source-20261106'),baseline=process.argv.includes('--baseline');
 const routes=['connections','traffic','distribution','logs','region'];
+const remarksPath='/sniffbox/client-remarks',clientIp='192.0.2.10',duplicateIp='192.0.2.11',v6='2001:db8::2',offlineIp='2001:db8::feed';
+const tv='客厅电视',updatedTv='客厅影音',v6Remark='IPv6 设备';
+const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02:00:00:ff:03:14'};
 (async()=>{
  await fs.mkdir(evidence,{recursive:true});const requests=[],streams=new Map(),sockets=new Set(),errors=[],checks=[];let expected='fixture-token',deny=false,probeDelay=5,probeActive=0,probeMax=0,screenAvailable=true,probe429=0;
  const sessions=sessionFixture({proof:()=>expected,expired:()=>deny});
+ const devices={1:{ips:[clientIp],remark:tv},2:{ips:[duplicateIp],remark:tv},3:{ips:[v6],remark:v6Remark}},remarkWrites=[];
+ const remarks=()=>Object.fromEntries(Object.values(devices).flatMap(device=>device.ips.map(ip=>[ip,device.remark])));
+ let lastDeviceId=3,neighborFresh=false;
  let connections=Array.from({length:250},(_,i)=>({id:'connection-'+i,metadata:{host:'host-'+i+'.example.com',sourceIP:'192.0.2.'+(i%20+1),destinationPort:443,sourcePort:1200+i,network:'tcp',type:'TUN'},download:1024+i,upload:100,start:new Date(Date.now()-60000).toISOString(),chains:['Fixture Main','Fixture Node'],rule:'DomainSuffix',rulePayload:'example.com'}));
  let traffic=Array.from({length:250},(_,i)=>({client:'192.0.2.'+(i%20+1),domain:'host-'+i+'.example.com',down:1024+i,up:100,conns:2,ts:Date.now()-60000,last_seen:Date.now(),dport:[443],head:'Fixture Head',sniff:i%2?['tls']:['Video'],transport:'tcp',inbound:['TUN']}));
+ for(const row of traffic)if(row.client===clientIp){row.ts-=60000;row.conns+=1;}
+ connections[29].metadata.sourceIP=v6;
+ Object.assign(traffic[29],{client:v6,domain:traffic[9].domain});
  let nodes=[{node:'Fixture Node',up:1024,down:2048,total:3072},{node:'DIRECT',up:512,down:100,total:612}];
  const send=(response,data,status=200,headers={})=>{response.writeHead(status,{'Content-Type':'application/json',...headers});response.end(JSON.stringify(data));};
  const event=(response,value)=>response.write((value?.seq?'id: '+value.seq+'\n':'')+String(typeof value==='string'?value:JSON.stringify(value)).split('\n').map(line=>'data: '+line).join('\n')+'\n\n');
@@ -29,6 +38,45 @@ const routes=['connections','traffic','distribution','logs','region'];
   if(target.startsWith('/sniffbox/auth/')){let raw='';for await(const chunk of request)raw+=chunk;const reply=sessions.handle(request,raw?JSON.parse(raw):undefined);return send(response,reply.data,reply.status,reply.headers);}
   requests.push({target,method,authorized:sessions.authorized(request),at:Date.now()});
   if(!sessions.authorized(request))return send(response,{error:'LOGIN_REQUIRED'},401);
+  if(target===remarksPath){
+   const headers={'Cache-Control':'no-store'};
+   if(method==='GET'){
+    if(url.searchParams.get('view')==='neighbor'){
+     const ip=url.searchParams.get('ip'),device_id=Object.keys(devices).find(id=>devices[id].macs?.length);
+     const suggestion=[macIp,newV6].includes(ip)?{binding,confirmable:neighborFresh,locally_administered:true,device_id:device_id?Number(device_id):null,conflict:false}:null;
+     return send(response,{available:true,suggestion},200,headers);
+    }
+    return send(response,{remarks:remarks(),...(url.searchParams.get('view')==='devices'?{devices}:{})},200,headers);
+   }
+   if(method!=='POST')return send(response,{},405,{Allow:'GET, POST'});
+   if(request.headers.origin!=='http://'+request.headers.host)return send(response,{error:'ORIGIN_REJECTED'},403,headers);
+   let raw='';for await(const chunk of request)raw+=chunk;
+   const body=JSON.parse(raw),{device_id,ips,remark,transfer_from,mac}=body;
+   assert.deepEqual(Object.keys(body).sort(),['device_id','ips',...(mac?['mac']:[]),'remark',...(transfer_from?['transfer_from']:[])]);
+   assert.ok(ips.every(ip=>[clientIp,duplicateIp,v6,offlineIp,macIp,newV6].includes(ip)),'the frontend submits canonical IPs');
+   if(device_id!==null&&!devices[device_id])return send(response,{error:'DEVICE_NOT_FOUND'},400,headers);
+   const id=device_id??++lastDeviceId;
+   for(const address of ips){
+    const owner=Object.keys(devices).find(other=>Number(other)!==id&&devices[other].ips.includes(address));
+    if(owner&&transfer_from?.[address]!==Number(owner))return send(response,{error:'IP_ALREADY_ASSIGNED'},409,headers);
+   }
+   for(const other of Object.keys(devices).filter(other=>Number(other)!==id)){
+    devices[other].ips=devices[other].ips.filter(ip=>!ips.includes(ip));
+    if(!devices[other].ips.length&&!devices[other].macs?.length)delete devices[other];
+   }
+   remarkWrites.push(body);
+   if(remark){
+    let macs=devices[id]?.macs??[];
+    if(mac?.action==='confirm'){
+     assert.deepEqual(mac.binding,binding);
+     assert.ok([macIp,newV6].includes(mac.ip)&&neighborFresh);
+     macs=[binding];
+    }
+    if(mac?.action==='remove')macs=[];
+    devices[id]={ips,remark,...(macs.length?{macs}:{})};
+   }else delete devices[id];
+   return send(response,{device_id:id,devices,remarks:remarks()},200,headers);
+  }
   if(target==='/sniffbox/info'||target==='/sniffbox/info/dynamic')return send(response,{mode:server.fixtureMode||'yaml',version:'fixture',clash_version:'fixture',features:{net_rec:server.recording!==false},traffic:{downloadTotal:4096,uploadTotal:2048}});
   if(target==='/connections'){if(method==='DELETE')connections=[];return send(response,{connections,downloadTotal:4096,uploadTotal:2048});}
   if(target.startsWith('/connections/')){connections=connections.filter(row=>row.id!==decodeURIComponent(target.slice(13)));response.writeHead(204);return response.end();}
@@ -73,6 +121,10 @@ const routes=['connections','traffic','distribution','logs','region'];
   async function go(key){if(!page.url().startsWith(origin))await page.goto(origin+'/ui/#/'+key);else{if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route='+key+']').click();}await page.locator(baseline?'#runtime-panel h1':'#'+key+'-page h1').first().waitFor();}
   async function hidden(value){await page.evaluate(value=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});document.dispatchEvent(new Event('visibilitychange'));},value);await page.waitForTimeout(150);}
   async function capture(key,suffix){await page.screenshot({path:path.join(evidence,key+'-'+suffix+'.png'),timeout:45000});}
+  const manager=page.getByRole('dialog',{name:'设备备注',exact:true}),editor=page.getByRole('dialog',{name:'编辑设备备注',exact:true});
+  const manage=scope=>scope.getByRole('button',{name:'设备备注',exact:true}).click();
+  const closeManager=()=>manager.getByRole('button',{name:'关闭',exact:true}).click();
+  const filterChoices=control=>control.evaluate(input=>Object.fromEntries([...input.list.options].map(option=>[option.value,option.label])));
   if(baseline){for(const key of routes){await go(key);await page.waitForTimeout(300);await capture(key,'baseline-desktop');await page.setViewportSize({width:320,height:900});await capture(key,'baseline-mobile-320');await page.setViewportSize({width:1440,height:1000});}console.log('Saved five-page unchanged baseline');return;}
   await go('connections');const conn=page.locator('#connections-page');await page.waitForFunction(()=>document.querySelector('#connections-page tbody tr')?.textContent.includes('host-'));assert.equal(await conn.locator('tbody tr').count(),100);assert.equal(writes().length,0);
   await conn.getByLabel('搜索连接',{exact:true}).fill('host-249.');assert.equal(await conn.locator('tbody tr').count(),1);await page.waitForTimeout(1200);assert.equal(await conn.getByLabel('搜索连接',{exact:true}).inputValue(),'host-249.');await conn.getByLabel('搜索连接',{exact:true}).fill('');
@@ -86,19 +138,189 @@ const routes=['connections','traffic','distribution','logs','region'];
   await conn.getByRole('button',{name:'关闭全部',exact:true}).click();await conn.getByRole('button',{name:'取消',exact:true}).click();assert.equal(writes().length,0);await conn.getByRole('button',{name:'关闭连接 connection-1',exact:true}).click();await page.waitForTimeout(250);assert.equal(writes().at(-1).target,'/connections/connection-1');checks.push('connections: bounded rows, filters, history, preferences, explicit close, cancelled close-all');
   const beforeIdle=connections;connections=null;await conn.getByRole('tab',{name:'活动（0）',exact:true}).waitFor();assert.equal(await conn.getByText('连接状态响应无效，请稍后重试。',{exact:true}).count(),0);connections=beforeIdle;checks.push('connections: native null idle list, keyboard tabs and closed rows with plain status');
   await hidden(true);const reads=requests.filter(row=>row.target==='/connections').length;await page.waitForTimeout(1200);assert.equal(requests.filter(row=>row.target==='/connections').length,reads);await hidden(false);
+  const connSearch=conn.getByLabel('搜索连接',{exact:true}),sourceFilter=conn.getByLabel('筛选 来源',{exact:true});
+  const tvCell=conn.locator('tbody tr').filter({hasText:'host-249.example.com'}).locator('[data-column=source]');
+  await connSearch.fill('host-249.');await tvCell.getByRole('button',{name:tv,exact:true}).waitFor();
+  assert.equal(await tvCell.getAttribute('title'),`${tv} · ${clientIp}:1449`);
+  assert.ok(requests.some(row=>row.target===remarksPath&&row.method==='GET'&&row.authorized));
+  assert.equal((await filterChoices(sourceFilter))[clientIp],`${tv} (${clientIp})`);
+  assert.equal((await filterChoices(sourceFilter))[duplicateIp],`${tv} (${duplicateIp})`);
+  for(const query of [tv,clientIp]){await connSearch.fill(query);await tvCell.waitFor();}
+  await connSearch.fill(tv);await sourceFilter.fill(clientIp);
+  assert.ok((await conn.locator('tbody td[data-column=source]').evaluateAll(cells=>cells.map(cell=>cell.title))).every(title=>title.startsWith(`${tv} · ${clientIp}:`)));
+  await sourceFilter.fill('');await connSearch.fill('host-249.');
+  await tvCell.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();
+  assert.equal(await editor.getByLabel('备注',{exact:true}).inputValue(),tv);assert.equal(await editor.getByLabel('备注',{exact:true}).getAttribute('maxlength'),'64');
+  await editor.getByLabel('备注',{exact:true}).fill(updatedTv);
+  await editor.getByLabel('来源 IP',{exact:true}).fill('[2001:DB8::2]');await editor.getByRole('button',{name:'添加地址',exact:true}).click();
+  await editor.getByRole('button',{name:`移除 ${v6}`,exact:true}).waitFor();
+  await editor.getByRole('button',{name:'保存',exact:true}).click();assert.equal(remarkWrites.length,0);
+  assert.match(await editor.getByRole('status').textContent(),new RegExp(v6Remark));
+  await editor.getByRole('button',{name:'确认转移并保存',exact:true}).click();
+  await tvCell.getByRole('button',{name:updatedTv,exact:true}).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:1,ips:[clientIp,v6],remark:updatedTv,transfer_from:{[v6]:3}});
+  await connSearch.fill(v6);
+  const v6Cell=conn.locator('tbody td[data-column=source]');
+  assert.equal(await v6Cell.textContent(),updatedTv);assert.equal(await v6Cell.getAttribute('title'),`${updatedTv} · [${v6}]:1229`);
+  const editV6=v6Cell.getByRole('button',{name:`编辑设备备注 ${v6}`,exact:true});
+  await editV6.click();await editor.getByRole('button',{name:'移除当前地址（'+v6+'）',exact:true}).click();
+  await v6Cell.getByRole('button',{name:`[${v6}]:1229`,exact:true}).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:1,ips:[clientIp],remark:updatedTv});
+  await editV6.click();const inlineDevice=editor.getByLabel('关联已有设备',{exact:true});await inlineDevice.selectOption('1');
+  assert.equal(await editor.getByLabel('备注',{exact:true}).inputValue(),updatedTv);
+  assert.deepEqual(await editor.locator('.client-remark-addresses code').allTextContents(),[clientIp,v6]);
+  await inlineDevice.selectOption('');
+  assert.deepEqual(await editor.locator('.client-remark-addresses code').allTextContents(),[v6]);
+  const beforeMerge=remarkWrites.length;
+  await editor.getByLabel('备注',{exact:true}).fill(` ${updatedTv} `);
+  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await editor.getByText('已有同名设备，请选择如何保存。',{exact:true}).waitFor();
+  assert.equal(remarkWrites.length,beforeMerge);
+  assert.equal(await editor.locator('.client-remark-match-ips').textContent(),`${updatedTv} · ${clientIp}`);
+  await editor.getByRole('button',{name:'合并到已有设备',exact:true}).click();
+  await v6Cell.getByRole('button',{name:updatedTv,exact:true}).waitFor();
+  assert.equal(remarkWrites.at(-1).device_id,1);assert.deepEqual([...remarkWrites.at(-1).ips].sort(),[clientIp,v6]);
+  await manage(conn);const managerIp=manager.getByLabel('来源 IP',{exact:true}),managerRemark=manager.getByLabel('备注',{exact:true}),managerSave=manager.getByRole('button',{name:'保存',exact:true});
+  const managerDevice=manager.getByLabel('关联已有设备',{exact:true}),managerAddresses=manager.locator('.client-remark-addresses code');
+  assert.ok(await managerIp.evaluate(input=>[...input.list.options].some(option=>option.value==='192.0.2.10')));
+  const savedCount=remarkWrites.length;
+  await manager.locator('.client-remarks-list li').filter({hasText:clientIp}).getByRole('button',{name:/^编辑 /}).click();
+  assert.deepEqual(await managerAddresses.allTextContents(),[clientIp,v6]);
+  await managerDevice.selectOption('2');assert.deepEqual(await managerAddresses.allTextContents(),[duplicateIp]);
+  assert.equal(await managerRemark.inputValue(),tv);
+  await managerDevice.selectOption('');assert.deepEqual(await managerAddresses.allTextContents(),[]);
+  assert.equal(await managerIp.inputValue(),'');assert.equal(await managerRemark.inputValue(),'');
+  await managerIp.fill('example.test');await managerRemark.fill('无效');await managerSave.click();
+  await manager.getByText('请输入有效的 IPv4 或 IPv6 地址。',{exact:true}).waitFor();assert.equal(remarkWrites.length,savedCount);
+  await managerIp.fill('[2001:DB8::FEED]');await managerRemark.fill(updatedTv);await managerSave.click();
+  await manager.getByText('已有同名设备，请选择如何保存。',{exact:true}).waitFor();assert.equal(remarkWrites.length,savedCount);
+  await manager.getByRole('button',{name:'仍新建独立设备',exact:true}).click();
+  const offlineEntry=manager.locator('.client-remarks-list li').filter({hasText:offlineIp});
+  await offlineEntry.getByText(updatedTv,{exact:true}).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:null,ips:[offlineIp],remark:updatedTv});
+  const beforeConflict=remarkWrites.length;
+  await managerIp.fill(duplicateIp);await managerRemark.fill(updatedTv);await managerSave.click();
+  const matchChoice=manager.getByLabel('同名设备',{exact:true});
+  await matchChoice.waitFor();assert.deepEqual(await matchChoice.locator('option').allTextContents(),[`${updatedTv}（${clientIp}、${v6}）`,`${updatedTv}（${offlineIp}）`]);
+  await matchChoice.selectOption('4');assert.equal(await manager.locator('.client-remark-match-ips').textContent(),`${updatedTv} · ${offlineIp}`);
+  await manager.getByRole('button',{name:'合并到已有设备',exact:true}).click();
+  await manager.getByRole('button',{name:'确认转移并保存',exact:true}).waitFor();
+  assert.ok((await manager.getByRole('status').textContent()).includes(`${duplicateIp} · ${tv}`));assert.equal(remarkWrites.length,beforeConflict);
+  await closeManager();await manage(conn);
+  await offlineEntry.getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('离线 <img src=x onerror=alert(1)>');await managerSave.click();
+  await offlineEntry.getByText('离线 <img src=x onerror=alert(1)>',{exact:true}).waitFor();assert.equal(await manager.locator('img').count(),0);
+  await offlineEntry.getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('离线设备');await managerSave.click();
+  await offlineEntry.getByText('离线设备',{exact:true}).waitFor();
+  await offlineEntry.getByRole('button',{name:/^删除 /}).click();await offlineEntry.waitFor({state:'detached'});
+  assert.deepEqual(remarkWrites.at(-1),{device_id:4,ips:[],remark:null});await closeManager();
+  await connSearch.fill('host-10.');
+  const duplicateCell=conn.locator('tbody td[data-column=source]').first();
+  await duplicateCell.getByRole('button',{name:`编辑设备备注 ${duplicateIp}`,exact:true}).click();
+  await editor.getByRole('button',{name:'清除备注',exact:true}).click();await duplicateCell.getByRole('button',{name:`${duplicateIp}:1210`,exact:true}).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:2,ips:[],remark:null});await connSearch.fill('');
+  checks.push('device remarks: authenticated GET and POST, canonical IPv4/IPv6 linkage, explicit duplicate-name decisions and transfer, clean device selection, live labels, search, offline manager CRUD');
+
+  await connSearch.fill('host-13.');
+  const observedCell=conn.locator('tbody td[data-column=source]');
+  await observedCell.getByRole('button',{name:'编辑设备备注 '+macIp,exact:true}).click();
+  const macConfirm=editor.getByRole('button',{name:'确认并保存 MAC',exact:true});
+  await editor.getByText(/邻居缓存未近期确认/).waitFor();
+  assert.equal(await macConfirm.isVisible(),false);
+  neighborFresh=true;
+  await editor.getByRole('button',{name:'查找来源 MAC',exact:true}).click();
+  await macConfirm.waitFor();
+  await page.setViewportSize({width:375,height:900});
+  assert.ok(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  await editor.getByLabel('备注',{exact:true}).fill('测试手机');await macConfirm.click();
+  await editor.getByText(/已确认设备 MAC/).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:null,ips:[],remark:'测试手机',mac:{action:'confirm',ip:macIp,binding}});
+  const macDevice=lastDeviceId;
+  await editor.getByRole('button',{name:'取消',exact:true}).click();
+  await observedCell.getByRole('button',{name:macIp+':1213',exact:true}).waitFor();
+
+  const originalConnections=connections;
+  connections=[...connections,{...connections[0],id:'connection-rotated-ip',metadata:{...connections[0].metadata,host:'rotated.example.com',sourceIP:newV6}}];
+  await connSearch.fill('rotated.example.com');
+  await conn.getByRole('button',{name:'编辑设备备注 '+newV6,exact:true}).click();
+  await editor.getByRole('button',{name:'选用「测试手机」',exact:true}).click();
+  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await conn.locator('tbody td[data-column=source]').getByRole('button',{name:'测试手机',exact:true}).waitFor();
+  assert.deepEqual(remarkWrites.at(-1),{device_id:macDevice,ips:[newV6],remark:'测试手机'});
+  await manage(conn);
+  const phone=manager.locator('.client-remarks-list li').filter({hasText:'测试手机'});
+  await phone.getByRole('button',{name:/^编辑 /}).click();
+  await manager.getByRole('button',{name:'解绑并保存 MAC '+binding.mac,exact:true}).click();
+  await phone.getByText(binding.interface+' · '+binding.mac,{exact:true}).waitFor({state:'detached'});
+  await phone.getByRole('button',{name:/^删除 /}).click();await phone.waitFor({state:'detached'});
+  await closeManager();connections=originalConnections;await connSearch.fill('');
+  await page.setViewportSize({width:1440,height:1000});
+  checks.push('device MAC suggestions: stale display only, explicit confirmation, no automatic IP write, rotated IPv6 suggestion, detach MAC and narrow layout');
+
   await go('traffic');const flow=page.locator('#traffic-page');await flow.locator('tbody tr').filter({hasText:'.example.com'}).first().waitFor();await flow.getByLabel('流量视图',{exact:true}).selectOption('client');assert.equal(await flow.locator('tbody tr').count(),20);
-  await flow.getByLabel('流量视图',{exact:true}).selectOption('full');await flow.getByLabel('搜索流量记录',{exact:true}).fill('host-249.');assert.equal(await flow.locator('tbody tr').count(),1);
+  const flowSearch=flow.getByLabel('搜索流量记录',{exact:true}),flowView=flow.getByLabel('流量视图',{exact:true});
+  const bothIps=`${clientIp} · ${v6}`;
+  for(const [query,title] of [[updatedTv,bothIps],[clientIp,clientIp],[v6,v6]]){
+    await flowSearch.fill(query);assert.equal(await flow.locator('tbody tr').count(),1);
+    const label=flow.locator('tbody td[data-column=client]');assert.equal(await label.textContent(),updatedTv);assert.equal(await label.getAttribute('title'),title);
+    assert.equal(await flow.getByRole('button',{name:`展开 ${updatedTv}`,exact:true}).count(),1);
+  }
+  await flowSearch.fill(updatedTv);
+  const count=traffic.filter(row=>[clientIp,v6].includes(row.client)).reduce((sum,row)=>sum+row.conns,0);
+  assert.equal(await flow.locator('tbody td[data-column=conns]').textContent(),String(count));
+  const aggregateDownload=page.waitForEvent('download');await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();await flow.getByRole('menuitem',{name:'JSON · 当前筛选',exact:true}).click();
+  const perIp=JSON.parse(await fs.readFile(await (await aggregateDownload).path(),'utf8'));
+  assert.deepEqual(perIp.map(row=>row.client).sort(),[clientIp,v6]);assert.ok(perIp.every(row=>row.client_remark===updatedTv));
+  await flow.locator('th[data-column=client] button').click();assert.equal(await flow.locator('th[data-column=client]').getAttribute('aria-sort'),'descending');
+  await flowView.selectOption('domain');await flowSearch.fill('host-9.');
+  await flow.getByRole('button',{name:'展开 host-9.example.com',exact:true}).click();
+  const badge=flow.locator('.monitor-client-badge');assert.equal(await badge.count(),1);
+  assert.equal(await badge.getByText(updatedTv,{exact:true}).getAttribute('title'),bothIps);
+  assert.equal(await flow.locator('tbody td[data-column=clients]').textContent(),'1');
+  await badge.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();await editor.getByRole('button',{name:'取消',exact:true}).click();
+  await flowView.selectOption('full');assert.equal(await flow.locator('tbody tr').count(),2);
+  const clientFilter=flow.getByLabel('筛选 客户端',{exact:true});assert.equal((await filterChoices(clientFilter))[clientIp],`${updatedTv} (${clientIp})`);
+  await clientFilter.fill(v6);assert.equal(await flow.locator('tbody td[data-column=client]').getAttribute('title'),v6);await clientFilter.fill('');
+  await flowSearch.fill('host-249.');assert.equal(await flow.locator('tbody tr').count(),1);
+  for(const filter of [updatedTv,clientIp,'']){await clientFilter.fill(filter);assert.equal(await flow.locator('tbody td[data-column=client]').textContent(),updatedTv);}
   const dl=page.waitForEvent('download');await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();await flow.getByRole('menuitem',{name:'JSON · 当前筛选',exact:true}).click();const download=await dl,exported=JSON.parse(await fs.readFile(await download.path(),'utf8'));assert.equal(exported.length,1);assert.equal(exported[0].domain,'host-249.example.com');assert.equal('key'in exported[0],false);
+  assert.equal(exported[0].client,clientIp);assert.equal(exported[0].client_remark,updatedTv);
   for(const [label,format,all]of [['CSV · 当前筛选','csv',false],['CSV · 全部','csv',true],['JSON · 全部','json',true]]){
     const pending=page.waitForEvent('download');await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();
     await flow.getByRole('menuitem',{name:label,exact:true}).click();const file=await pending,content=await fs.readFile(await file.path(),'utf8');
     assert.equal(file.suggestedFilename().endsWith('.'+format),true);
-    if(format==='json')assert.equal(JSON.parse(content).length,250);else{assert.match(content,/host-249.example.com/);assert.equal(content.includes('host-000.example.com'),false);if(all)assert.match(content,/host-0.example.com/);}
+    if(format==='json')assert.equal(JSON.parse(content).length,250);else{assert.match(content,/host-249.example.com/);assert.equal(content.includes('host-000.example.com'),false);assert.ok(content.includes('client,client_remark'));assert.ok(content.includes(`${clientIp},${updatedTv},`));if(all)assert.match(content,/host-0.example.com/);}
   }
   await flow.getByLabel('搜索流量记录',{exact:true}).fill('');await flow.getByRole('button',{name:'暂停刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/sse').size,0);await flow.getByRole('button',{name:'恢复刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/sse').size,1);checks.push('traffic: aggregation, filters, JSON export, stream pause/resume');
   await go('distribution');const distribution=page.locator('#distribution-page');await distribution.getByText('Fixture Node',{exact:true}).waitFor();assert.equal(streams.get('/sniffbox/traffic/sse').size,1);assert.equal(await distribution.locator('.monitor-ranking-grid').count(),2);assert.equal(await distribution.locator('.monitor-ranking').count(),6);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);for(const metric of ['duration','conns','total']){await distribution.getByLabel('排行视图',{exact:true}).selectOption(metric);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible h3').count(),2);}await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'取消',exact:true}).click();assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,0);await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'确认',exact:true}).click();await page.waitForTimeout(200);assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,1);checks.push('distribution: six rankings, node snapshot, explicit confirmed reset, one stream');
+  const clientRank=distribution.locator('.monitor-ranking-section').first().locator('.monitor-card:visible');
+  for(const metric of ['duration','conns','total']){
+    await distribution.getByLabel('排行视图',{exact:true}).selectOption(metric);
+    assert.equal(await clientRank.getByText(updatedTv,{exact:true}).getAttribute('title'),bothIps);
+    assert.equal(await clientRank.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).count(),1);
+  }
+  await clientRank.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();await editor.getByRole('button',{name:'取消',exact:true}).click();
+  checks.push('device remarks: dual-stack aggregation in traffic and all client rankings, one badge per device, exact IP filters, per-address JSON and CSV exports');
   await go('logs');const logs=page.locator('#logs-page');await logs.getByText(/Fixture core <img/).waitFor();assert.equal(await logs.locator('img').count(),0);await page.setViewportSize({width:1120,height:1000});const toolbarBounds=await logs.locator('.monitor-log-toolbar').first().evaluate(node=>[...node.children].map(child=>child.getBoundingClientRect().top));assert.ok(Math.abs(toolbarBounds[0]-toolbarBounds[1])<6,'log search and controls share one desktop row');await page.setViewportSize({width:1440,height:1000});await logs.getByLabel('日志视图',{exact:true}).selectOption('both');await logs.getByText('Green terminal',{exact:true}).waitFor();await logs.getByText('Fixture live terminal',{exact:true}).waitFor();await logs.getByRole('button',{name:'纵向分屏',exact:true}).click();
   const core=logs.locator('.monitor-log-pane').first();await core.getByRole('button',{name:'暂停',exact:true}).click();publishLog({source:'sniffbox',level:'warn',msg:'Paused fixture line'});await page.waitForTimeout(300);assert.equal(await core.getByText('Paused fixture line',{exact:true}).count(),0);await core.getByRole('button',{name:'恢复',exact:true}).click();await core.getByText('Paused fixture line',{exact:true}).waitFor();await logs.getByLabel('搜索核心日志',{exact:true}).fill('Paused fixture');assert.equal(await core.locator('.monitor-log-line').count(),1);await logs.getByLabel('搜索核心日志',{exact:true}).fill('');
+  const rawFlow=`${clientIp} UDP -> [${v6}]:443`,clashSource='[2001:DB8::2]:51432';
+  publishLog({source:'sniffbox',msg:`\x1b[33m${clientIp}\x1b[0m \x1b[90mUDP ->\x1b[0m [${v6}]:443`});
+  publishLog({msg:`[TCP] ${clashSource} --> ${clientIp}:443`});
+  const namedFlow=core.locator(`span[title="${clientIp}"]`),clashFlow=core.locator(`span[title="${clashSource}"]`);
+  assert.equal(await namedFlow.textContent(),updatedTv);assert.equal(await namedFlow.evaluate(node=>node.style.color),'rgb(245, 201, 76)');
+  assert.ok((await namedFlow.locator('..').textContent()).endsWith(` UDP -> [${v6}]:443`));
+  assert.equal(await clashFlow.textContent(),updatedTv);
+  assert.ok((await clashFlow.locator('..').textContent()).endsWith(` --> ${clientIp}:443`));
+  const logSearch=logs.getByLabel('搜索核心日志',{exact:true});
+  for(const [query,count] of [[updatedTv,2],[`${clientIp} UDP`,1],[clashSource,1]]){await logSearch.fill(query);assert.equal(await core.locator('.monitor-log-line').count(),count);}
+  await logSearch.fill(updatedTv);
+  const rawDownload=page.waitForEvent('download');await core.getByRole('button',{name:'核心日志操作',exact:true}).click();await core.getByRole('menuitem',{name:'导出核心日志',exact:true}).click();
+  const rawText=await fs.readFile(await (await rawDownload).path(),'utf8');assert.ok(rawText.includes(rawFlow));assert.equal(rawText.includes(updatedTv),false);
+  await logSearch.fill('');
+  await logs.getByLabel('日志视图',{exact:true}).selectOption('screen');await manage(logs);
+  assert.ok(await managerIp.evaluate(input=>[...input.list.options].some(option=>option.value==='2001:db8::2')));
+  await manager.locator('.client-remarks-list li').filter({hasText:clientIp}).getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('客厅屏幕');await managerSave.click();await manager.getByText('客厅屏幕',{exact:true}).waitFor();await closeManager();
+  await logs.getByLabel('日志视图',{exact:true}).selectOption('both');await core.getByText('客厅屏幕',{exact:true}).first().waitFor();assert.equal(await core.getByText('客厅屏幕',{exact:true}).count(),2);
+  checks.push('device remarks: dual-stack ANSI source substitution, original endpoints in tooltips and raw export, raw and name search and immediate rename across both aliases');
 
   const logBody=core.getByLabel('核心日志内容',{exact:true});
   await logBody.evaluate(body=>{window.fixtureLogLine=body.querySelector('.monitor-log-line');});
@@ -171,6 +393,18 @@ const routes=['connections','traffic','distribution','logs','region'];
         if(width<761&&key==='region')assert.ok(await udp.getByRole('button',{name:'检测 UDP出口IP',exact:true}).evaluate(node=>node.getBoundingClientRect().height>=40));
         if(key==='logs'&&width<761){const menu=logs.getByRole('button',{name:'核心日志操作',exact:true});await menu.click();const bounds=await logs.locator('.monitor-action-popup:not([hidden])').evaluate(node=>({left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,width:innerWidth}));assert.ok(bounds.left>=0&&bounds.right<=bounds.width,JSON.stringify(bounds));await capture(key,'menu-'+width+'-'+theme);await menu.click();}
         await capture(key,'source-'+width+'-'+theme);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,key+' must fit '+width+'px');
+        if(key!=='region'&&width<761){
+          await manage(page.locator(`#${key}-page`));
+          if(key==='connections'){
+            await managerIp.fill(offlineIp);await managerRemark.fill('客厅屏幕');await managerSave.click();
+            await manager.getByRole('button',{name:'合并到已有设备',exact:true}).waitFor();
+          }
+          const bounds=await manager.evaluate(node=>({left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,width:innerWidth,scroll:node.scrollWidth,client:node.clientWidth}));
+          assert.ok(bounds.left>=0&&bounds.right<=bounds.width&&bounds.scroll<=bounds.client,JSON.stringify(bounds));
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          if(key==='connections')await capture(key,'remarks-'+width+'-'+theme);
+          await closeManager();
+        }
       }
     }
     await page.setViewportSize({width:1440,height:1000});await setAppearance(page,'light');

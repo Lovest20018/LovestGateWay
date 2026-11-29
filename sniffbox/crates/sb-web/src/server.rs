@@ -37,6 +37,9 @@ pub struct ServerConfig {
 
     pub log_tx: Option<LogTx>,
 
+    pub client_remarks: Arc<crate::client_remarks::ClientRemarksStore>,
+    pub client_neighbors: Option<Arc<crate::client_neighbors::ClientNeighbors>>,
+
     pub traffic: Option<Arc<dyn TrafficSource>>,
 
     pub connections: Option<Arc<dyn crate::connections::ConnectionsSource>>,
@@ -219,6 +222,12 @@ async fn handle_conn(
             if !ka { return Ok(()); }
             continue;
         }
+        // Give the remarks POST its origin error before cookie gating discards cross-origin sessions.
+        if req.path_only() == crate::client_remarks::PATH && !crate::subscription::origin_allowed(&req) {
+            native::reject_client_remarks_origin(&mut stream, false).await?;
+            return Ok(());
+        }
+
         let lease = if route.needs_auth() && session::cookie_allowed(&req) {
             session::cookie(&req).and_then(|raw| cfg.sessions.authorize(raw, cfg.token.load().as_str(), std::time::Instant::now()))
         } else { None };
@@ -409,11 +418,11 @@ async fn handle_conn(
                 }
             }
             router::Route::Native => {
-                let max_body = if req.path_only() == "/sniffbox/subscription/apply"
-                    || req.path_only().starts_with("/sniffbox/settings/") {
-                    crate::subscription::MAX_BODY
-                } else {
-                    MAX_NATIVE_BODY
+                let max_body = match req.path_only() {
+                    crate::client_remarks::PATH => crate::client_remarks::MAX_BODY,
+                    "/sniffbox/subscription/apply" => crate::subscription::MAX_BODY,
+                    path if path.starts_with("/sniffbox/settings/") => crate::subscription::MAX_BODY,
+                    _ => MAX_NATIVE_BODY,
                 };
                 let (body, leftover) = match http::read_body_bounded(
                     &mut stream,
@@ -567,6 +576,8 @@ mod session_http_tests {
             clash_sock: PathBuf::from("/missing-fixture.sock"), clash_enabled: false, webroot: PathBuf::from("/missing-fixture-root"),
             screen_dev: PathBuf::from("/missing-fixture-screen"), screen_history: ScreenHistory::new(10),
             log_tx: None, traffic: None, connections: None, nodes: None, info: None, proxies: None,
+            client_remarks: Arc::new(crate::client_remarks::ClientRemarksStore::in_memory()),
+            client_neighbors: None,
             reload_cmd: None, reload_inflight: Arc::new(AtomicBool::new(false)), group_delay_inflight: Arc::new(std::sync::Mutex::new(Default::default())),
             probe: None, clash_control: None, geo: None, cloudflared: None, cloudflared_log: None,
         })
@@ -587,6 +598,129 @@ mod session_http_tests {
     }
     fn request(method: &str, path: &str, extra: &str, body: &str) -> String {
         format!("{method} {path} HTTP/1.1\r\nHost: gateway.test\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}", body.len())
+    }
+
+    #[tokio::test]
+    async fn client_remarks_require_authentication_and_same_origin() {
+        let cfg = config();
+        let path = "/sniffbox/client-remarks";
+        let body = r#"{"ip":"[::FFFF:192.168.1.10]","remark":" 客厅电视 "}"#;
+        for (method, body) in [("GET", ""), ("POST", body)] {
+            let denied = exchange(cfg.clone(), request(method, path, "", body), true).await;
+            assert!(denied.starts_with("HTTP/1.1 401"));
+        }
+        let proof = cfg.token.load_full();
+        let raw = cfg.sessions.issue(&proof, None, std::time::Instant::now()).unwrap();
+        let cookie = format!("Cookie: ppgw_session={raw}\r\n");
+        let rejected = format!("{cookie}Origin: http://other.test\r\n");
+        let accepted = format!("{cookie}Origin: http://gateway.test\r\n");
+        let rejected = exchange(cfg.clone(), request("POST", path, &rejected, body), true).await;
+        assert!(rejected.starts_with("HTTP/1.1 403") && rejected.ends_with(r#"{"error":"ORIGIN_REJECTED"}"#));
+        let empty = exchange(cfg.clone(), request("GET", path, &cookie, ""), true).await;
+        assert!(empty.starts_with("HTTP/1.1 200") && empty.ends_with(r#"{"remarks":{}}"#));
+
+        let saved = exchange(cfg.clone(), request("POST", path, &accepted, body), true).await;
+        assert!(saved.starts_with("HTTP/1.1 200") && saved.contains("Cache-Control: no-store\r\n"));
+        let saved: serde_json::Value = serde_json::from_str(saved.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(saved, serde_json::json!({"ip":"192.168.1.10","remark":"客厅电视","remarks":{"192.168.1.10":"客厅电视"}}));
+        let fetched = exchange(cfg.clone(), request("GET", path, &cookie, ""), true).await;
+        assert!(fetched.contains("Cache-Control: no-store\r\n") && fetched.ends_with(r#"{"remarks":{"192.168.1.10":"客厅电视"}}"#));
+
+        for (body, code) in [
+            (r#"{"ip":"example.com","remark":"a"}"#, "INVALID_IP"),
+            (r#"{"ip":"192.168.1.10","remark":"a\u0000b"}"#, "INVALID_REMARK"),
+            (r#"{"ip":"192.168.1.10"}"#, "BAD_REQUEST"),
+            (r#"{"ip":"192.168.1.10","remark":2}"#, "BAD_REQUEST"),
+            (r#"{"ip":"192.168.1.10","remark":null,"extra":3}"#, "BAD_REQUEST"),
+            (r#"["192.168.1.10","fixture"]"#, "BAD_REQUEST"),
+            ("{", "BAD_REQUEST"),
+        ] {
+            let bad = exchange(cfg.clone(), request("POST", path, &accepted, body), true).await;
+            assert!(bad.starts_with("HTTP/1.1 400") && bad.ends_with(&format!(r#"{{"error":"{code}"}}"#)), "{bad}");
+        }
+        let large_body = format!("{body}{}", " ".repeat(crate::client_remarks::MAX_BODY - body.len()));
+        let at_limit = exchange(cfg.clone(), request("POST", path, &accepted, &large_body), true).await;
+        assert!(at_limit.starts_with("HTTP/1.1 200"));
+        let oversized_request = format!(
+            "POST {path} HTTP/1.1\r\nHost: gateway.test\r\nConnection: close\r\nContent-Length: {}\r\n{accepted}\r\n",
+            crate::client_remarks::MAX_BODY + 1,
+        );
+        let oversized = exchange(cfg.clone(), oversized_request, true).await;
+        assert!(oversized.starts_with("HTTP/1.1 413"));
+        let unsupported = exchange(cfg.clone(), request("PUT", path, &accepted, ""), true).await;
+        assert!(unsupported.starts_with("HTTP/1.1 405") && unsupported.contains("Allow: GET, POST\r\n"));
+        let removed = exchange(cfg.clone(), request("POST", path, &accepted, r#"{"ip":"192.168.1.10","remark":null}"#), true).await;
+        assert!(removed.starts_with("HTTP/1.1 200") && removed.ends_with(r#"{"ip":"192.168.1.10","remark":"","remarks":{}}"#));
+    }
+
+    #[tokio::test]
+    async fn client_remarks_persist_failure_leaves_get_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let blocked = directory.path().join("blocked.json");
+        std::fs::create_dir(&blocked).unwrap();
+        let mut cfg = config();
+        Arc::get_mut(&mut cfg).unwrap().client_remarks =
+            Arc::new(crate::client_remarks::ClientRemarksStore::load(blocked));
+        let raw = cfg.sessions.issue(cfg.token.load().as_str(), None, std::time::Instant::now()).unwrap();
+        let cookie = format!("Cookie: ppgw_session={raw}\r\nOrigin: http://gateway.test\r\n");
+        let path = "/sniffbox/client-remarks";
+        let response = exchange(cfg.clone(), request("POST", path, &cookie, r#"{"ip":"192.168.1.10","remark":"test"}"#), true).await;
+        assert!(response.starts_with("HTTP/1.1 500") && response.ends_with(r#"{"error":"REMARKS_STORAGE_UNREADABLE"}"#), "{response}");
+        let fetched = exchange(cfg, request("GET", path, &cookie, ""), true).await;
+        assert!(fetched.starts_with("HTTP/1.1 200") && fetched.ends_with(r#"{"remarks":{}}"#));
+    }
+
+    #[tokio::test]
+    async fn client_remarks_device_endpoint_retains_the_ip_projection() {
+        let cfg = config();
+        let raw = cfg.sessions.issue(cfg.token.load().as_str(), None, std::time::Instant::now()).unwrap();
+        let cookie = format!("Cookie: ppgw_session={raw}\r\nOrigin: https://gateway.test\r\n");
+        let path = "/sniffbox/client-remarks";
+        let body = r#"{"ips":["192.168.1.10","[2001:DB8::1]","::ffff:192.168.1.10"],"remark":"TV"}"#;
+        let saved = exchange(cfg.clone(), request("POST", path, &cookie, body), true).await;
+        assert!(saved.starts_with("HTTP/1.1 200") && saved.contains("Cache-Control: no-store\r\n"));
+        let payload: serde_json::Value = serde_json::from_str(saved.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(payload, serde_json::json!({"device_id":1,"devices":{"1":{"remark":"TV","ips":["192.168.1.10","2001:db8::1"]}},"remarks":{"192.168.1.10":"TV","2001:db8::1":"TV"}}));
+        let conflict = exchange(cfg.clone(), request("POST", path, &cookie, r#"{"ips":["2001:db8::1"],"remark":"Different"}"#), true).await;
+        assert!(conflict.starts_with("HTTP/1.1 409") && conflict.ends_with(r#"{"error":"IP_ALREADY_ASSIGNED"}"#));
+        let old_view = exchange(cfg.clone(), request("GET", path, &cookie, ""), true).await;
+        assert!(old_view.ends_with(r#"{"remarks":{"192.168.1.10":"TV","2001:db8::1":"TV"}}"#));
+        let device_view = exchange(cfg, request("GET", "/sniffbox/client-remarks?view=devices", &cookie, ""), true).await;
+        let fetched: serde_json::Value = serde_json::from_str(device_view.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(fetched["devices"], payload["devices"]);
+    }
+
+    #[tokio::test]
+    async fn client_mac_suggestions_require_session_and_fresh_evidence_at_confirmation() {
+        let ip = "192.0.2.41";
+        let mut cfg = config();
+        Arc::get_mut(&mut cfg).unwrap().client_neighbors =
+            Some(crate::client_neighbors::ClientNeighbors::fixture(ip.parse().unwrap(), [2, 0, 0, 0, 0, 1], 2));
+        let raw = cfg.sessions.issue(cfg.token.load().as_str(), None, std::time::Instant::now()).unwrap();
+        let cookie = format!("Cookie: ppgw_session={raw}\r\nOrigin: http://gateway.test\r\n");
+        let lookup = "/sniffbox/client-remarks?view=neighbor&ip=192.0.2.41";
+        let rejected = exchange(cfg.clone(), request("GET", lookup, "", ""), true).await;
+        assert!(rejected.starts_with("HTTP/1.1 401"));
+        let response = exchange(cfg.clone(), request("GET", lookup, &cookie, ""), true).await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let record: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(record["suggestion"]["confirmable"], true);
+        assert_eq!(record["suggestion"]["locally_administered"], true);
+        let path = "/sniffbox/client-remarks";
+        let body = |mac: &str| serde_json::json!({
+            "ips": [], "remark": "Phone",
+            "mac": { "action": "confirm", "ip": ip, "binding": {"interface": "lan0", "mac": mac}}
+        }).to_string();
+        let changed = exchange(cfg.clone(), request("POST", path, &cookie, &body("02:00:00:00:00:07")), true).await;
+        assert!(changed.starts_with("HTTP/1.1 409") && changed.ends_with(r#"{"error":"NEIGHBOR_CHANGED"}"#));
+        let saved = exchange(cfg.clone(), request("POST", path, &cookie, &body("02:00:00:00:00:01")), true).await;
+        assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+        let record: serde_json::Value = serde_json::from_str(saved.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(record["remarks"], serde_json::json!({}));
+        assert_eq!(record["devices"]["1"]["ips"], serde_json::json!([]));
+        let current = exchange(cfg, request("GET", lookup, &cookie, ""), true).await;
+        let record: serde_json::Value = serde_json::from_str(current.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(record["suggestion"]["device_id"], 1);
     }
 
     async fn read_sse_event(reader: &mut BufReader<TcpStream>) -> (Option<u64>, serde_json::Value) {

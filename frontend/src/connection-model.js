@@ -1,4 +1,5 @@
 import {record,text,number,strings,sortRows} from './monitor-model.js';
+import {clientSearchText,formatSourceDisplay,matchesClientFilter} from './client-remarks.js';
 const port=value=>typeof value==='string'||typeof value==='number'?String(value):'';
 const endpoint=(host,port)=>port?(host.includes(':')?'['+host+']':host)+':'+port:host;
 export function connectionRow(value) {
@@ -9,7 +10,7 @@ export const connectionValues={
   host:row=>endpoint(row.metadata.host||row.metadata.destinationIP||'?',row.metadata.destinationPort),
   dl:row=>row.download,ul:row=>row.upload,dlSpeed:row=>row.dlSpeed,ulSpeed:row=>row.ulSpeed,
   chains:row=>[...row.chains].reverse().join(' / '),rule:row=>row.rule+(row.rulePayload?'('+row.rulePayload+')':''),
-  active:row=>row.closedAt??row.lastActive,source:row=>endpoint(row.metadata.sourceIP||'?',row.metadata.sourcePort),inbound:row=>(row.metadata.type||'?')+'('+(row.metadata.network||'?')+')'
+  active:row=>row.closedAt??row.lastActive,source:row=>formatSourceDisplay(row.metadata.sourceIP||'?',row.metadata.sourcePort),inbound:row=>(row.metadata.type||'?')+'('+(row.metadata.network||'?')+')'
 };
 export function connectionTracker(limit=100) {
   const previous=new Map();let closed=[];
@@ -31,10 +32,12 @@ export function connectionTracker(limit=100) {
     }
   };
 }
-export function filterConnections(rows,{query='',filters={},sort='active',direction=-1}={}) {
+export function filterConnections(rows,{query='',filters={},sort='active',direction=-1,remarks}={}) {
   const term=query.trim().toLocaleLowerCase();
+  const searchableSource=row=>clientSearchText(row.metadata.sourceIP,remarks,connectionValues.source(row));
   return sortRows(rows.filter(row=>{
-    for(const key of ['host','chains','rule','source','inbound'])if(filters[key]&&!connectionValues[key](row).toLocaleLowerCase().includes(filters[key].toLocaleLowerCase()))return false;
-    return !term||[...['host','chains','rule','source','inbound'].map(key=>connectionValues[key](row)),row.metadata.destinationIP,row.metadata.processPath].join(' ').toLocaleLowerCase().includes(term);
-  }),connectionValues[sort]||connectionValues.active,direction);
+    if(filters.source&&!matchesClientFilter(row.metadata.sourceIP,filters.source,remarks,connectionValues.source(row)))return false;
+    for(const key of ['host','chains','rule','inbound'])if(filters[key]&&!connectionValues[key](row).toLocaleLowerCase().includes(filters[key].toLocaleLowerCase()))return false;
+    return !term||[...['host','chains','rule','inbound'].map(key=>connectionValues[key](row)),searchableSource(row),row.metadata.destinationIP,row.metadata.processPath].join(' ').toLocaleLowerCase().includes(term);
+  }),sort==='source'?searchableSource:connectionValues[sort]||connectionValues.active,direction);
 }

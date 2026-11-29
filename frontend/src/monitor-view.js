@@ -35,12 +35,30 @@ export function pager(onChange,{size=100,sizes=[10,20,50,100]}={}) {
   const choose=select('每页条数',sizes.map(value=>[String(value),String(value)]),value=>onChange(1,Number(value)),String(size));root.append(field('每页',choose),previous,count,next);
   return {root,update(rows,page,size){const value=pageRows(rows,page,size);current=value.page;previous.disabled=current<=1;next.disabled=current>=value.pages;count.textContent=current+' / '+value.pages+' · '+value.total+' 条';choose.value=String(size);return value;}};
 }
+let filterListId=0;
 export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id,empty='暂无数据。',expansion}={}) {
   const wrap=el('div',undefined,'monitor-table-wrap'),root=el('table'),thead=el('thead'),tbody=el('tbody');wrap.tabIndex=0;wrap.setAttribute('aria-label','数据列表，可横向滚动');root.append(thead,tbody);wrap.append(root);
-  let definitions=columns,views=new Map();
+  let definitions=columns,views=new Map();const filterLists=new Map();
   function headers() {
+    filterLists.clear();
     const row=el('tr'),filterRow=el('tr',undefined,'monitor-filter-row');
-    for(const column of definitions){const th=el('th');th.scope='col';th.dataset.column=column.key;if(column.sortable!==false)th.append(button(column.label,()=>onSort(column.key),'monitor-sort'));else th.textContent=column.label;row.append(th);if(onFilter){const cell=el('th');if(column.filter){const control=input('筛选 '+column.label,{placeholder:'筛选…',onInput:value=>onFilter(column.key,value)});control.value=filters[column.key]||'';cell.append(control);}filterRow.append(cell);}}
+    for(const column of definitions){
+      const th=el('th');th.scope='col';th.dataset.column=column.key;
+      if(column.sortable!==false)th.append(button(column.label,()=>onSort(column.key),'monitor-sort'));else th.textContent=column.label;
+      row.append(th);
+      if(onFilter){
+        const cell=el('th');
+        if(column.filter){
+          const control=input('筛选 '+column.label,{placeholder:'筛选…',onInput:value=>onFilter(column.key,value)});
+          control.value=filters[column.key]||'';cell.append(control);
+          if(column.filterOptions){
+            const list=el('datalist');list.id='monitor-filter-'+(++filterListId);control.setAttribute('list',list.id);
+            cell.append(list);filterLists.set(column,{list,signature:''});
+          }
+        }
+        filterRow.append(cell);
+      }
+    }
     thead.replaceChildren(row);if(onFilter)thead.append(filterRow);
   }
   headers();
@@ -48,12 +66,30 @@ export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id
     columns(next){definitions=next;views.clear();tbody.replaceChildren();headers();},
     render(rows,{sort,direction=-1}={}){
       for(const th of thead.querySelectorAll('[data-column]'))th.setAttribute('aria-sort',th.dataset.column===sort?(direction===1?'ascending':'descending'):'none');
+      for(const [column,state]of filterLists){
+        const choices=column.filterOptions(),signature=JSON.stringify(choices);
+        if(signature===state.signature)continue;
+        state.signature=signature;
+        state.list.replaceChildren(...choices.map(([value,label])=>{
+          const option=el('option');option.value=value;option.label=label;return option;
+        }));
+      }
       const keep=new Set(),nodes=[];
       for(const [position,row]of rows.entries()){
         const identity=String(key(row));keep.add(identity);let view=views.get(identity);
-        if(!view){const tr=el('tr');tr.dataset.key=identity;view={tr,row,cells:[]};for(const column of definitions){const cell=el('td');if(column.numeric)cell.className='num';if(column.action){const control=button('',()=>column.action(view.row),'monitor-cell-button');cell.append(control);view.cells.push({cell,control});}else view.cells.push({cell,control:cell});tr.append(cell);}views.set(identity,view);}
+        if(!view){
+          const tr=el('tr');tr.dataset.key=identity;view={tr,row,cells:[]};
+          for(const column of definitions){
+            const cell=el('td'),accessory=column.accessory?.();if(column.numeric)cell.className='num';
+            const control=column.action?button('',()=>column.action(view.row),'monitor-cell-button'):accessory?el('span'):cell;
+            if(accessory){const contents=el('span',undefined,'monitor-cell-contents');contents.append(control,accessory.node);cell.append(contents);}
+            else if(control!==cell)cell.append(control);
+            view.cells.push({cell,control,accessory});tr.append(cell);
+          }
+          views.set(identity,view);
+        }
         view.row=row;
-        definitions.forEach((column,index)=>{const {cell,control}=view.cells[index],value=String(column.value(row)??'—');if(control.textContent!==value)control.textContent=value;const title=column.title?.(row)||value;if(control.title!==title)control.title=title;if(column.action){control.disabled=!!column.disabled?.(row);control.setAttribute('aria-label',column.accessible?.(row)||value);}cell.dataset.column=column.key;});
+        definitions.forEach((column,index)=>{const {cell,control,accessory}=view.cells[index],value=String(column.value(row)??'—');if(control.textContent!==value)control.textContent=value;const title=column.title?.(row)||value;if(control.title!==title)control.title=title;if(accessory&&cell.title!==title)cell.title=title;if(column.action){control.disabled=!!column.disabled?.(row);control.setAttribute('aria-label',column.accessible?.(row)||value);}accessory?.update(row);cell.dataset.column=column.key;});
         nodes.push(view.tr);const detail=expansion?.(row);if(detail){const tr=el('tr',undefined,'monitor-expanded'),cell=el('td');cell.colSpan=definitions.length;cell.append(detail);tr.append(cell);nodes.push(tr);}
       }
       if(!nodes.length){const tr=el('tr',undefined,'monitor-empty'),cell=el('td',empty);cell.colSpan=definitions.length;tr.append(cell);nodes.push(tr);}

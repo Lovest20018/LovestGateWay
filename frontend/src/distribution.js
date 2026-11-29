@@ -1,6 +1,7 @@
 import {monitorClient} from './monitor-client.js';
 import {bytes,date,duration,rateWindow,sortRows} from './monitor-model.js';
 import {trafficSnapshot,distributions,nodeSnapshot} from './traffic-model.js';
+import {formatClient,getClientDeviceIndex,getClientRemarks,mountRemarkTools} from './client-remarks.js';
 import {nodeLabel} from './proxy-model.js';
 import {el,button,input,select,page,table,pager,confirmation,metrics,sparkline,streamState} from './monitor-view.js';
 
@@ -27,15 +28,25 @@ export function mountDistribution(host,{initialInfo,onUnauthorized=()=>{}}={}) {
     if(client.disposed)return;nodeCard.hidden=!viaClash||!supported;pause.textContent=auto?'暂停刷新':'恢复刷新';pause.disabled=!supported;pause.setAttribute('aria-pressed',String(!auto));refresh.disabled=busy||!supported;clear.disabled=busy||!loaded||client.unauthorized;
     const selection=nodePager.update(sortRows(nodes.filter(row=>row.node.toLowerCase().includes(query.toLowerCase())),row=>row[sort],direction),nodePage,nodeSize);nodePage=selection.page;nodeTable.render(selection.rows,{sort,direction});
     metrics(stats,[['统计起点',date(since)],['节点数量',String(nodes.length)],['累计流量',bytes(nodes.reduce((sum,row)=>sum+row.total,0))]]);graph.replaceChildren(el('span','节点合计速率'),el('strong',bytes(currentRate.total)+(currentRate.total==null?'':'/s')),sparkline(rates.history.total));
-    const grouped={client:distributions(records,'client'),service:distributions(records,'service')};
+    const grouped={client:distributions(records,'client',getClientDeviceIndex()),service:distributions(records,'service')},remarks=getClientRemarks();
     for(const state of ranks){state.card.hidden=state.type!==rankView;state.body.closest('.monitor-ranking-section').hidden=!supported;const ordered=sortRows(grouped[state.kind],row=>row[state.metric],-1),selection=state.pager.update(ordered,state.page,state.size),max=Math.max(1,...ordered.map(row=>row[state.metric]));state.page=selection.page;
-      state.body.replaceChildren(...selection.rows.map((row,index)=>{const item=el('li'),bar=el('span',undefined,'monitor-bar');bar.style.width=(row[state.metric]/max*100)+'%';item.append(el('span',String((selection.page-1)*state.size+index+1)),el('strong',row.label||'未知'),el('span',state.metric==='duration'?duration(row.duration):state.metric==='conns'?String(row.conns):bytes(row[state.metric])),bar);return item;}));if(!selection.rows.length)state.body.append(el('li','暂无采集数据。'));
+      state.body.replaceChildren(...selection.rows.map((row,index)=>{
+        const item=el('li'),bar=el('span',undefined,'monitor-bar');bar.style.width=(row[state.metric]/max*100)+'%';
+        item.append(el('span',String((selection.page-1)*state.size+index+1)));
+        if(state.kind==='client'){
+          const label=el('strong',formatClient(row.label,remarks)),clientLabel=el('span',undefined,'monitor-ranking-client'),edit=remarkTools.control();
+          label.title=row.clients.join(' · ');edit.update(row.label);clientLabel.append(label,edit.node);item.append(clientLabel);
+        }else item.append(el('strong',row.label||'未知'));
+        item.append(el('span',state.metric==='duration'?duration(row.duration):state.metric==='conns'?String(row.conns):bytes(row[state.metric])),bar);return item;
+      }));if(!selection.rows.length)state.body.append(el('li','暂无采集数据。'));
     }
   }
   async function clearNodes(){if(busy||client.unauthorized||client.disposed)return;busy=true;client.suspend();render();try{const value=await client.request('/sniffbox/nodes/clear',{method:'POST'});if(client.disposed)return;if(value?.cleared!==true)throw Error('清空结果未确认，请刷新核对。');nodes=[];loaded=false;rates.reset();currentRate={total:null};ui.message('节点统计已清空。');}catch(error){if(!client.disposed)ui.message('清空未完成：'+error.message);}finally{busy=false;if(!client.disposed){render();client.resume();}}}
   const nodeReader=client.poll('/sniffbox/nodes',value=>{const next=nodeSnapshot(value);nodes=next.nodes;since=next.since;loaded=true;currentRate=rates.sample(nodes.reduce((sum,row)=>sum+row.down,0),nodes.reduce((sum,row)=>sum+row.up,0),Date.now(),String(since));render();},{enabled:supported&&viaClash,interval:3000,onError:error=>ui.message(error.message)});
   const connectionState=el('p','正在连接…','monitor-stream-state');connectionState.setAttribute('role','status');ui.feedback.append(connectionState);
   const stream=client.stream('/sniffbox/traffic/sse',raw=>{records=trafficSnapshot(JSON.parse(raw));render();},{enabled:supported,onState:state=>{ui.root.dataset.stream=state;connectionState.textContent=streamState(state);},onError:error=>ui.message(error.message)});
+  const remarkTools=mountRemarkTools({onUnauthorized,knownIps:()=>records.map(row=>row.client),onChange:render});
+  ui.toolbar.append(remarkTools.manage);
   if(!supported)ui.message('流量记录未启用，请在网关设置中开启流量采集。');render();
-  return {expire(){client.expire();},refresh(){client.refresh();},dispose(){client.dispose();dialog.dispose();host.replaceChildren();}};
+  return {expire(){client.expire();},refresh(){client.refresh();remarkTools.refresh();},dispose(){remarkTools.dispose();client.dispose();dialog.dispose();host.replaceChildren();}};
 }

@@ -1,9 +1,10 @@
-import {clone,documentModel,exported,move,groupMode,setGroupMode,setGroupFailover,ruleType,setRuleType,ruleSetDefaults} from './model.js';
+import {clone,documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,ruleType,setRuleType,ruleSetDefaults} from './model.js';
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
 
 export function mountEditor(host,{navigate}) {
-  let doc=documentModel(),destroy,serial=0,editRevision=0,importSequence=0,stopped=false;const expanded=new WeakMap();
+  let doc=documentModel(),destroy,serial=0,editRevision=0,importSequence=0,stopped=false;
+  const expanded=new WeakMap(),roles=new WeakMap();
   const defaultCipher='aes-128-gcm';
   const el=(tag,attrs={},children=[])=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs)){if(key==='text')node.textContent=value;else if(key.startsWith('on'))node.addEventListener(key.slice(2),value);else if(key==='class')node.className=value;else node.setAttribute(key,value);}node.append(...children);return node;};
   // Prevent summary activation, but keep bubbling so the persistence owner sees document edits.
@@ -31,7 +32,7 @@ export function mountEditor(host,{navigate}) {
       if(stopped||sequence!==importSequence)return;
       if(revision!==editRevision||baseline!==JSON.stringify(doc)){importNotice('编辑内容或操作已变化，已取消迟到的导入。请重新选择文件。');return;}
       const value=JSON.parse(raw);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('请选择 LovestSub JSON 配置');
-      doc=documentModel(value);render();importNotice('已导入编辑器，保存并应用后生效。');root.dispatchEvent(new Event('input',{bubbles:true}));
+      importConfig(value);importNotice('已导入编辑器，保存并应用后生效。');root.dispatchEvent(new Event('input',{bubbles:true}));
     }catch(error){if(!stopped&&sequence===importSequence)importNotice('导入失败：'+error.message);}
     finally{if(!stopped&&sequence===importSequence)upload.value='';}
   };
@@ -50,34 +51,98 @@ export function mountEditor(host,{navigate}) {
     }
     if(options.list)input.setAttribute('list',options.list);
     if(type==='number'){if(options.min!=null)input.min=options.min;if(options.max!=null)input.max=options.max;}
-    input.addEventListener(type==='checkbox'||type==='select'?'change':'input',()=>{row[key]=type==='checkbox'?input.checked:type==='number'?(input.value===''?undefined:Number(input.value)):type==='lines'?input.value.split('\n').filter(v=>v.trim()):input.value;options.change?.(row[key]);if(key==='name'||key==='remark')for(const [selector,rows]of [['.subs',doc.subs],['.groups',doc['node-groups']],['.rules',doc.rules]])root.querySelectorAll(selector+' > .item').forEach((item,index)=>{const title=item.querySelector('.editor-item-tools strong'),value=(index+1)+'. '+(rows[index]?.name||rows[index]?.remark||'未命名');if(title.textContent!==value)title.textContent=value;});});
+    input.addEventListener(type==='checkbox'||type==='select'?'change':'input',()=>{row[key]=type==='checkbox'?input.checked:type==='number'?(input.value===''?undefined:Number(input.value)):type==='lines'?input.value.split('\n').filter(v=>v.trim()):input.value;options.change?.(row[key]);});
     return wrap;
   }
   function advanced(row,title='更多字段（JSON）') {
     const details=el('details',{class:'editor-advanced'}),area=el('textarea',{'aria-label':title,class:'input',rows:'7'}),status=el('p',{role:'status'});
-    details.append(el('summary',{text:title}),el('p',{class:'subtext',text:'保留扩展字段；应用修改后请检查表单。'}),area,button('应用 JSON 修改',()=>{try{let value=JSON.parse(area.value);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('需要 JSON 对象');if(row===doc)value=documentModel(value);for(const key of Object.keys(row))delete row[key];Object.assign(row,value);render();root.dispatchEvent(new Event('input',{bubbles:true}));}catch(error){status.textContent=error.message;}}),status);
+    const apply=button('应用 JSON 修改',()=>{
+      try{
+        const value=JSON.parse(area.value);
+        if(!value||typeof value!=='object'||Array.isArray(value))throw Error('需要 JSON 对象');
+        if(row===doc)importConfig(value);
+        else{
+          for(const key of Object.keys(row))delete row[key];
+          Object.assign(row,value);
+          if(roles.has(row))roles.set(row,groupRole(row));
+          render();
+        }
+        root.dispatchEvent(new Event('input',{bubbles:true}));
+      }catch(error){status.textContent=error.message;}
+    });
+    details.append(el('summary',{text:title}),el('p',{class:'subtext',text:'保留扩展字段；应用修改后请检查表单。'}),area,apply,status);
     details.addEventListener('toggle',()=>{if(details.open)area.value=JSON.stringify(row,null,2);});return details;
   }
-  function section(key,title,create,fields) {
-    const rows=doc[key],sectionClass=key==='node-groups'?'groups':key==='subs'?'subs':'rules',area=el('section',{class:sectionClass+' editor-section','data-editor-section':key}),top=el('div',{class:'editor-section-heading'},[el('h3',{text:title+'（'+rows.length+'）'})]);
-    const add=button('＋ 添加'+title,()=>{const row=create();expanded.set(row,true);rows.push(row);if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);render();const item=root.querySelector('.'+sectionClass+' > .item:last-of-type');item?.querySelector('input')?.focus({preventScroll:true});item?.scrollIntoView({block:'nearest',behavior:'smooth'});});add.setAttribute('aria-label','添加'+title);add.classList.add('editor-add');area.append(top);
-    rows.forEach((row,index)=>{
-      const item=el('details',{class:'item'}),tools=el('summary',{class:'editor-item-tools'},[el('strong',{text:(index+1)+'. '+(row.name||row.remark||title)})]);item.open=expanded.get(row)??index===0;item.addEventListener('toggle',()=>expanded.set(row,item.open));
-      for(const [label,offset]of [['上移',-1],['下移',1]]){const b=button(label,()=>{move(rows,index,offset);if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);render();});b.disabled=index+offset<0||index+offset>=rows.length;tools.append(b);}
+  function section(key,title,create,fields,role) {
+    const rows=doc[key],entries=rows.map((row,index)=>({row,index})).filter(({row})=>!role||roles.get(row)===role);
+    const sectionId=role==='policy'?'policy-groups':key,sectionClass=role==='node'?'groups':sectionId;
+    const area=el('section',{class:sectionClass+' editor-section','data-editor-section':sectionId});
+    if(role)area.dataset.groupSection=role;
+    const top=el('div',{class:'editor-section-heading'},[el('h3',{text:title+'（'+entries.length+'）'})]);
+    const focusItem=selector=>{
+      const item=root.querySelector(selector);
+      item?.querySelector('input')?.focus({preventScroll:true});
+      item?.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+    };
+    const add=button('＋ 添加'+title,()=>{
+      const row=create();
+      if(role)roles.set(row,role);
+      expanded.set(row,true);rows.push(row);
+      if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);
+      render();focusItem('.'+sectionClass+' > .item:last-of-type');
+    });add.setAttribute('aria-label','添加'+title);add.classList.add('editor-add');area.append(top);
+    if(role==='policy'&&!entries.length)area.append(el('p',{class:'editor-empty',text:'暂无策略组。'}));
+    entries.forEach(({row,index},ordinal)=>{
+      const titleText=()=>`${ordinal+1}. ${row.name||row.remark||title}`;
+      const item=el('details',{class:'item'}),itemTitle=el('strong',{text:titleText()}),tools=el('summary',{class:'editor-item-tools'},[itemTitle]);
+      if(role){item.dataset.groupIndex=index;item.dataset.groupRole=role;}
+      item.open=expanded.get(row)??ordinal===0;
+      item.addEventListener('toggle',()=>{if(item.isConnected)expanded.set(row,item.open);});
+      item.addEventListener('input',event=>{if(['name','remark'].includes(event.target.dataset?.field))itemTitle.textContent=titleText();});
+      for(const [label,offset]of [['上移',-1],['下移',1]]){
+        const target=entries[ordinal+offset]?.index;
+        const b=button(label,()=>{
+          if(role){rows[index]=rows[target];rows[target]=row;}
+          else move(rows,index,offset);
+          if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);
+          render();
+        });
+        b.disabled=target===undefined;tools.append(b);
+      }
       const remove=button('删除',async()=>{
         if(!await confirmAction('删除此'+title+'？',{title:'删除'+title,accept:'确认删除',trigger:remove}))return;
         const at=doc[key]===rows?rows.indexOf(row):-1;
         if(stopped||at<0)return;
         rows.splice(at,1);if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);render();root.dispatchEvent(new Event('input',{bubbles:true}));
-        body.querySelector('[data-editor-section="'+key+'"] .editor-add')?.focus({preventScroll:true});
+        body.querySelector('[data-editor-section="'+sectionId+'"] .editor-add')?.focus({preventScroll:true});
       });tools.append(remove);
-      const copy=button('复制',()=>{const duplicate=clone(row);if(duplicate.name)duplicate.name+=' 副本';expanded.set(duplicate,true);rows.splice(index+1,0,duplicate);if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);render();});tools.append(copy);
-      item.append(tools,...fields(row),advanced(row));area.append(item);
+      const copy=button('复制',()=>{
+        const duplicate=clone(row);
+        if(duplicate.name)duplicate.name+=' 副本';
+        expanded.set(duplicate,true);
+        if(role){roles.set(duplicate,role);rows.push(duplicate);}
+        else rows.splice(index+1,0,duplicate);
+        if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);
+        render();if(role)focusItem(`[data-group-index="${rows.length-1}"]`);
+      });copy.classList.add('editor-copy');tools.append(copy);
+      if(role){
+        const nextRole=role==='node'?'policy':'node',convertText=role==='node'?'转为策略组':'转为节点组';
+        const convert=button(convertText,async()=>{
+          if(role==='node'&&hasNodeFilters(row)&&!await confirmAction('转换将清除订阅来源、关键词和前置代理设置。',{title:convertText,accept:'确认转换',trigger:convert}))return;
+          const at=doc[key]===rows?rows.indexOf(row):-1;
+          if(stopped||at<0)return;
+          setGroupRole(row,nextRole);roles.set(row,nextRole);expanded.set(row,true);
+          render();root.dispatchEvent(new Event('input',{bubbles:true}));focusItem(`[data-group-index="${at}"]`);
+        });
+        tools.append(convert);
+      }
+      item.append(tools,...fields(row,role),advanced(row));area.append(item);
     });area.append(el('div',{class:'editor-section-footer'},[add]));return area;
   }
   function subscription(row){const url=field(row,'url','订阅链接','url');guardUrlInput(url.querySelector('input'),()=>row.url);return [el('div',{class:'row editor-grid'},[field(row,'name','名称'),url]),field(row,'isforced','强制覆盖节点名称','checkbox')];}
   function chips(row,key,label,{choices=[],placeholder='添加',display=value=>value}={}) {
     const wrap=el('div',{class:'editor-token-row',role:'group','aria-label':label}),tokens=el('div',{class:'editor-tokens'}),entry=el('div',{class:'editor-token-entry',hidden:''}),input=el('input',{class:'input','aria-label':'新增'+label,'data-field':key,placeholder}),add=button('＋ '+placeholder,()=>{entry.hidden=false;add.hidden=true;input.focus();});
+    add.classList.add('editor-token-add');
     const values=()=>Array.isArray(row[key])?row[key]:[];
     const changed=()=>root.dispatchEvent(new Event('input',{bubbles:true}));
     function paint(){tokens.replaceChildren(...values().map((value,index)=>el('span',{class:'editor-token'},[el('span',{text:display(value)}),el('button',{type:'button','aria-label':'移除'+label+'：'+value,text:'×',onclick:()=>{row[key]=values().filter((_,i)=>i!==index);paint();changed();}})])));}
@@ -85,16 +150,31 @@ export function mountEditor(host,{navigate}) {
     input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();commit();}if(event.key==='Escape'){event.preventDefault();event.stopPropagation();input.value='';entry.hidden=true;add.hidden=false;add.focus();}};
     // Keep a typed token in the document when the user moves to another field.
     input.onchange=commit;
-    if(choices.length){const id='editor-choices-'+(++serial),list=el('datalist',{id});for(const name of choices)list.append(el('option',{value:name}));input.setAttribute('list',id);entry.append(list);}
+    if(typeof choices==='function'||choices.length){
+      const id='editor-choices-'+(++serial),list=el('datalist',{id});input.setAttribute('list',id);entry.append(list);
+      input.addEventListener('focus',()=>{
+        const names=typeof choices==='function'?choices():choices;
+        list.replaceChildren(...names.map(value=>el('option',{value})));
+      });
+    }
     entry.prepend(input);entry.append(button('添加',commit));paint();wrap.append(el('span',{class:'editor-inline-label',text:label}),tokens,add,entry);return wrap;
   }
-  function group(row){
-    const mode=groupMode(row),modes=el('div',{class:'editor-modes',role:'radiogroup','aria-label':'节点组模式'}),modeName='editor-mode-'+(++serial);
+  function group(row,role){
+    const policy=role==='policy',title=policy?'策略组':'节点组';
+    const mode=groupMode(row),modes=el('div',{class:'editor-modes',role:'radiogroup','aria-label':title+'模式'}),modeName='editor-mode-'+(++serial);
     for(const[value,title]of [['manual','手动选择'],['speedtest','自动测速'],['smart','智能测速']]){const input=el('input',{type:'radio',name:modeName,value});input.checked=mode===value;input.onchange=()=>{if(input.checked){setGroupMode(row,value);render();}};modes.append(el('label',{},[input,el('span',{text:title})]));}
-    const names=[...new Set(['DIRECT','REJECT',...doc['node-groups'].map(r=>r.name),...window.ppgwPpsub.nodeChoices().map(r=>r.name)])].filter(name=>name&&name!==row.name);
-    const sources=chips(row,'subs','订阅来源',{choices:['all',...doc.subs.map(value=>value.name).filter(Boolean)],placeholder:'选择订阅来源',display:value=>value==='all'?'全部订阅':value});
-    const fixed=chips(row,'include','固定节点 / 组',{choices:names,placeholder:'添加节点或组'});
-    const grid=el('div',{class:'editor-group-body'},[el('div',{class:'editor-group-basics'},[field(row,'name','节点组名称'),modes]),chips(row,'keywords','包含关键词',{placeholder:'添加关键词'}),chips(row,'exclude_keywords','排除关键词',{placeholder:'添加排除关键词'}),sources,fixed]);
+    const includeChoices=()=>{
+      const rows=doc['node-groups'],builtins=['DIRECT','REJECT'];
+      const groups=policy?['node','policy'].flatMap(kind=>rows.filter(r=>roles.get(r)===kind).map(r=>r.name)):rows.map(r=>r.name);
+      return [...new Set([...(policy?[...groups,...builtins]:[...builtins,...groups]),...window.ppgwPpsub.nodeChoices().map(r=>r.name)])].filter(name=>name&&name!==row.name);
+    };
+    const grid=el('div',{class:'editor-group-body'},[el('div',{class:'editor-group-basics'},[field(row,'name',title+'名称'),modes])]);
+    if(!policy)grid.append(
+      chips(row,'keywords','包含关键词',{placeholder:'添加关键词'}),
+      chips(row,'exclude_keywords','排除关键词',{placeholder:'添加排除关键词'}),
+      chips(row,'subs','订阅来源',{choices:()=>['all',...doc.subs.map(value=>value.name).filter(Boolean)],placeholder:'选择订阅来源',display:value=>value==='all'?'全部订阅':value})
+    );
+    grid.append(chips(row,'include',policy?'包含的组 / 策略':'固定节点 / 组',{choices:includeChoices,placeholder:'添加节点或组'}));
     const extra=el('div',{class:'editor-group-extra'});
     if(mode==='smart'||mode==='speedtest')extra.append(field(row,'speedtest_url','测速地址','url'));
     if(mode==='speedtest')extra.append(field(row,'interval','测速间隔（秒）','number',{min:1,default:600}));
@@ -103,8 +183,10 @@ export function mountEditor(host,{navigate}) {
       if(row.failover)extra.append(field(row,'monitor_url','检测地址','url'),field(row,'expected_status','期望 HTTP 状态码'),field(row,'retries','重试次数','number',{min:0,max:100,default:3}),
         el('p',{class:'subtext',text:'平时可手动切换节点；当前节点连续检测失败时自动切换到延迟最低的可用节点。'}));
     }
-    grid.append(field(row,'use_pre_proxy','使用前置代理','checkbox',{change:()=>render()}));
-    if(row.use_pre_proxy)extra.append(field(row,'pre_proxy_group','前置代理组','text',{list:'node-choices'}));
+    if(!policy){
+      grid.append(field(row,'use_pre_proxy','使用前置代理','checkbox',{change:()=>{expanded.set(row,true);render();}}));
+      if(row.use_pre_proxy)extra.append(field(row,'pre_proxy_group','前置代理组','text',{list:'node-choices'}));
+    }
     if(extra.childElementCount)grid.append(extra);return[grid];
   }
   function rules(row){
@@ -136,15 +218,25 @@ export function mountEditor(host,{navigate}) {
     ++editRevision;
     const optionsHost=root.querySelector('.editor-schedule')||root.querySelector('.ppgw-global-settings');
     const list=el('datalist',{id:'node-choices'}),names=[...new Set(['DIRECT','REJECT',...doc['node-groups'].map(r=>r.name),...window.ppgwPpsub.nodeChoices().map(r=>r.name)])];for(const name of names)list.append(el('option',{value:name}));
-    body.replaceChildren(list,features(),section('subs','订阅提供商',()=>({name:'',url:''}),subscription),section('node-groups','节点组',()=>({name:'',subs:['all'],include:[]}),group),section('rules','规则',()=>({priority:(doc.rules.length+1)*10,fixrule:[]}),rules));
+    body.replaceChildren(list,features(),section('subs','订阅提供商',()=>({name:'',url:''}),subscription),
+      section('node-groups','策略组',()=>({name:'',subs:[],include:[]}),group,'policy'),
+      section('node-groups','节点组',()=>({name:'',subs:['all'],include:[]}),group,'node'),
+      section('rules','规则',()=>({priority:(doc.rules.length+1)*10,fixrule:[]}),rules));
     if(optionsHost)body.querySelector('.monitor').append(optionsHost);
     body.append(advanced(doc,'完整配置与扩展字段（JSON）'));
     root.dispatchEvent(new Event('ppgw:editor-render'));
   }
+  function groupIssueLocation(index){
+    const groups=doc['node-groups'],row=groups[index];
+    if(!row)return null;
+    const role=roles.get(row)??groupRole(row);
+    const position=groups.slice(0,index).filter(group=>(roles.get(group)??groupRole(group))===role).length;
+    return {section:role==='policy'?'策略组':'节点组',index:position};
+  }
   function showIssue(issue,message){
     if(!Number.isSafeInteger(issue.index)||issue.index<0)return;
     const section=[...body.querySelectorAll('[data-editor-section]')].find(node=>node.dataset.editorSection===issue.section);
-    const item=section?.querySelectorAll(':scope > .item')[issue.index];
+    const item=issue.section==='node-groups'?root.querySelector(`[data-group-index="${issue.index}"]`):section?.querySelectorAll(':scope > .item')[issue.index];
     if(!item)return;
     body.querySelector('[data-editor-issue]')?.remove();
     const previous=body.querySelector('[data-editor-invalid]');
@@ -154,12 +246,18 @@ export function mountEditor(host,{navigate}) {
     item.append(note);
     item.open=true;
     if(field){
+      const entry=field.closest('.editor-token-entry');
+      if(entry?.hidden){entry.hidden=false;entry.parentElement.querySelector('.editor-token-add').hidden=true;}
       field.setAttribute('aria-invalid','true');field.setAttribute('aria-describedby',note.id);field.dataset.editorInvalid='';
       field.addEventListener('input',()=>{field.removeAttribute('aria-invalid');field.removeAttribute('aria-describedby');delete field.dataset.editorInvalid;note.remove();},{once:true});
       if(!field.closest('[hidden]'))field.focus({preventScroll:true});
     }
   }
-  function importConfig(value){doc=documentModel(value);render();}
-  destroy=window.ppgwPpsub.mount({header,navigate,confirmAction,setLoading:(loading,loaded)=>{root.dataset.editorState=loading?'loading':loaded?'loaded':'error';root.setAttribute('aria-busy',String(loading));body.hidden=loading||!loaded;skeleton.hidden=!loading&&loaded;skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';},exportConfig:()=>exported(doc),importConfig,showIssue,providers:()=>doc.subs});
+  function importConfig(value){
+    doc=documentModel(value);
+    for(const row of doc['node-groups'])roles.set(row,groupRole(row));
+    render();
+  }
+  destroy=window.ppgwPpsub.mount({header,navigate,confirmAction,setLoading:(loading,loaded)=>{root.dataset.editorState=loading?'loading':loaded?'loaded':'error';root.setAttribute('aria-busy',String(loading));body.hidden=loading||!loaded;skeleton.hidden=!loading&&loaded;skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';},exportConfig:()=>exported(doc),importConfig,showIssue,groupIssueLocation,providers:()=>doc.subs});
   return ()=>{stopped=true;++importSequence;destroy();root.remove();};
 }

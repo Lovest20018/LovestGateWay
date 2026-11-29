@@ -1,4 +1,5 @@
 const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {setAppearance}=require('./browser-appearance-fixture.cjs');
 /* Source UI acceptance on a non-secure HTTP synthetic origin; no live gateway. */
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
@@ -10,7 +11,7 @@ function python(code,value){return JSON.parse(execFileSync(process.env.PPGW_PYTH
 const defaults=python("from manage_model import SCHEMA,SECRET_KEYS,public_settings;s={ns:{k:v[1] for k,v in f.items()} for ns,f in SCHEMA.items()};s['ini'].update(mode='suburl',suburl='ppsub@http://127.0.0.1/ppsub.json');print(json.dumps({'settings':public_settings(s),'schema':{ns:{k:{'type':v[0],'secret':k in SECRET_KEYS,'constraints':v[2:]} for k,v in f.items()} for ns,f in SCHEMA.items()}}))",null);
 const native={version:'PaoPaoGateWay 3.1',exported_at:'fixture',custom:{untouched:[1,{token:'hidden-fixture'}]},
   subs:[{name:'Airport',url:'https://example.com/sub',extension:{token:'hidden-provider'}}],
-  'node-groups':[{name:'Main',subs:['all'],include:['N1'],keywords:['original'],exclude_keywords:[],hidden_feature:{nested:1},monitor_url:'https://example.com/keep-hidden'}],
+  'node-groups':[{_clash_id:'g:0',name:'Main',subs:['all'],include:['N1'],keywords:['original'],exclude_keywords:[],hidden_feature:{nested:1},monitor_url:'https://example.com/keep-hidden'}],
   rules:[{priority:10,fixrule:['MATCH,Main'],unknown_rule:true},{priority:20,type:'rule-set',name:'Rules',url:'https://example.com/rules',behavior:'domain',format:'yaml',interval:3600,custom:{preserve:1}},{priority:30,url:'https://example.com/download',isforced:true}]};
 async function exercise(browser){
   const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
@@ -63,6 +64,11 @@ else:
     await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
     const ready=()=>page.waitForFunction(()=>document.querySelector('.source-editor')?.dataset.editorState==='loaded');await ready();
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
+    const policies=page.locator('.policy-groups[data-group-section=policy]');
+    assert.deepEqual(await page.locator('[data-editor-section]').evaluateAll(sections=>sections.map(section=>section.dataset.editorSection)),['subs','policy-groups','node-groups','rules']);
+    assert.equal(await policies.getByText('暂无策略组。',{exact:true}).isVisible(),true);
+    assert.equal(await policies.locator('.item[open]').count(),0);
+    assert.equal(await page.locator('.editor-section > .item[open]').count(),3);
     for(const width of [320,375]){
       await page.setViewportSize({width,height:700});
       assert.equal(await page.locator('#shell-page-title').textContent(),'订阅');
@@ -169,12 +175,68 @@ else:
     await group.getByRole('button',{name:'复制',exact:true}).click();assert.equal(await page.locator('.groups .item').count(),2);
     await page.locator('.groups .item').nth(1).getByRole('button',{name:'上移',exact:true}).click();assert.equal(await page.locator('.groups .item').first().locator('[data-field="name"]').inputValue(),'Edited Main 副本');
     await page.locator('.groups .item').first().getByRole('button',{name:'删除',exact:true}).click();await confirmation('删除节点组','确认删除').click();
+    await page.getByRole('button',{name:'添加策略组',exact:true}).click();
+    const routed=page.locator('[data-group-index="1"]'),hiddenFilters='[data-field="subs"],[data-field="keywords"],[data-field="exclude_keywords"],[data-field="use_pre_proxy"],[data-field="pre_proxy_group"]';
+    assert.equal(await routed.getAttribute('data-group-role'),'policy');assert.equal(await routed.locator(hiddenFilters).count(),0);
+    await fill(routed,'name','Route policy');assert.equal(await routed.locator('summary strong').textContent(),'1. Route policy');
+    await routed.getByRole('button',{name:'转为节点组',exact:true}).click();
+    assert.equal(await routed.getAttribute('data-group-role'),'node');assert.equal(await routed.evaluate(node=>node.open),true);
+    await routed.getByText('全部订阅',{exact:true}).waitFor();
+    const keywords=routed.getByRole('group',{name:'包含关键词',exact:true});
+    await keywords.locator(':scope > .btn').click();await keywords.locator('[data-field=keywords]').fill('HK');await keywords.locator('[data-field=keywords]').press('Enter');
+    await routed.getByRole('button',{name:'转为策略组',exact:true}).click();await confirmation('转为策略组','取消').click();
+    assert.equal(await routed.getAttribute('data-group-role'),'node');await keywords.getByText('HK',{exact:true}).waitFor();
+    await routed.getByRole('button',{name:'转为策略组',exact:true}).click();await confirmation('转为策略组','确认转换').click();
+    assert.equal(await routed.getAttribute('data-group-role'),'policy');assert.equal(await routed.evaluate(node=>node.open),true);assert.equal(await routed.locator(hiddenFilters).count(),0);
     await page.getByRole('button',{name:'添加节点组',exact:true}).click();
     const speedtest=page.locator('.groups .item').last();
     await fill(speedtest,'name','Automated backup');
+    assert.equal(await speedtest.locator('summary strong').textContent(),'2. Automated backup');
+    assert.equal(await speedtest.getAttribute('data-group-index'),'2');
+    const sources=speedtest.getByRole('group',{name:'订阅来源',exact:true});
+    await sources.getByRole('button',{name:'移除订阅来源：all',exact:true}).click();
+    assert.equal(await speedtest.getAttribute('data-group-role'),'node');
+    assert.equal(await sources.isVisible(),true);
     await speedtest.getByRole('radio',{name:'自动测速',exact:true}).check();
+    assert.equal(await speedtest.getAttribute('data-group-index'),'2');
+    await sources.getByRole('button',{name:/选择订阅来源/}).click();
+    assert.ok(await sources.locator('datalist option[value="Edited airport"]').count());
+    const sourceEntry=sources.locator('[data-field=subs]');
+    await sourceEntry.fill('Edited airport');await sourceEntry.press('Enter');
+    await sources.getByText('Edited airport',{exact:true}).waitFor();
+    await fill(speedtest,'speedtest_url','ftp://example.com/speedtest');
+    await speedtest.locator(':scope > summary > strong').click();assert.equal(await speedtest.evaluate(node=>node.open),false);
+    await save.click();await speedtest.locator('[data-field=speedtest_url][aria-invalid=true]').waitFor();
+    assert.equal(await speedtest.locator('[data-field=speedtest_url]').evaluate(node=>document.activeElement===node),true);
     await fill(speedtest,'speedtest_url','https://example.com/speedtest');
     await fill(speedtest,'interval','900');
+    const include=routed.getByRole('group',{name:'包含的组 / 策略',exact:true});
+    await include.locator(':scope > .btn').click();
+    assert.deepEqual(await include.locator('datalist option').evaluateAll(options=>options.map(option=>option.value)),['Edited Main','Automated backup','DIRECT','REJECT','N1']);
+    await include.locator('[data-field=include]').fill('Edited Main');await include.locator('[data-field=include]').press('Enter');
+    await fill(routed,'name','');await routed.locator(':scope > summary > strong').click();assert.equal(await routed.evaluate(node=>node.open),false);
+    await save.click();await routed.locator('[data-field=name][aria-invalid=true]').waitFor();
+    assert.equal(await routed.locator('[data-field=name]').evaluate(node=>document.activeElement===node),true);
+    assert.match(await routed.locator('[data-editor-issue]').textContent(),/^策略组第 1 项/);
+    await fill(routed,'name','Route policy');
+    await routed.getByRole('button',{name:'复制',exact:true}).click();
+    const policyCopy=policies.locator('.item').last();
+    assert.equal(await policyCopy.getAttribute('data-group-index'),'3');assert.equal(await policyCopy.evaluate(node=>node.open),true);
+    assert.equal(await policyCopy.locator('[data-field=name]').inputValue(),'Route policy 副本');
+    assert.equal(await policyCopy.getByRole('button',{name:'下移',exact:true}).isDisabled(),true);
+    await policyCopy.getByRole('button',{name:'上移',exact:true}).click();
+    assert.equal(await routed.locator('[data-field=name]').inputValue(),'Route policy 副本');assert.equal(await speedtest.getAttribute('data-group-index'),'2');
+    assert.equal(await routed.getByRole('button',{name:'上移',exact:true}).isDisabled(),true);
+    await routed.getByRole('button',{name:'下移',exact:true}).click();assert.equal(await routed.locator('[data-field=name]').inputValue(),'Route policy');
+    await policyCopy.getByRole('button',{name:'删除',exact:true}).click();await confirmation('删除策略组','确认删除').click();
+    for(const width of [375,320]){
+      await page.setViewportSize({width,height:760});
+      for(const theme of ['light','dark']){
+        await page.locator('#shell-menu').click();await setAppearance(page,theme);await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      }
+    }
+    await page.setViewportSize({width:1440,height:950});
     await page.getByRole('button',{name:'添加规则',exact:true}).click();
     const newRule=page.locator('.rules .item').last();
     await newRule.getByLabel('规则类型',{exact:true}).selectOption('rule-set');
@@ -205,10 +267,13 @@ else:
     await page.getByText('编辑内容已变化，请重新预览后再确认应用。',{exact:true}).waitFor();assert.equal(operation,null,'a stale modal preview cannot apply an older editor document');
     await fill(page.locator('.groups .item').first(),'name','Edited Main');
     await page.getByRole('button',{name:'保存并应用',exact:true}).click();await page.locator('#preview-dialog').waitFor({state:'visible'});await page.locator('#apply').click();await page.getByText('Synthetic editor saved',{exact:true}).waitFor();await ready();
-    const [manualGroup,automaticGroup]=config['node-groups'];
+    const [manualGroup,policyGroup,automaticGroup]=config['node-groups'];
     assert.ok(validations>=2);assert.equal(manualGroup.failover,true);assert.equal(manualGroup.monitor_url,'https://example.com/health');
     assert.equal(manualGroup.retries,0);assert.equal(manualGroup.expected_status,'204');assert.equal(Object.hasOwn(manualGroup,'interval'),false);
     assert.equal(automaticGroup.interval,900);assert.equal(Object.hasOwn(automaticGroup,'failover'),false);
+    assert.deepEqual(automaticGroup.subs,['Edited airport']);
+    assert.deepEqual(policyGroup,{name:'Route policy',subs:[],include:['Edited Main']});assert.equal(Object.hasOwn(posted,'policy-groups'),false);
+    assert.equal(manualGroup._clash_id,'g:0');
     assert.equal(posted.global_monitor.expected_status,'204');assert.equal(posted.restart_cron.hour,5);
     assert.deepEqual(manualGroup.keywords,['exp#HK|JP','keyword']);assert.deepEqual(manualGroup.exclude_keywords,['expired']);assert.deepEqual(manualGroup.include,['N1','DIRECT','REJECT']);
     assert.deepEqual(posted.custom,native.custom);assert.deepEqual(posted.advanced_added,{preserve:true});assert.deepEqual(posted.subs[0].extension,native.subs[0].extension);assert.deepEqual(manualGroup.hidden_feature,{nested:1});assert.equal(posted.subs[0].update_interval,'7h');assert.equal(posted.rules[0].unknown_rule,true);
@@ -224,7 +289,7 @@ else:
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(saved.favorite,'preserve-me');assert.equal(saved.clashAPIConfigs[0].label,'existing-profile');assert.equal(saved.clashAPIConfigs[0].secret,'');assert.equal(saved.clashAPIConfigs[1].label,'second-profile');assert.equal(saved.clashAPIConfigs[1].secret,'');
     await page.evaluate(()=>window.postMessage({type:'ppgw:route',hash:'#/overview'},location.origin));assert.equal(new URL(page.url()).hash,'#/subscriptions','messages from an untrusted source are ignored');
     await page.locator('#shell-nav').getByRole('button',{name:'退出登录',exact:true}).click();await confirmation('离开当前页面','确认离开').click();await page.getByLabel('管理密码',{exact:true}).waitFor();const loggedOut=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(loggedOut.favorite,'preserve-me');assert.equal(loggedOut.clashAPIConfigs[0].label,'existing-profile');assert.equal(loggedOut.clashAPIConfigs[0].secret,'');
-    assert.deepEqual(errors,[]);return{kind:'ppsub',nonSecureHttpLogin:true,actualFormsValidatedByBackend:true,manualFailoverValidatedAndSaved:true,hiddenFieldsPreserved:true,copyMoveDelete:true,mobileToolbarAligned:true,proxyNavigationWithoutReload:true,reauthenticationPreservesDraft:true,storedPreferencesPreserved:true,foreignMessageIgnored:true,lateImportPreservesNewInput:true,reloadInvalidatesImport:true,newerImportWins:true,unmountedImportIgnored:true,validations,pageErrors:errors};
+    assert.deepEqual(errors,[]);return{kind:'ppsub',nonSecureHttpLogin:true,actualFormsValidatedByBackend:true,manualFailoverValidatedAndSaved:true,hiddenFieldsPreserved:true,copyMoveDelete:true,groupRoleConversion:true,groupErrorsByDocumentIndex:true,mobileToolbarAligned:true,proxyNavigationWithoutReload:true,reauthenticationPreservesDraft:true,storedPreferencesPreserved:true,foreignMessageIgnored:true,lateImportPreservesNewInput:true,reloadInvalidatesImport:true,newerImportWins:true,unmountedImportIgnored:true,validations,pageErrors:errors};
   }finally{await context.close();}
 }
 (async()=>{const browser=await chromium.launch({channel:'chrome',headless:true});try{const results=[await exercise(browser)];await fs.mkdir(path.join(root,'dist'),{recursive:true});await fs.writeFile(path.join(root,'dist/source-editor-browser-evidence.json'),JSON.stringify({syntheticOnly:true,results},null,2)+'\n');console.log(JSON.stringify({syntheticOnly:true,results}));}finally{await browser.close();}})().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

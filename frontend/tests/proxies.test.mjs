@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,resolvedNode,members,delay,state,nodeLabel,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,members,delay,state,nodeLabel,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
 
 const raw={mode:'rule',testUrl:'https://example.test/default',subs:[],proxies:{
   GLOBAL:{type:'Selector',all:['Auto','Main','A','DIRECT','REJECT'],now:'Main'},
@@ -34,6 +34,24 @@ test('tier order, mixed pools, explicit collapse and single-level defaults',()=>
   assert.equal(groupOpen(data,'Mixed',tiers,preferences({viewMode:'original'})),true);
   assert.equal(classifyGroups(snapshot(raw)).hasTiers,false);
   assert.equal(classifyGroups(snapshot({proxies:{Main:{all:['DIRECT']}}})).hasTiers,false);
+});
+test('node view defaults to the first pool and honors explicit collapse or another open pool',()=>{
+  const data=snapshot(raw),tiers=classifyGroups(data),opened=gcollapse=>tiers.nodeGroups.filter(name=>groupOpen(data,name,tiers,preferences({viewMode:'nodes',gcollapse})));
+  assert.deepEqual(opened({}),['Auto']);
+  assert.deepEqual(opened({Auto:true}),[]);
+  assert.deepEqual(opened({Main:false}),['Main']);
+  assert.deepEqual(opened({Auto:false,Main:false}),['Auto','Main']);
+});
+
+test('jump groups follow tier order and visibility with a two-pool minimum',()=>{
+  const data=snapshot(raw),tiers=classifyGroups(data),shown=groups(data).reverse();
+  for(const mode of ['tiered','nodes','original']){
+    assert.deepEqual(jumpGroups(data,tiers,mode,shown),['Auto','Main','Hidden']);
+    assert.deepEqual(jumpGroups(data,tiers,mode,['Main','Hidden']),['Main','Hidden']);
+    assert.deepEqual(jumpGroups(data,tiers,mode,['Auto']),[]);
+  }
+  assert.deepEqual(jumpGroups(data,tiers,'policy',shown),[]);
+  assert.deepEqual(jumpGroups({...data,mode:'global'},tiers,'tiered',shown),[]);
 });
 test('resolved delay belongs to the final member and its parent; cycles have no landing node',()=>{
   const data=snapshot({proxies:{...raw.proxies,Policy:{all:['Auto'],now:'Auto'}}});

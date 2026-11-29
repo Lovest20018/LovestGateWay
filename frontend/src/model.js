@@ -13,6 +13,22 @@ export function documentModel(value={}) {
   return doc;
 }
 export function move(rows,index,offset) {const target=index+offset;if(target<0||target>=rows.length)return;rows.splice(target,0,...rows.splice(index,1));}
+export function groupRole(row) {
+  return Array.isArray(row?.subs)&&row.subs.length===0&&!row.keywords?.length&&!row.exclude_keywords?.length&&!row.use_pre_proxy?'policy':'node';
+}
+export function hasNodeFilters(row) {
+  const subs=row?.subs;
+  return Boolean((Array.isArray(subs)?subs.some(name=>name!=='all'):subs?.length)||row?.keywords?.length||row?.exclude_keywords?.length||row?.use_pre_proxy||row?.pre_proxy_group);
+}
+export function setGroupRole(row,role) {
+  if(role==='policy'){
+    row.subs=[];
+    delete row.keywords;
+    delete row.exclude_keywords;
+    delete row.use_pre_proxy;
+    delete row.pre_proxy_group;
+  }else if(role==='node'&&Array.isArray(row.subs)&&row.subs.length===0)row.subs=['all'];
+}
 export function groupMode(row) {return row.smart?'smart':row.speedtest_url||row.interval?'speedtest':'manual';}
 export function setGroupMode(row,mode) {
   delete row.smart;delete row.speedtest_url;delete row.interval;

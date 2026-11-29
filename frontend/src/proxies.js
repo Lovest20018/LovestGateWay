@@ -2,7 +2,7 @@ import {modeControl} from './mode-control.js';
 import {confirmAction} from './dialog.js';
 import {icon} from './icons.js';
 import {formatBytes} from './format.js';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,resolvedNode,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
 
 const make=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -19,7 +19,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   let data=snapshot({}),disposed=false,paused=false,busy=false,testing=false,testController=null,reading=false,resumeRequested=false,timer=null,readController=null,sequence=0,etag='',detailsVersion=0,detailName='',detailGroup='',loaded=false;
   const controllers=new Set(),views=new Map(),providerViews=new Map(),labels=new Map();let usageSignature='';
   const batchSize=32;
-  let tiers=classifyGroups(data),searchTerm='',jumpSignature='';
+  let tiers=classifyGroups(data),searchTerm='',jumpSignature='',jumpTarget='';
   const labelFor=(name,optimize=true)=>{if(!optimize)return nodeLabel(name,false);if(!labels.has(name))labels.set(name,nodeLabel(name));return labels.get(name);};
   const page=make('section',undefined,'proxies-page layout-page');page.id='proxies-page';
   const heading=make('header',undefined,'proxies-head layout-heading'),title=make('h1','代理'),summary=make('span','正在读取…','proxies-summary'),titles=make('div',undefined,'layout-title'),actions=make('div',undefined,'layout-actions');
@@ -71,6 +71,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const jumps=make('nav',undefined,'proxy-jumps');jumps.setAttribute('aria-label','节点组快速跳转');
   const information=make('p',undefined,'proxies-notice');information.hidden=true;information.setAttribute('aria-label','节点隐藏提示');
   const groupHost=make('div',undefined,'proxy-groups'),providerHost=make('section',undefined,'proxy-providers'),usageHost=make('section',undefined,'proxy-usages');
+  const policyHeading=make('h2',undefined,'proxy-section-heading'),nodeHeading=make('h2',undefined,'proxy-section-heading');
   const policies=make('section',undefined,'proxy-policy-grid');policies.setAttribute('aria-label','策略组');
   const empty=make('p','暂无可用的节点组。','glass proxies-empty');empty.hidden=true;
   const dialog=make('dialog',undefined,'proxy-dialog');dialog.setAttribute('aria-label','节点详情');
@@ -91,7 +92,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     lockTarget={group,name};lockText.textContent=group+' · '+name;lockConfirm.textContent=unlocking?'解锁此节点':'锁定此节点';
     const bounds=anchor.getBoundingClientRect();lockMenu.style.left=Math.max(12,Math.min(bounds.left,innerWidth-280))+'px';lockMenu.style.top=Math.max(12,Math.min(bounds.bottom,innerHeight-160))+'px';lockMenu.showPopover();lockConfirm.focus();
   }
-  const feedback=make('div',undefined,'layout-feedback');feedback.append(status,modeNotice,information);page.append(heading,tabs,toolbar,feedback,settings,jumps,policies,groupHost,empty,providerHost,usageHost,dialog,lockMenu);host.replaceChildren(page);
+  const feedback=make('div',undefined,'layout-feedback');feedback.append(status,modeNotice,information);page.append(heading,tabs,toolbar,feedback,settings,policyHeading,policies,nodeHeading,jumps,groupHost,empty,providerHost,usageHost,dialog,lockMenu);host.replaceChildren(page);
   function renderHiddenRules(){
     hiddenList.replaceChildren();const count=prefs.hiddenNames.length+prefs.hiddenKeywords.length;hiddenHeading.textContent='自定义隐藏（'+count+' 条）';clearHidden.hidden=!count;
     for(const key of ['hiddenNames','hiddenKeywords'])for(const value of prefs[key]){
@@ -246,8 +247,8 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   }
   function jumpTo(name){
     if(!isGroup(data.proxies[name]))return;
-    if(prefs.viewMode==='policy'||prefs.viewMode==='nodes')prefs.viewMode='tiered';
-    searchTerm='';globalSearch.value='';rememberOpen(name,true);render();
+    if(prefs.viewMode==='policy'&&!tiers.policyGroups.includes(name))prefs.viewMode='tiered';
+    jumpTarget=name;searchTerm='';globalSearch.value='';rememberOpen(name,true);render();
     const section=views.get(name)?.section;
     section?.querySelector('summary')?.focus({preventScroll:true});
     section?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});
@@ -364,15 +365,15 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       if(key==='policy')setText(tab,'策略组 ('+tiers.policyGroups.length+')');
       if(key==='nodes')setText(tab,'节点组 ('+tiers.nodeGroups.length+')');
     }
-    jumps.hidden=data.mode==='global'||tiers.nodeGroups.length<5;
-    const jumpItems=tiers.nodeGroups.map(name=>[name,data.proxies[name].all.length]),signature=JSON.stringify(jumpItems);
-    if(!jumps.hidden&&signature!==jumpSignature){
-      jumps.replaceChildren(...jumpItems.map(([name,n])=>button(name+' ('+n+')',()=>jumpTo(name))));jumpSignature=signature;
-    }
     const shown=ordered.filter(name=>{
       if(searchTerm)return name.toLocaleLowerCase().includes(searchTerm)||members(data,name,{query:searchTerm},prefs,labelFor).length>0;
       return !tiered||prefs.viewMode==='tiered'||(prefs.viewMode==='policy'?tiers.policyGroups:tiers.nodeGroups).includes(name);
     });
+    const jumpItems=jumpGroups(data,tiers,prefs.viewMode,shown).map(name=>[name,data.proxies[name].all.length]),signature=JSON.stringify(jumpItems);
+    jumps.hidden=!jumpItems.length;
+    if(!jumps.hidden&&signature!==jumpSignature){
+      jumps.replaceChildren(...jumpItems.map(([name,n])=>button(name+' ('+n+')',()=>jumpTo(name))));jumpSignature=signature;
+    }
     const keep=new Set(shown);for(const [name,view]of views)if(!keep.has(name)){for(const card of view.cards.values())card.clear();view.section.remove();views.delete(name);}
     let policyCount=0,otherCount=0;
     for(const name of shown){
@@ -380,9 +381,14 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       view.policy=tiered&&tiers.policyGroups.includes(name);
       const container=view.policy?policies:groupHost,index=view.policy?policyCount++:otherCount++;
       if(container.children[index]!==view.section)container.insertBefore(view.section,container.children[index]||null);
+      view.section.classList.toggle('proxy-group-highlight',name===jumpTarget);
       view.expectedOpen=!!searchTerm||groupOpen(data,name,tiers,prefs);view.section.open=view.expectedOpen;renderGroup(view);
     }
     policies.hidden=!policyCount;groupHost.hidden=!otherCount;
+    const showHeadings=available&&prefs.viewMode==='tiered',nodeCount=tiers.nodeGroups.filter(name=>keep.has(name)).length;
+    policyHeading.hidden=!showHeadings||!policyCount;setText(policyHeading,'策略组（'+policyCount+'）');
+    nodeHeading.hidden=!showHeadings||!nodeCount;setText(nodeHeading,'节点组（'+nodeCount+'）');
+    nodeHeading.classList.toggle('proxy-section-divider',!policyHeading.hidden);
     updateUrls();empty.hidden=!loaded||shown.length>0;setText(empty,searchTerm?'没有匹配的组或节点。':'暂无可用的节点组。');
     const providers=externalProviders();providerHost.hidden=!providers.length;
     for(const [name,view]of providerViews)if(!providers.includes(name)){view.card.remove();providerViews.delete(name);}

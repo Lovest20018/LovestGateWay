@@ -37,6 +37,7 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
         nodes[name]={type:'Selector',all,now:all[0]};
       }
       for(const name of policies)nodes[name]={type:'Selector',all:[...pools,'DIRECT'],now:'美国'};
+      nodes.Youtube.all.unshift('AI');nodes.Youtube.now='AI';
       nodes.GLOBAL={type:'Selector',all:[policies[0],...pools,...policies.slice(1),...leaves],now:policies[0]};
       data={mode:'rule',proxies:nodes,providers:{},subs:[]};
     }
@@ -79,6 +80,7 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
           if(method==='PATCH'){assert.deepEqual(Object.keys(body),['mode']);assert.ok(['global','rule'].includes(body.mode));data.mode=body.mode;version++;return route.fulfill({status:204,body:''});}return reply({mode:data.mode});
         }
         if(target==='/connections')return reply({connections:[{id:'old /?#',chains:[main,alpha]},{id:'keep-current',chains:[main,beta]},{id:'unrelated',chains:['Other',alpha]}],downloadTotal:0,uploadTotal:0});
+        if(target==='/sniffbox/client-remarks')return reply({},404);
         if(target.startsWith('/connections/')){assert.equal(method,'DELETE');if(closeFailures)return reply({},503);return route.fulfill({status:204,body:''});}
         if(target.startsWith('/providers/proxies/')&&method==='PUT'){if(decodeURIComponent(target.slice('/providers/proxies/'.length))===failedProvider)return reply({},500);version++;return route.fulfill({status:204,body:''});}
         if(target.endsWith('/delay')||target.endsWith('/healthcheck')){
@@ -104,6 +106,8 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     if(tieredOnly){
       const tabs=proxies.getByRole('navigation',{name:'节点组视图'}),jumps=proxies.getByRole('navigation',{name:'节点组快速跳转'});
       await tabs.getByRole('button',{name:'策略组 (6)',exact:true}).waitFor();
+      await proxies.getByRole('heading',{name:'策略组（6）',exact:true}).waitFor();
+      await proxies.getByRole('heading',{name:'节点组（7）',exact:true}).waitFor();
       const opened=name=>group(name).evaluate(node=>node.open);
       assert.equal(await opened('美国'),false);assert.equal(await opened('AI'),true);
       assert.equal(await group('AI').getByRole('searchbox').isVisible(),false);
@@ -112,8 +116,13 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
       const old=await originalPrefs(),search=proxies.getByRole('searchbox',{name:'搜索全部组和节点'});
       await search.fill('Node 186');await exactCard('Premium','Node 186').waitFor();assert.equal(old,await originalPrefs());
       await search.fill('');assert.equal(await opened('Premium'),false);
-      await tabs.getByRole('button',{name:'策略组 (6)',exact:true}).click();
+      const policyTab=tabs.getByRole('button',{name:'策略组 (6)',exact:true});await policyTab.click();
+      await group('AI').locator(':scope > summary > strong').click();assert.equal(await opened('AI'),false);
+      await group('Youtube').getByRole('button',{name:'AI',exact:true}).click();
+      assert.equal(await policyTab.getAttribute('aria-pressed'),'true');assert.equal(await jumps.isVisible(),false);
+      assert.equal(await opened('AI'),true);assert.equal(await group('AI').evaluate(node=>node.classList.contains('proxy-group-highlight')),true);
       await group('AI').locator('.proxy-chain-link').click();await exactCard('美国','Node 39').waitFor();
+      assert.equal(await tabs.getByRole('button',{name:'分层视图',exact:true}).getAttribute('aria-pressed'),'true');
       await proxies.getByRole('button',{name:'页面设置'}).click();await proxies.getByLabel('单组展开（手风琴）').check();
       await jumps.getByRole('button',{name:'香港 (40)',exact:true}).click();
       assert.equal(await opened('美国'),false);assert.equal(await group('香港').locator('.proxy-node').count(),32);
@@ -127,7 +136,7 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
       for(const width of [1440,375,320]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
         if(width<=375)assert.ok(await jumps.getByRole('button').first().evaluate(node=>node.offsetHeight>=44));await capture('tiered-'+width+'.png');}
       assert.equal(writes().length,0);assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-      console.log('Verified tiered view, search restoration, jumps, accordion and mobile sizes');return;
+      console.log('Verified tiered view, search restoration, policy and node jumps, accordion and mobile sizes');return;
     }
     if(performanceOnly){
       await group(main).locator('.proxy-node').nth(31).waitFor();const samples=[];
@@ -280,8 +289,57 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     await page.setViewportSize({width:320,height:900});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);await capture('proxies-source-scale-mobile-320.png');
     await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));});const hiddenAt=requests.filter(row=>row.target==='/sniffbox/proxies').length;await page.waitForTimeout(5300);assert.equal(requests.filter(row=>row.target==='/sniffbox/proxies').length,hiddenAt,'hidden pages must stop polling');await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});await page.waitForFunction(()=>!document.querySelector('#proxies-page .proxies-head .layout-actions > .btn:nth-last-child(2)')?.disabled);
     holdTests=true;const batchAt=requests.filter(row=>row.target.endsWith('/delay')||row.target.endsWith('/healthcheck')).length;await page.locator('#proxies-page').getByRole('button',{name:'全部测速',exact:true}).click();for(let i=0;i<100&&heldTests.length<8;i++)await page.waitForTimeout(20);assert.equal(heldTests.length,8);await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();holdTests=false;for(const release of heldTests)release();await page.waitForTimeout(400);assert.equal(requests.filter(row=>row.target.endsWith('/delay')||row.target.endsWith('/healthcheck')).length,batchAt+8,'leaving stops all queued batch tests');
+    const policyName='Route Policy',poolNames=['Pool A','Pool B','Pool C','LongNodeGroup'.repeat(10)];
+    const smallTiers=(count,mode='rule')=>{
+      const names=poolNames.slice(0,count);
+      data={mode,proxies:{GLOBAL:{type:'Selector',all:[policyName,...names,alpha],now:policyName},
+        [policyName]:{type:'Selector',all:[...names,'DIRECT'],now:names[0]},DIRECT:{type:'Direct'},[alpha]:{type:'Trojan'},
+        ...Object.fromEntries(names.map(name=>[name,{type:'Selector',all:[alpha],now:alpha}]))},providers:{},subs:[]};
+      version++;
+    };
+    const jumpWrites=writes().length;
+    smallTiers(4);await page.setViewportSize({width:1440,height:950});await page.locator('#shell-nav [data-route=proxies]').click();
+    const tierTabs=proxies.getByRole('navigation',{name:'节点组视图'}),jumpBar=proxies.locator('.proxy-jumps');
+    const poolOpen=name=>group(name).evaluate(node=>node.open);
+    const policyHead=proxies.getByRole('heading',{name:'策略组（1）',exact:true}),nodeHead=count=>proxies.getByRole('heading',{name:`节点组（${count}）`,exact:true});
+    await policyHead.waitFor();await nodeHead(4).waitFor();
+    assert.equal(await jumpBar.getByRole('button').count(),4);
+    assert.ok(await jumpBar.evaluate(node=>node.previousElementSibling?.textContent==='节点组（4）'&&node.previousElementSibling.previousElementSibling.matches('.proxy-policy-grid')&&node.nextElementSibling.matches('.proxy-groups')));
+    assert.ok(await policyHead.evaluate(node=>node.nextElementSibling.matches('.proxy-policy-grid')));
+    assert.equal(await nodeHead(4).evaluate(node=>getComputedStyle(node).borderTopWidth),'1px');
+    assert.equal(await poolOpen(poolNames[0]),false);
+    const nodeTab=tierTabs.getByRole('button',{name:'节点组 (4)',exact:true});
+    await nodeTab.click();await exactCard(poolNames[0],alpha).waitFor();
+    assert.equal(await proxies.locator('.proxy-section-heading:visible').count(),0);
+    await group(poolNames[0]).locator(':scope > summary').click();assert.equal(await poolOpen(poolNames[0]),false);
+    await jumpBar.getByRole('button',{name:'Pool B (1)',exact:true}).click();await exactCard(poolNames[1],alpha).waitFor();
+    assert.equal(await nodeTab.getAttribute('aria-pressed'),'true');assert.equal(await poolOpen(poolNames[0]),false);
+    assert.ok(await group(poolNames[1]).evaluate(node=>node.classList.contains('proxy-group-highlight')&&document.activeElement===node.querySelector('summary')));
+    await tierTabs.getByRole('button',{name:'策略组 (1)',exact:true}).click();
+    assert.equal(await jumpBar.isVisible(),false);assert.equal(await proxies.locator('.proxy-section-heading:visible').count(),0);
+    await group(policyName).locator('.proxy-chain-link').click();await nodeHead(4).waitFor();await exactCard(poolNames[0],alpha).waitFor();
+    await tierTabs.getByRole('button',{name:'原始顺序',exact:true}).click();assert.equal(await jumpBar.isVisible(),true);
+    assert.equal(await proxies.locator('.proxy-section-heading:visible').count(),0);
+    await tierTabs.getByRole('button',{name:'分层视图',exact:true}).click();
+    for(const width of [1440,375,320]){
+      await page.setViewportSize({width,height:900});
+      for(const theme of ['light','dark']){
+        if(width<761)await page.locator('#shell-menu').click();await setAppearance(page,theme);if(width<761)await page.keyboard.press('Escape');
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        assert.equal(await jumpBar.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+        if(width<761)assert.ok(await jumpBar.getByRole('button').first().evaluate(node=>node.offsetHeight>=44));
+      }
+    }
+    for(const count of [3,2,1]){
+      smallTiers(count);await proxies.getByRole('button',{name:'刷新',exact:true}).click();await nodeHead(count).waitFor();
+      assert.equal(await jumpBar.isVisible(),count>=2);
+      if(count>=2)assert.equal(await jumpBar.getByRole('button').count(),count);
+    }
+    smallTiers(2,'global');await proxies.getByRole('button',{name:'刷新',exact:true}).click();await group(policyName).waitFor({state:'detached'});
+    assert.equal(await jumpBar.isVisible(),false);assert.equal(await proxies.locator('.proxy-section-heading:visible').count(),0);
+    assert.equal(writes().length,jumpWrites,'switching views and jumping do not mutate gateway state');
     assert.ok(notModified>0);assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
-    const report={syntheticOnly:true,sourceWithoutCompatibilityBundle:true,initialReadsOnly:true,selectorSwitchAndDefiniteFailure:true,duplicateSubmitBlocked:true,autoGroupsRequireLock:true,longPressLock:true,smartFixAndRelease:true,groupTestReleasesLock:true,providerEncodedPaths:true,providerUpdateAndHealthcheck:true,scopedOldConnections:true,globalModeOnlyPatch:true,filtersSortingPreferences:true,informationNoticesHiddenAndRestored:true,informationPreferenceSurvivesRemount:true,informationHidingNeverMutates:true,customNameAndKeywordRules:true,customHidingSurvivesReload:true,customRulesRestoredAndCleared:true,customRulesRenderedAsText:true,focusRetainedDuringRefresh:true,detailsAllowlistedTextOnly:true,customUrlAndInvalidProtocol:true,latencyFailureAndBoundedBatch:true,maxConcurrentTests:maxTests,reauthWithoutMutationReplay:true,etagAndReadFailureRecovery:true,notModifiedResponses:notModified,backForwardWithSourceRoutes:true,hiddenPollingPaused:true,disposedPollingAndLateResponse:true,batchQueueStoppedOnDispose:true,mobileWidths:[375,320],intermediateWidths:[1440,1120,750],scale:{groups:60,candidates:1000,initialMainCards:32,lastCandidateReachable:true},pageErrors:errors};
+    const report={syntheticOnly:true,sourceWithoutCompatibilityBundle:true,initialReadsOnly:true,selectorSwitchAndDefiniteFailure:true,duplicateSubmitBlocked:true,autoGroupsRequireLock:true,longPressLock:true,smartFixAndRelease:true,groupTestReleasesLock:true,providerEncodedPaths:true,providerUpdateAndHealthcheck:true,scopedOldConnections:true,globalModeOnlyPatch:true,filtersSortingPreferences:true,informationNoticesHiddenAndRestored:true,informationPreferenceSurvivesRemount:true,informationHidingNeverMutates:true,customNameAndKeywordRules:true,customHidingSurvivesReload:true,customRulesRestoredAndCleared:true,customRulesRenderedAsText:true,focusRetainedDuringRefresh:true,detailsAllowlistedTextOnly:true,customUrlAndInvalidProtocol:true,latencyFailureAndBoundedBatch:true,maxConcurrentTests:maxTests,reauthWithoutMutationReplay:true,etagAndReadFailureRecovery:true,notModifiedResponses:notModified,backForwardWithSourceRoutes:true,hiddenPollingPaused:true,disposedPollingAndLateResponse:true,batchQueueStoppedOnDispose:true,tieredHeadingsAndJumps:true,mobileWidths:[375,320],intermediateWidths:[1440,1120,750],scale:{groups:60,candidates:1000,initialMainCards:32,lastCandidateReachable:true},pageErrors:errors};
     await fs.writeFile(path.join(evidence,'proxies-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));
   }finally{releasePending();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();console.log('Browser cleanup complete');}
 // Held-route cancellation can retain Playwright driver handles after browser cleanup.
