@@ -306,10 +306,11 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
     assert.equal(await jumpBar.getByRole('button').count(),4);
     assert.ok(await jumpBar.evaluate(node=>node.previousElementSibling?.textContent==='节点组（4）'&&node.previousElementSibling.previousElementSibling.matches('.proxy-policy-grid')&&node.nextElementSibling.matches('.proxy-groups')));
     assert.ok(await policyHead.evaluate(node=>node.nextElementSibling.matches('.proxy-policy-grid')));
-    assert.deepEqual(await nodeHead(4).evaluate(node=>({
-      width:node.clientTop,
-      style:getComputedStyle(node).borderTopStyle
-    })),{width:1,style:'solid'});
+    const divider=await nodeHead(4).evaluate(node=>{
+      const line=getComputedStyle(node,'::before');
+      return {content:line.content,top:line.top,width:parseFloat(line.width),height:parseFloat(line.height)};
+    });
+    assert.ok(divider.content==='""'&&divider.top==='0px'&&divider.width>0&&divider.height===1,JSON.stringify(divider));
     assert.equal(await poolOpen(poolNames[0]),false);
     const nodeTab=tierTabs.getByRole('button',{name:'节点组 (4)',exact:true});
     await nodeTab.click();await exactCard(poolNames[0],alpha).waitFor();
