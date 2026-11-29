@@ -61,6 +61,7 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
           return reply({ok:true,url:body.url,probe:{ok:true,status:204,ms:14},logs:[{type:'info',payload:testNoMatch?"[TCP] 127.0.0.1:9000 --> example.com:80 doesn't match any rule using DIRECT":'[TCP] 127.0.0.1:9000 --> example.com:80 match DOMAIN-SUFFIX(example.com) using '+main+'['+data.proxies[main].now+']'},{type:'debug',payload:evil}]});
         }
         if(target==='/connections')return reply({connections:[],uploadTotal:0,downloadTotal:0});
+        if(target==='/sniffbox/client-remarks'&&method==='GET'&&url.searchParams.get('view')==='devices')return reply({remarks:{},devices:{}});
         if(target==='/sniffbox/rules/matches')return reply({total:0,rules:[]});
         if(target.startsWith('/sniffbox/traffic/'))return reply({downloadTotal:0,uploadTotal:0,domains:[],ips:[],processes:[]});
         unexpected.push(method+' '+target);return reply({},404);
