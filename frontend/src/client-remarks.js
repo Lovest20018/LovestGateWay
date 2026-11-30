@@ -306,8 +306,9 @@ function remarkInput(value='') {
   const control=el('input');control.type='text';control.maxLength=64;control.value=value;control.autocomplete='off';return control;
 }
 
-function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighborLookup=false}) {
+function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,onCancel=()=>dialog.close(),inlineIp='',neighborLookup=false}) {
   const form=el('form',undefined,'client-remark-form'),entry=el('div',undefined,'client-remark-address-entry');
+  const source=el('p',undefined,'client-remark-source');
   const ip=el('input'),input=remarkInput(),choices=el('datalist'),chips=el('div',undefined,'client-remark-addresses');
   const status=el('p',undefined,'client-remark-status'),actions=el('div',undefined,'dialog-actions');
   const deviceSelect=el('select'),deviceField=field('关联已有设备',deviceSelect);
@@ -317,7 +318,12 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
   const separate=button('仍新建独立设备',()=>{if(pending)prepareSave(pending);});
   const add=button('添加地址',addAddresses),save=button('保存',()=>{},'btn btn-brand');
   const transfer=button('确认转移并保存',()=>persist(pending),'btn btn-brand');
-  const cancel=button('取消',()=>dialog.close()),clear=button('清除备注',clearCurrentAddress);
+  const confirmRemoval=button('确认删除备注',()=>persist(pending),'btn');
+  const cancel=button('取消',onCancel),clear=button('清除备注',clearCurrentAddress);
+  const extra=el('details',undefined,'client-remark-options');
+  const optionsBody=el('div',undefined,'client-remark-options-body');
+  const optionsTitle=el('summary');
+  extra.append(optionsTitle,optionsBody);
   const macList=el('div',undefined,'client-remark-addresses');
   macList.setAttribute('aria-label','已确认的 MAC');
   const neighborPanel=el('div',undefined,'client-remark-neighbor');
@@ -337,15 +343,20 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
   ip.type='text';ip.autocomplete='off';ip.spellcheck=false;ip.placeholder='IPv4 或 IPv6';
   deviceSelect.setAttribute('aria-label','关联已有设备');
   matchSelect.setAttribute('aria-label','同名设备');
-  (inlineIp?input:ip).autofocus=true;save.type='submit';
+  input.autofocus=true;save.type='submit';
   choices.id='client-remark-known-ips';ip.setAttribute('list',choices.id);
   chips.setAttribute('aria-label','设备关联地址');status.setAttribute('role','status');
   entry.append(field('来源 IP',ip),add);
-  if(inlineIp)actions.append(cancel,clear);
   matchActions.append(merge,separate);duplicates.append(matchField,matchIps,matchActions);
-  actions.append(save,transfer);
-  form.append(entry,choices,chips,deviceField,field('备注',input),macList,neighborPanel,status,duplicates,actions);
+  actions.append(cancel,save,transfer,confirmRemoval);
+  if(inlineIp)form.append(source);
+  form.append(field('备注',input));
+  if(inlineIp)optionsBody.append(deviceField,chips,entry);
+  else {form.append(chips,entry);optionsBody.append(deviceField);}
+  optionsBody.append(macList,neighborPanel,clear);
+  form.append(choices,extra,status,duplicates,actions);
 
+  let allowDeviceSelection=!!inlineIp;
   function refreshChoices(){
     choices.replaceChildren(...clientFilterOptions([...knownIps,...Object.keys(deviceIndex)],remarks).map(([address,label])=>{
       const option=el('option');option.value=address;option.label=label;return option;
@@ -355,10 +366,15 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
     deviceSelect.replaceChildren(unset,...existing.map(device=>{
       const option=el('option',deviceLabel(device));option.value=device.id;return option;
     }));
-    deviceSelect.value=current?.id??'';deviceField.hidden=!existing.length;
+    deviceSelect.value=current?.id??'';deviceField.hidden=!allowDeviceSelection||!existing.length;
+    extra.hidden=!inlineIp&&!neighborLookup&&!current&&deviceField.hidden;
     paintNeighbor();
   }
   function paintAddresses(){
+    if(inlineIp){
+      source.textContent='当前来源 · '+inlineIp;
+      if(addresses.length>1)source.textContent+='（此备注用于该设备的 '+addresses.length+' 个地址）';
+    }
     chips.replaceChildren(...addresses.map(address=>{
       const chip=el('span',undefined,'client-remark-address'),remove=button('×',()=>{
         addresses=addresses.filter(value=>value!==address);changed();paintAddresses();ip.focus();
@@ -371,7 +387,7 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
   function paintMacs(){
     macList.replaceChildren(...(current?.macs??[]).map(binding=>{
       const chip=el('span',undefined,'client-remark-address');
-      const remove=button('×',()=>submit({action:'remove',binding}));
+      const remove=button('解绑并保存',()=>submit({action:'remove',binding}));
       remove.setAttribute('aria-label','解绑并保存 MAC '+binding.mac);
       remove.disabled=busy;
       chip.append(el('code',binding.interface+' · '+binding.mac,'client-remark-ip'),remove);
@@ -386,6 +402,8 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
 
   function paintNeighbor(){
     const owner=suggestedDevice();
+    optionsTitle.textContent=inlineIp?'地址与设备关联':'更多设备操作';
+    if(owner&&suggestion.confirmable&&!current?.ips.includes(observedIp))optionsTitle.textContent+=' · 建议关联「'+owner.remark+'」';
     if(suggestion){
       const {binding,locally_administered,confirmable,conflict}=suggestion;
       let detail=observedIp+' · '+binding.interface+' · '+binding.mac;
@@ -440,7 +458,7 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
   }
 
   function dismissDecision(){
-    pending=null;transfer.hidden=true;duplicates.hidden=true;save.hidden=false;
+    pending=null;transfer.hidden=true;duplicates.hidden=true;confirmRemoval.hidden=true;save.hidden=false;
   }
   function changed(){
     touched=true;dismissDecision();status.textContent='';
@@ -454,6 +472,7 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
   function issue(error){
     status.textContent=error.message;
     const control=error.code==='INVALID_REMARK'?input:['INVALID_IP','DEVICE_IP_REQUIRED'].includes(error.code)?ip:null;
+    if(control&&extra.contains(control))extra.open=true;
     control?.setAttribute('aria-invalid','true');return control;
   }
   const entered=()=>ip.value.trim().split(/[\s,，]+/).filter(Boolean);
@@ -468,16 +487,24 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
     updateClear();paintMacs();paintNeighbor();
   }
   function updateClear(){
+    clear.hidden=inlineIp?!current?.ips.includes(inlineIp):!current||allowDeviceSelection;
     const keepDevice=current?.ips.length>1||current?.macs?.length>0;
-    clear.textContent=keepDevice?'移除当前地址（'+inlineIp+'）':'清除备注';
-    clear.disabled=busy||!current?.ips.includes(inlineIp);
+    clear.textContent=!inlineIp?'删除设备备注':keepDevice?'移除当前地址（'+inlineIp+'）':'清除备注';
+    clear.disabled=busy||clear.hidden;
   }
   function clearCurrentAddress(){
-    if(!current?.ips.includes(inlineIp))return;
-    if(current.ips.length===1&&!current.macs?.length){remove(current);return;}
-    persist({device:current,ips:current.ips.filter(address=>address!==inlineIp),remark:current.remark});
+    if(!current||busy)return;
+    dismissDecision();
+    const keepDevice=inlineIp&&(current.ips.length>1||current.macs.length>0);
+    pending=keepDevice
+      ?{device:current,ips:current.ips.filter(address=>address!==inlineIp),remark:current.remark}
+      :{device:current,ips:[],remark:null};
+    status.textContent=keepDevice
+      ?'将从「'+current.remark+'」移除 '+inlineIp+'，其余关联保留。'
+      :'将删除「'+current.remark+'」的备注及其全部 IP 和 MAC 关联。';
+    confirmRemoval.textContent=keepDevice?'确认移除地址':'确认删除备注';
+    save.hidden=true;confirmRemoval.hidden=false;confirmRemoval.focus();
   }
-  function remove(device){if(device)persist({device,ips:[],remark:null});}
   async function persist(payload){
     if(busy||!payload)return;
     setBusy(true);dismissDecision();status.textContent='正在保存…';
@@ -492,9 +519,9 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
         refreshChoices();
         status.textContent=device?.ips.includes(payload.mac.ip)?'已确认设备 MAC。':'已确认设备 MAC。若要为当前 IP 显示备注，可选用此设备后保存地址。';
       }else{
-        if(payload.remark!==null||current===payload.device){clearNeighbor();edit(null);focus=ip;}
+        if(payload.remark!==null||current===payload.device){clearNeighbor();edit(null);}
         status.textContent=payload.remark===null?'已清除备注。':'已保存备注。';
-        onSaved?.();
+        onSaved?.(status.textContent);
       }
     }catch(error){
       focus=issue(error);
@@ -573,11 +600,16 @@ function deviceForm(dialog,{knownIps,onUnauthorized,onSaved,inlineIp='',neighbor
     }catch(error){deviceSelect.value=current?.id??'';issue(error)?.focus();}
   });
   ip.addEventListener('keydown',event=>{if(event.key==='Enter'&&ip.value.trim()){event.preventDefault();addAddresses();}});
-  form.addEventListener('submit',event=>{event.preventDefault();submit();});
+  form.addEventListener('submit',event=>{event.preventDefault();if(!pending)submit();});
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   dialog.addEventListener('close',()=>lookup?.abort(),{once:true});
   edit(null);refreshChoices();
-  return {form,edit,remove,refreshChoices,inspectNeighbor,clearNeighbor,message:text=>{if(!busy)status.textContent=text;},focusRemark(){input.focus();input.select();},get busy(){return busy;},get touched(){return touched;}};
+  function startManagerEdit(device){
+    allowDeviceSelection=!device;
+    clearNeighbor();edit(device);refreshChoices();extra.open=false;
+    input.focus();input.select();
+  }
+  return {form,edit,startManagerEdit,refreshChoices,inspectNeighbor,message:text=>{if(!busy)status.textContent=text;},get busy(){return busy;},get touched(){return touched;}};
 }
 
 export function openRemarkEditor({ip,knownIps=[],showDialog=showModal,onUnauthorized,trigger,neighborLookup}={}) {
@@ -598,25 +630,53 @@ export function openRemarkEditor({ip,knownIps=[],showDialog=showModal,onUnauthor
 
 export function openRemarksManager({knownIps=[],showDialog=showModal,onUnauthorized,trigger,neighborLookup}={}) {
   if(document.querySelector('dialog:modal'))return;
-  const dialog=remarkDialog('设备备注'),editor=deviceForm(dialog,{knownIps,onUnauthorized,neighborLookup});
+  const dialog=remarkDialog('设备备注'),heading=dialog.querySelector('h2');
+  const editor=deviceForm(dialog,{knownIps,onUnauthorized,neighborLookup,onSaved:showList,onCancel:()=>showList()});
+  const browse=el('div'),create=button('新增备注',()=>showEditor(null),'btn btn-brand');
+  const message=el('p',undefined,'client-remark-status');
+  message.setAttribute('role','status');
+  let editingKey;
   const list=el('ul',undefined,'client-remarks-list'),actions=el('div',undefined,'dialog-actions');
   list.setAttribute('aria-label','已配置的设备备注');
-  actions.append(button('关闭',()=>{if(!editor.busy)dialog.close();}));dialog.append(editor.form,list,actions);
+  actions.append(button('关闭',()=>dialog.close()));
+  browse.append(list,message,actions);
+  const header=el('div',undefined,'client-remarks-heading');
+  header.append(heading,create);dialog.append(header,browse,editor.form);editor.form.hidden=true;
+  function showEditor(device){
+    editingKey=device&&(device.id??deviceIdentifier(device));
+    heading.textContent=device?'编辑设备备注':'新增设备备注';
+    dialog.setAttribute('aria-label',heading.textContent);
+    browse.hidden=true;create.hidden=true;editor.form.hidden=false;
+    dialog.scrollTop=0;editor.startManagerEdit(device);
+  }
+  function showList(feedback=''){
+    heading.textContent='设备备注';dialog.setAttribute('aria-label',heading.textContent);
+    message.textContent=feedback;
+    editor.form.hidden=true;browse.hidden=false;create.hidden=false;
+    const previous=[...list.querySelectorAll('button')].find(node=>node.dataset.key===String(editingKey));
+    (previous??create).focus();
+  }
+  dialog.addEventListener('cancel',event=>{
+    if(!editor.form.hidden&&!editor.busy){event.preventDefault();showList();}
+  });
   function paint(){
     editor.refreshChoices();
     list.replaceChildren(...[...devices].sort((a,b)=>a.remark.localeCompare(b.remark,'zh-CN')||deviceIdentifier(a).localeCompare(deviceIdentifier(b))).map(device=>{
-      const item=el('li'),addresses=el('div',undefined,'client-remark-list-addresses'),controls=el('div',undefined,'client-remark-row-actions');
-      const edit=button('编辑',()=>{if(!editor.busy){editor.clearNeighbor();editor.edit(device);editor.focusRemark();}}),remove=button('删除',()=>editor.remove(device));
-      for(const [control,label]of [[edit,'编辑'],[remove,'删除']])control.setAttribute('aria-label',label+' '+deviceLabel(device));
+      const item=el('li'),info=el('div'),addresses=el('div',undefined,'client-remark-list-addresses');
+      const edit=button('编辑',()=>showEditor(device));
+      edit.setAttribute('aria-label','编辑 '+deviceLabel(device));
+      edit.dataset.key=device.id??deviceIdentifier(device);
       addresses.append(...device.ips.map(ip=>el('code',ip,'client-remark-ip')));
       addresses.append(...device.macs.map(binding=>el('code',binding.interface+' · '+binding.mac,'client-remark-ip')));
-      controls.append(edit,remove);item.append(el('strong',device.remark),addresses,controls);return item;
+      info.append(el('strong',device.remark),addresses);item.append(info,edit);return item;
     }));
     if(!list.childElementCount)list.append(el('li','暂无设备备注。','client-remarks-empty'));
   }
   dialog.addEventListener('close',subscribeClientRemarks(paint),{once:true});
   paint();document.body.append(dialog);showDialog(dialog,trigger);
-  loadClientRemarks({force:true,onUnauthorized}).catch(error=>{if(dialog.open)editor.message(error.message);});
+  loadClientRemarks({force:true,onUnauthorized}).catch(error=>{
+    if(dialog.open){message.textContent=error.message;editor.message(error.message);}
+  });
   return dialog;
 }
 

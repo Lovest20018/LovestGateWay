@@ -121,9 +121,12 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   async function go(key){if(!page.url().startsWith(origin))await page.goto(origin+'/ui/#/'+key);else{if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route='+key+']').click();}await page.locator(baseline?'#runtime-panel h1':'#'+key+'-page h1').first().waitFor();}
   async function hidden(value){await page.evaluate(value=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});document.dispatchEvent(new Event('visibilitychange'));},value);await page.waitForTimeout(150);}
   async function capture(key,suffix){await page.screenshot({path:path.join(evidence,key+'-'+suffix+'.png'),timeout:45000});}
-  const manager=page.getByRole('dialog',{name:'设备备注',exact:true}),editor=page.getByRole('dialog',{name:'编辑设备备注',exact:true});
+  const manager=page.locator('dialog.client-remarks-dialog').filter({has:page.locator('.client-remarks-list')}),editor=page.getByRole('dialog',{name:'编辑设备备注',exact:true});
   const manage=scope=>scope.getByRole('button',{name:'设备备注',exact:true}).click();
   const closeManager=()=>manager.getByRole('button',{name:'关闭',exact:true}).click();
+  const createRemark=()=>manager.getByRole('button',{name:'新增备注',exact:true}).click();
+  const cancelRemark=()=>manager.getByRole('button',{name:'取消',exact:true}).click();
+  const expandOptions=dialog=>dialog.locator('details>summary').click();
   const filterChoices=control=>control.evaluate(input=>Object.fromEntries([...input.list.options].map(option=>[option.value,option.label])));
   if(baseline){for(const key of routes){await go(key);await page.waitForTimeout(300);await capture(key,'baseline-desktop');await page.setViewportSize({width:320,height:900});await capture(key,'baseline-mobile-320');await page.setViewportSize({width:1440,height:1000});}console.log('Saved five-page unchanged baseline');return;}
   await go('connections');const conn=page.locator('#connections-page');await page.waitForFunction(()=>document.querySelector('#connections-page tbody tr')?.textContent.includes('host-'));assert.equal(await conn.locator('tbody tr').count(),100);assert.equal(writes().length,0);
@@ -150,8 +153,13 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.ok((await conn.locator('tbody td[data-column=source]').evaluateAll(cells=>cells.map(cell=>cell.title))).every(title=>title.startsWith(`${tv} · ${clientIp}:`)));
   await sourceFilter.fill('');await connSearch.fill('host-249.');
   await tvCell.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();
+  assert.ok(await editor.getByLabel('备注',{exact:true}).evaluate(node=>node===document.activeElement));
+  assert.equal(await editor.getByLabel('来源 IP',{exact:true}).isVisible(),false);
+  await editor.getByText('当前来源 · '+clientIp,{exact:true}).waitFor();
+  await capture('connections','remark-editor-desktop');
   assert.equal(await editor.getByLabel('备注',{exact:true}).inputValue(),tv);assert.equal(await editor.getByLabel('备注',{exact:true}).getAttribute('maxlength'),'64');
   await editor.getByLabel('备注',{exact:true}).fill(updatedTv);
+  await expandOptions(editor);
   await editor.getByLabel('来源 IP',{exact:true}).fill('[2001:DB8::2]');await editor.getByRole('button',{name:'添加地址',exact:true}).click();
   await editor.getByRole('button',{name:`移除 ${v6}`,exact:true}).waitFor();
   await editor.getByRole('button',{name:'保存',exact:true}).click();assert.equal(remarkWrites.length,0);
@@ -163,10 +171,15 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   const v6Cell=conn.locator('tbody td[data-column=source]');
   assert.equal(await v6Cell.textContent(),updatedTv);assert.equal(await v6Cell.getAttribute('title'),`${updatedTv} · [${v6}]:1229`);
   const editV6=v6Cell.getByRole('button',{name:`编辑设备备注 ${v6}`,exact:true});
-  await editV6.click();await editor.getByRole('button',{name:'移除当前地址（'+v6+'）',exact:true}).click();
+  await editV6.click();await expandOptions(editor);await editor.getByRole('button',{name:'移除当前地址（'+v6+'）',exact:true}).click();
+  const beforeRemoval=remarkWrites.length;
+  await editor.getByRole('button',{name:'取消',exact:true}).click();
+  assert.equal(remarkWrites.length,beforeRemoval);
+  await editV6.click();await expandOptions(editor);await editor.getByRole('button',{name:'移除当前地址（'+v6+'）',exact:true}).click();
+  await editor.getByRole('button',{name:'确认移除地址',exact:true}).click();
   await v6Cell.getByRole('button',{name:`[${v6}]:1229`,exact:true}).waitFor();
   assert.deepEqual(remarkWrites.at(-1),{device_id:1,ips:[clientIp],remark:updatedTv});
-  await editV6.click();const inlineDevice=editor.getByLabel('关联已有设备',{exact:true});await inlineDevice.selectOption('1');
+  await editV6.click();await expandOptions(editor);const inlineDevice=editor.getByLabel('关联已有设备',{exact:true});await inlineDevice.selectOption('1');
   assert.equal(await editor.getByLabel('备注',{exact:true}).inputValue(),updatedTv);
   assert.deepEqual(await editor.locator('.client-remark-addresses code').allTextContents(),[clientIp,v6]);
   await inlineDevice.selectOption('');
@@ -182,10 +195,13 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.equal(remarkWrites.at(-1).device_id,1);assert.deepEqual([...remarkWrites.at(-1).ips].sort(),[clientIp,v6]);
   await manage(conn);const managerIp=manager.getByLabel('来源 IP',{exact:true}),managerRemark=manager.getByLabel('备注',{exact:true}),managerSave=manager.getByRole('button',{name:'保存',exact:true});
   const managerDevice=manager.getByLabel('关联已有设备',{exact:true}),managerAddresses=manager.locator('.client-remark-addresses code');
-  assert.ok(await managerIp.evaluate(input=>[...input.list.options].some(option=>option.value==='192.0.2.10')));
+  assert.equal(await managerRemark.isVisible(),false);
+  await capture('connections','remarks-list-desktop');
   const savedCount=remarkWrites.length;
   await manager.locator('.client-remarks-list li').filter({hasText:clientIp}).getByRole('button',{name:/^编辑 /}).click();
   assert.deepEqual(await managerAddresses.allTextContents(),[clientIp,v6]);
+  assert.ok(await managerIp.evaluate(input=>[...input.list.options].some(option=>option.value==='192.0.2.10')));
+  await cancelRemark();await createRemark();await expandOptions(manager);
   await managerDevice.selectOption('2');assert.deepEqual(await managerAddresses.allTextContents(),[duplicateIp]);
   assert.equal(await managerRemark.inputValue(),tv);
   await managerDevice.selectOption('');assert.deepEqual(await managerAddresses.allTextContents(),[]);
@@ -199,6 +215,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await offlineEntry.getByText(updatedTv,{exact:true}).waitFor();
   assert.deepEqual(remarkWrites.at(-1),{device_id:null,ips:[offlineIp],remark:updatedTv});
   const beforeConflict=remarkWrites.length;
+  await createRemark();
   await managerIp.fill(duplicateIp);await managerRemark.fill(updatedTv);await managerSave.click();
   const matchChoice=manager.getByLabel('同名设备',{exact:true});
   await matchChoice.waitFor();assert.deepEqual(await matchChoice.locator('option').allTextContents(),[`${updatedTv}（${clientIp}、${v6}）`,`${updatedTv}（${offlineIp}）`]);
@@ -206,23 +223,28 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await manager.getByRole('button',{name:'合并到已有设备',exact:true}).click();
   await manager.getByRole('button',{name:'确认转移并保存',exact:true}).waitFor();
   assert.ok((await manager.getByRole('status').textContent()).includes(`${duplicateIp} · ${tv}`));assert.equal(remarkWrites.length,beforeConflict);
-  await closeManager();await manage(conn);
+  await cancelRemark();await closeManager();await manage(conn);
   await offlineEntry.getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('离线 <img src=x onerror=alert(1)>');await managerSave.click();
   await offlineEntry.getByText('离线 <img src=x onerror=alert(1)>',{exact:true}).waitFor();assert.equal(await manager.locator('img').count(),0);
   await offlineEntry.getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('离线设备');await managerSave.click();
   await offlineEntry.getByText('离线设备',{exact:true}).waitFor();
-  await offlineEntry.getByRole('button',{name:/^删除 /}).click();await offlineEntry.waitFor({state:'detached'});
+  await offlineEntry.getByRole('button',{name:/^编辑 /}).click();await expandOptions(manager);
+  await manager.getByRole('button',{name:'删除设备备注',exact:true}).click();
+  await manager.getByRole('button',{name:'确认删除备注',exact:true}).click();await offlineEntry.waitFor({state:'detached'});
   assert.deepEqual(remarkWrites.at(-1),{device_id:4,ips:[],remark:null});await closeManager();
   await connSearch.fill('host-10.');
   const duplicateCell=conn.locator('tbody td[data-column=source]').first();
   await duplicateCell.getByRole('button',{name:`编辑设备备注 ${duplicateIp}`,exact:true}).click();
-  await editor.getByRole('button',{name:'清除备注',exact:true}).click();await duplicateCell.getByRole('button',{name:`${duplicateIp}:1210`,exact:true}).waitFor();
+  await expandOptions(editor);
+  await editor.getByRole('button',{name:'清除备注',exact:true}).click();await editor.getByRole('button',{name:'确认删除备注',exact:true}).click();
+  await duplicateCell.getByRole('button',{name:`${duplicateIp}:1210`,exact:true}).waitFor();
   assert.deepEqual(remarkWrites.at(-1),{device_id:2,ips:[],remark:null});await connSearch.fill('');
   checks.push('device remarks: authenticated GET and POST, canonical IPv4/IPv6 linkage, explicit duplicate-name decisions and transfer, clean device selection, live labels, search, offline manager CRUD');
 
   await connSearch.fill('host-13.');
   const observedCell=conn.locator('tbody td[data-column=source]');
   await observedCell.getByRole('button',{name:'编辑设备备注 '+macIp,exact:true}).click();
+  await expandOptions(editor);
   const macConfirm=editor.getByRole('button',{name:'确认并保存 MAC',exact:true});
   await editor.getByText(/邻居缓存未近期确认/).waitFor();
   assert.equal(await macConfirm.isVisible(),false);
@@ -242,6 +264,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   connections=[...connections,{...connections[0],id:'connection-rotated-ip',metadata:{...connections[0].metadata,host:'rotated.example.com',sourceIP:newV6}}];
   await connSearch.fill('rotated.example.com');
   await conn.getByRole('button',{name:'编辑设备备注 '+newV6,exact:true}).click();
+  await editor.locator('summary').filter({hasText:'建议关联「测试手机」'}).waitFor();await expandOptions(editor);
   await editor.getByRole('button',{name:'选用「测试手机」',exact:true}).click();
   await editor.getByRole('button',{name:'保存',exact:true}).click();
   await conn.locator('tbody td[data-column=source]').getByRole('button',{name:'测试手机',exact:true}).waitFor();
@@ -249,9 +272,12 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await manage(conn);
   const phone=manager.locator('.client-remarks-list li').filter({hasText:'测试手机'});
   await phone.getByRole('button',{name:/^编辑 /}).click();
+  await expandOptions(manager);
   await manager.getByRole('button',{name:'解绑并保存 MAC '+binding.mac,exact:true}).click();
   await phone.getByText(binding.interface+' · '+binding.mac,{exact:true}).waitFor({state:'detached'});
-  await phone.getByRole('button',{name:/^删除 /}).click();await phone.waitFor({state:'detached'});
+  await phone.getByRole('button',{name:/^编辑 /}).click();await expandOptions(manager);
+  await manager.getByRole('button',{name:'删除设备备注',exact:true}).click();
+  await manager.getByRole('button',{name:'确认删除备注',exact:true}).click();await phone.waitFor({state:'detached'});
   await closeManager();connections=originalConnections;await connSearch.fill('');
   await page.setViewportSize({width:1440,height:1000});
   checks.push('device MAC suggestions: stale display only, explicit confirmation, no automatic IP write, rotated IPv6 suggestion, detach MAC and narrow layout');
@@ -317,8 +343,9 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   const rawText=await fs.readFile(await (await rawDownload).path(),'utf8');assert.ok(rawText.includes(rawFlow));assert.equal(rawText.includes(updatedTv),false);
   await logSearch.fill('');
   await logs.getByLabel('日志视图',{exact:true}).selectOption('screen');await manage(logs);
+  await manager.locator('.client-remarks-list li').filter({hasText:clientIp}).getByRole('button',{name:/^编辑 /}).click();
   assert.ok(await managerIp.evaluate(input=>[...input.list.options].some(option=>option.value==='2001:db8::2')));
-  await manager.locator('.client-remarks-list li').filter({hasText:clientIp}).getByRole('button',{name:/^编辑 /}).click();await managerRemark.fill('客厅屏幕');await managerSave.click();await manager.getByText('客厅屏幕',{exact:true}).waitFor();await closeManager();
+  await managerRemark.fill('客厅屏幕');await managerSave.click();await manager.getByText('客厅屏幕',{exact:true}).waitFor();await closeManager();
   await logs.getByLabel('日志视图',{exact:true}).selectOption('both');await core.getByText('客厅屏幕',{exact:true}).first().waitFor();assert.equal(await core.getByText('客厅屏幕',{exact:true}).count(),2);
   checks.push('device remarks: dual-stack ANSI source substitution, original endpoints in tooltips and raw export, raw and name search and immediate rename across both aliases');
 
@@ -396,6 +423,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
         if(key!=='region'&&width<761){
           await manage(page.locator(`#${key}-page`));
           if(key==='connections'){
+            await capture(key,'remarks-list-'+width+'-'+theme);await createRemark();
             await managerIp.fill(offlineIp);await managerRemark.fill('客厅屏幕');await managerSave.click();
             await manager.getByRole('button',{name:'合并到已有设备',exact:true}).waitFor();
           }
@@ -403,6 +431,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
           assert.ok(bounds.left>=0&&bounds.right<=bounds.width&&bounds.scroll<=bounds.client,JSON.stringify(bounds));
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
           if(key==='connections')await capture(key,'remarks-'+width+'-'+theme);
+          if(key==='connections')await cancelRemark();
           await closeManager();
         }
       }
