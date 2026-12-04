@@ -1,40 +1,66 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Synthetic route loading and mobile keyboard checks; no live gateway access. */
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.find(value=>value.startsWith('--evidence='))?.slice(11)||'dist/ui-optimization-20261106/navigation'),origin='http://127.0.0.1:18941';
 (async()=>{
-  await fs.mkdir(evidence,{recursive:true});const browser=await chromium.launch({channel:'chrome',headless:true});
+  const {assets}=JSON.parse(await fs.readFile(path.join(output,'manifest.json'),'utf8'));
+  const management=['gateway.js','ppsub_panel.js','gateway_view.html','gateway.css','editor.css'];
+  const staticRequests=[];
+  const requestsFor=label=>staticRequests.filter(name=>name===assets[label]).length;
+  const gatewayStyle=Promise.withResolvers();
+  await fs.mkdir(evidence,{recursive:true});const browser=await launchFixtureBrowser();
   let release;
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],modules=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(()=>localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]})));
-    let hold=true;
+    let hold=true,failTemplate=true;
     const sessions=sessionFixture({proof:()=> 'fixture-token'});
     await context.route(origin+'/**',async route=>{
       const request=route.request(),target=new URL(request.url()).pathname;
       const reply=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
       if(target.startsWith('/sniffbox/')||['/configs','/connections'].includes(target)){
         assert.equal(request.method(),'GET');
+        if(target.startsWith('/sniffbox/settings/'))return route.fulfill({status:503,contentType:'application/json',body:'{}'});
         if(target.includes('proxies'))return reply({mode:'global',proxies:{GLOBAL:{type:'Selector',all:['DIRECT'],now:'DIRECT'},DIRECT:{type:'Direct'}}});
         if(target==='/connections')return reply({connections:null,downloadTotal:0,uploadTotal:0});
         if(target==='/configs')return reply({mode:'global'});
         return reply({mode:'yaml',timestamp:1793870400,uptime:12,cpu:{model:'Fixture CPU'},memory:{total:1024},interfaces:[]});
       }
-      if(target.endsWith('.js'))modules.push(path.basename(target));
+      const file=path.basename(target);
+      if(target.startsWith('/ui/'))staticRequests.push(file);
+      if(target.endsWith('.js'))modules.push(file);
       if(hold&&/\/proxies\.[a-f0-9]+\.js$/.test(target))await new Promise(resolve=>{release=resolve;});
+      if(file===assets['gateway_view.html']&&failTemplate){failTemplate=false;return route.fulfill({status:503});}
+      if(file===assets['gateway.css'])await gatewayStyle.promise;
       try{return await route.fulfill({body:await fs.readFile(path.join(output,target==='/ui/'?'index.html':path.basename(target))),contentType:target.endsWith('.js')?'application/javascript':target.endsWith('.css')?'text/css':target.endsWith('.svg')?'image/svg+xml':'text/html'});}catch{return route.fulfill({status:404,body:''});}
     });
     await sessions.install(context);
     await page.goto(origin+'/ui/#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU',{exact:true}).waitFor();
     assert.equal(modules.filter(name=>/^(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\./.test(name)).length,0);
+    assert.deepEqual(staticRequests.filter(name=>name.endsWith('.css')).sort(),[assets['core.css'],assets['overview.css']].sort());
+    for(const label of [...management,'region-catalog.js'])assert.equal(requestsFor(label),0,label);
     await page.locator('#shell-nav [data-route=proxies]').click();
     for(let i=0;i<100&&!release;i++)await page.waitForTimeout(20);assert.equal(typeof release,'function');
     await page.locator('#shell-nav [data-route=connections]').click();await page.locator('#connections-page').waitFor();
     hold=false;release();await page.waitForTimeout(200);assert.equal(await page.locator('#proxies-page').count(),0,'late imports cannot mount an obsolete route');
     await page.goBack();await page.locator('#proxies-page').waitFor();await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();
+    assert.equal(requestsFor('region-catalog.js'),0);
+    for(const label of management)assert.equal(requestsFor(label),0,label);
+
+    await page.locator('#shell-nav [data-route=settings]').click();
+    await page.locator('#shell-loading').getByRole('button',{name:'重试',exact:true}).click();
+    await page.waitForFunction(()=>document.getElementById('ppgw-gateway-view')&&window.ppgwGateway?.mount&&window.ppgwPpsub?.mount);
+    assert.equal(await page.locator('.ppgw-workspace').count(),0,'management mounts after its stylesheet loads');
+    gatewayStyle.resolve();
+    await page.locator('.ppgw-workspace').waitFor();
+    await page.locator('#shell-nav [data-route=subscriptions]').click();
+    await page.waitForURL('**/#/subscriptions');
+    await page.locator('#shell-loading').waitFor({state:'hidden'});
+    assert.equal(await page.locator('template#ppgw-gateway-view').count(),1);
+    for(const label of management)assert.equal(requestsFor(label),label==='gateway_view.html'?2:1,label);
+    await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();
     const nav=page.locator('#shell-nav'),collapse=page.locator('#shell-collapse');
     const appearance=page.locator('#shell-theme');
     assert.equal(await nav.locator('#shell-appearance button').count(),1);
@@ -107,8 +133,12 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     assert.ok(await page.locator('#shell-logout').evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'footer stays available in short windows');
     await page.screenshot({path:path.join(evidence,'sidebar-short-window.png')});
     const connectionOnly=await context.newPage(),before=modules.length;await connectionOnly.goto(origin+'/ui/#/connections');await connectionOnly.locator('#connections-page').waitFor();assert.equal(modules.slice(before).some(name=>name.startsWith('overview.')),false,'shared formatting cannot pull in the overview route');await connectionOnly.close();
+    assert.equal(requestsFor('region-catalog.js'),0);
+    await nav.getByRole('link',{name:'区域',exact:true}).click();
+    await page.waitForFunction(()=>document.querySelectorAll('#region-page [data-test]').length===59);
+    assert.equal(requestsFor('region-catalog.js'),1);
     assert.deepEqual(errors,[]);
-    const report={syntheticOnly:true,lazyInitialRoutes:true,obsoleteImportIgnored:true,backNavigation:true,desktopWidths:[1440,1024,761],sidebarWidth:176,twoLineBrand:true,footerFollowsLinks:true,shortLogoutLabel:true,singleAppearanceCycle:true,brandAndFooterUnclipped:true,groupedShortLabels:true,indentedLinks:true,persistentDesktopCollapse:true,collapsedNavigation:true,mobileIgnoresDesktopCollapse:true,shortWindowFooter:true,mobileWidths:[375,320],themes:['light','dark'],backdrop:true,focusTrap:true,escapeRestoresFocus:true,closedEscapePreservesFocus:true,pageErrors:errors};
+    const report={syntheticOnly:true,lazyInitialRoutes:true,managementTemplateRetry:true,managementAssetsShared:true,mountWaitsForCss:true,regionCatalogDeferred:true,obsoleteImportIgnored:true,backNavigation:true,desktopWidths:[1440,1024,761],sidebarWidth:176,twoLineBrand:true,footerFollowsLinks:true,shortLogoutLabel:true,singleAppearanceCycle:true,brandAndFooterUnclipped:true,groupedShortLabels:true,indentedLinks:true,persistentDesktopCollapse:true,collapsedNavigation:true,mobileIgnoresDesktopCollapse:true,shortWindowFooter:true,mobileWidths:[375,320],themes:['light','dark'],backdrop:true,focusTrap:true,escapeRestoresFocus:true,closedEscapePreservesFocus:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));await context.close();
-  }finally{release?.();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();}
+  }finally{release?.();gatewayStyle.resolve();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

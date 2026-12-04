@@ -32,6 +32,11 @@
 - 首次写入、距上次清理达到 60 秒、时钟回退或保留期变化时执行过期清理。容量始终限制为 10 万条，超限时按最近观测时间淘汰最旧的记录。常规写入用缓存行数和新增 rowid 核算容量，发现其他写连接提交时重算。客户端过滤及摘要首尾时间使用索引，精确总量仍需计数。
 - 设置和订阅共用 loopback 转发，服务不可用时分别返回 `Settings service is unavailable` 和 `Subscription service is unavailable`。
 
+## Phase 2 首屏与 CI
+
+- 首屏入口直接引用 `core.css` 和壳模块。路由在样式就绪后挂载。设置和订阅共享按需加载的管理脚本和模板，加载失败可重试。59 项地区检测定义仍为 ESM，只在进入 `#/region` 时加载。
+- Debian CI 并行运行浏览器、API 与契约、Rust 三项验证。Playwright Chromium 按版本缓存，Cargo 下载和开发构建目录各自缓存。正式发布从干净的 Cargo 构建目录编译。打包任务在三项验证完成后使用已验证的 Rust 二进制，交付 `lovestgateway-debian-amd64`。
+
 ## 已有验证
 
 - v0.2.7 在隔离 Debian 环境验证了 `free` 和 `suburl` 的 TCP、UDP 长连接，覆盖手动清零、月度清零和清零后字节累计。浏览器回归覆盖 API 地址预览和设置回滚。正式包全量测试结果见对应的 Actions。

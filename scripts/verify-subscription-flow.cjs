@@ -1,10 +1,9 @@
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Subscription operation model: isolated browser fixture, no live gateway writes. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'dist/subscription-flow-ui'));
 const origin='http://127.0.0.1:18886';
 function python(code,value){return JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"import sys,json;sys.path.insert(0,'integration');"+code],{cwd:root,input:JSON.stringify(value),encoding:'utf8'}));}
@@ -14,7 +13,7 @@ const legacyNotice='当前使用完整 Clash 配置，本版本不再支持在�
 const empty={exported_at:'new-config',subs:[],'node-groups':[],rules:[]};
 const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://example.com/native'},{name:'ProviderB',url:'https://example.com/k'},{name:'ProviderC',url:'https://example.com/d'}],'node-groups':[{name:'Native group',subs:['all']}],rules:[]};
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const browser=await launchFixtureBrowser();
   try{
     const context=await browser.newContext({viewport:{width:1440,height:980},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));

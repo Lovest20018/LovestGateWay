@@ -4,6 +4,7 @@ import {restoreSession,loginSession,logoutSession} from './auth.js';
 import {pendingRecoveryJob} from './recovery-job.js';
 import {confirmAction,showDialog} from './dialog.js';
 import {clearClientRemarksCache} from './client-remarks.js';
+import {createRouteAssetLoader} from './route-assets.js';
 const loaders={
   overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
   connections:()=>import('./connections.js'),traffic:()=>import('./traffic.js'),distribution:()=>import('./distribution.js'),
@@ -11,6 +12,8 @@ const loaders={
   settings:()=>import('./editor.js'),subscriptions:()=>import('./editor.js'),
 };
 const monitorMount={connections:'mountConnections',traffic:'mountTraffic',distribution:'mountDistribution',logs:'mountLogs',region:'mountRegion'};
+const routeStyles={overview:'./overview.css',proxies:'./proxies.css',rules:'./rules.css',diagnostics:'./diagnostics.css'};
+const routeAssets=createRouteAssetLoader(document);
 window.ppgwUrlPrivacy=urlPrivacy;
 let monitor=null,monitorHost=null,monitorRoute='';
 const app=document.getElementById('app'),routes=[['overview','概览'],['proxies','代理'],['rules','规则'],['connections','连接'],['traffic','流量'],['distribution','分布'],['logs','日志'],['region','区域'],['subscriptions','订阅'],['settings','设置'],['diagnostics','诊断']];
@@ -117,7 +120,14 @@ async function show(){if(!authenticated)return;const next=currentHash(),migrated
   if(!migrated&&workspace){editor?.();editor=null;gateway?.();gateway=null;workspace.remove();workspace=null;}
   const turn=++routeSequence;let loadedRoute;
   const loading=document.getElementById('shell-loading');loading.hidden=false;loading.textContent='正在加载页面…';
-  try{loadedRoute=await loaders[next]();}catch{
+  const styles=migrated?['./gateway.css','./editor.css']:[monitorMount[next]?'./monitor.css':routeStyles[next]];
+  try{
+    [loadedRoute]=await Promise.all([
+      loaders[next](),
+      ...styles.map(routeAssets.loadStylesheet),
+      migrated?routeAssets.loadGateway():null,
+    ]);
+  }catch{
     if(turn===routeSequence&&authenticated){loading.replaceChildren(document.createTextNode('页面加载失败。 '),button('重试',()=>show()));}
     return;
   }

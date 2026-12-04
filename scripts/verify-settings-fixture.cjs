@@ -1,12 +1,11 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Browser acceptance against synthetic APIs; never connects to a live gateway. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
-const {chromium} = require(process.env.PPGW_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.argv[2] || path.join(root, 'dist/settings-ui'));
 const origin = 'http://127.0.0.1:18885';
@@ -22,7 +21,7 @@ const editorConfig = {exported_at:'fixture', subs:[{name:'Airport',url:'https://
   'node-groups':[{name:'Main',subs:['all']}], rules:[{fixrule:['DOMAIN-KEYWORD,foo#bar,DIRECT','MATCH,Main']}]};
 
 async function main() {
-  const browser = await chromium.launch({channel:'chrome',headless:true,...(process.platform==='win32'?{args:['--disable-gpu']}:{})});
+  const browser = await launchFixtureBrowser({...(process.platform==='win32'?{args:['--disable-gpu']}:{})});
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 1000}, reducedMotion: 'reduce'});
     const page = await context.newPage(), errors = [], submitted = [], previews = [];

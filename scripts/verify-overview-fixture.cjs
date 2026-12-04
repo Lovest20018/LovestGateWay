@@ -1,10 +1,9 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Maintained overview acceptance. All requests use intercepted synthetic origins. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/selection-overview-20261105')),origin='http://127.0.0.1:18891';
 const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:true,mode:'suburl',kernel:'6.1.fixture',
@@ -19,7 +18,7 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
   connections:{tcp:12,udp:3,active:15,clients:4,fakeip:10,realip:5},traffic:{downloadTotal:1024**3,uploadTotal:1024**2},
   pool:{idle:8,min:10,max:20,cold_acquires:3,discarded_dead:1,warmed:15,acquires:100}};
 (async()=>{
-  await fs.mkdir(evidence,{recursive:true});const browser=await chromium.launch({channel:'chrome',headless:true});
+  await fs.mkdir(evidence,{recursive:true});const browser=await launchFixtureBrowser();
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1100},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));

@@ -1,11 +1,10 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Maintained rules acceptance. All network requests use intercepted synthetic fixtures. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const baseline=process.argv.includes('--baseline'),evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/rules-source-20261106'));
 const origin='http://127.0.0.1:18893',main='Fixture Main /?#',alpha='Sub_🇯🇵 Tokyo /?#',beta='Sub_香港 Two',provider='Fixture Rules /?#',evil='<img src=x onerror="window.untrustedRan=true">';
@@ -13,7 +12,7 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
   providers:{[provider]:{name:provider,vehicleType:'HTTP',behavior:'domain',ruleCount:201,updatedAt:'2026-11-06T00:00:00Z'},[evil]:{name:evil,vehicleType:'File',behavior:'classical',ruleCount:1}},
   proxies:{[main]:{type:'Selector',failover:true,all:[alpha,beta,'Fixture Auto','Fixture Smart',main],now:alpha},'Fixture Auto':{type:'URLTest',all:[alpha,beta],now:alpha},'Fixture Smart':{type:'Selector',smart:true,all:[alpha,beta],now:alpha},[alpha]:{type:'Trojan',delay:45},[beta]:{type:'Shadowsocks',delay:80},DIRECT:{type:'Direct'}},mode:'rule'};
 (async()=>{
-  await fs.mkdir(evidence,{recursive:true});const browser=await chromium.launch({channel:'chrome',headless:true,args:process.platform==='win32'?['--disable-gpu']:[]});let releasePending=()=>{};
+  await fs.mkdir(evidence,{recursive:true});const browser=await launchFixtureBrowser({args:process.platform==='win32'?['--disable-gpu']:[]});let releasePending=()=>{};
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1050},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[],unexpected=[];
     page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));
@@ -85,6 +84,8 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
     assert.equal(await rules.locator('thead th:visible').count(),7);
     assert.equal(await rules.locator('.rules-table-wrap').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
     assert.equal(await rules.locator('.monitor-metric').count(),4);
+    assert.equal(await rules.locator('.monitor-metrics').evaluate(node=>getComputedStyle(node).display),'grid');
+    assert.equal(await rules.locator('.monitor-metric').first().evaluate(node=>getComputedStyle(node).flexDirection),'column');
     await rules.getByLabel('规则类型',{exact:true}).selectOption('DomainSuffix');assert.equal(await rules.locator('tbody tr').count(),1);
     await rules.getByLabel('规则类型',{exact:true}).selectOption('');
 

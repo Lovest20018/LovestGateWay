@@ -1,10 +1,9 @@
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Optional API settings acceptance against synthetic APIs; no live gateway. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {chromium} = require(process.env.PPGW_PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.argv[2] || path.join(root, 'dist/observer-api-ui'));
 const origin = 'http://127.0.0.1:18885';
@@ -13,7 +12,7 @@ const fixture = JSON.parse(execFileSync(process.env.PPGW_PYTHON || 'python', ['-
 ], {cwd:root, encoding:'utf8'}));
 
 (async () => {
-  const browser = await chromium.launch({channel:'chrome', headless:true});
+  const browser = await launchFixtureBrowser();
   const passed = [];
   try {
     for (const width of [1440, 390, 320]) for (const theme of ['light', 'dark']) {

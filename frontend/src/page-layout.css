@@ -29,11 +29,11 @@
 .layout-page .monitor-card{padding:16px;margin:0}
 .layout-page .monitor-hint,.layout-page .monitor-progress,.layout-page .monitor-stream-state{margin:0;font-size:12px;line-height:1.65}
 .layout-page .monitor-stream-state{color:var(--text-2)}
-.layout-page .monitor-metrics{grid-template-columns:repeat(var(--metric-columns,4),minmax(0,1fr));gap:0;margin:0;border:1px solid var(--edge);border-radius:12px;background:var(--panel);overflow:hidden}
-.layout-page .monitor-metric{gap:5px;border:0;border-left:1px solid var(--edge);border-radius:0;padding:12px 14px;background:none}
+.layout-page .monitor-metrics{display:grid;grid-template-columns:repeat(var(--metric-columns,4),minmax(0,1fr));gap:0;margin:0;border:1px solid var(--edge);border-radius:12px;background:var(--panel);overflow:hidden}
+.layout-page .monitor-metric{display:flex;flex-direction:column;min-width:0;gap:5px;border:0;border-left:1px solid var(--edge);border-radius:0;padding:12px 14px;background:none}
 .layout-page .monitor-metric:first-child{border-left:0}
-.layout-page .monitor-metric strong{font-size:18px;line-height:1.4}
-.layout-page .monitor-metric span{font-size:11px}
+.layout-page .monitor-metric strong{font-size:18px;line-height:1.4;overflow-wrap:anywhere}
+.layout-page .monitor-metric span{font-size:11px;color:var(--text-2)}
 .layout-page .monitor-columns{padding:0;margin:0;border:0;border-radius:0;font-size:12px}
 .layout-page .monitor-columns>summary,.layout-disclosure>summary{cursor:pointer;font-size:12px;line-height:20px}
 .layout-page .monitor-columns>summary{min-height:32px;padding:5px 10px;border:1px solid var(--edge);border-radius:8px;box-sizing:border-box}

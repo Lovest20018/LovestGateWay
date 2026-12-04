@@ -26,4 +26,8 @@ function sessionFixture({proof=()=> 'fixture-token',initial=true,expired=()=>fal
     await page.route('**/sniffbox/auth/*',async route=>{const result=handle(route.request());await route.fulfill({status:result.status,contentType:'application/json',headers:result.headers,body:JSON.stringify(result.data)});});
   }};
 }
-module.exports={sessionFixture};
+function launchFixtureBrowser(options={}){
+  const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
+  return chromium.launch({channel:process.env.PPGW_BROWSER_CHANNEL||'chrome',headless:true,...options});
+}
+module.exports={sessionFixture,launchFixtureBrowser};

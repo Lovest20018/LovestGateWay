@@ -1,11 +1,10 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Maintained proxy-page acceptance. Every request is intercepted; no gateway is contacted. */
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const baseline=process.argv.includes('--baseline'),evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/proxies-source-20261105'));
 const tieredOnly=process.argv.includes('--tiered');
@@ -22,7 +21,7 @@ const fixture={mode:'rule',testUrl:'https://example.test/default',subs:[{name:'S
   [offline]:{type:'Vless',alive:false,delay:0},[evil]:{type:'Shadowsocks'},DIRECT:{type:'Direct',delay:1},REJECT:{type:'Reject'}},
   providers:{[provider]:{vehicleType:'HTTP',proxies:[alpha,beta,offline],updatedAt:'2026-11-05T14:00:00Z',subscriptionInfo:{upload:1024,download:2048,total:1024**3,expire:1893456000}},default:{vehicleType:'Compatible',proxies:[evil]}}};
 (async()=>{
-  await fs.mkdir(evidence,{recursive:true});const browser=await chromium.launch({channel:'chrome',headless:true});let releasePending=()=>{};
+  await fs.mkdir(evidence,{recursive:true});const browser=await launchFixtureBrowser();let releasePending=()=>{};
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1050},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[],unexpected=[];
     page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));

@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {chromium} = require(process.env.PPGW_PLAYWRIGHT_MODULE || 'playwright');
-const {sessionFixture} = require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser} = require('./browser-session-fixture.cjs');
 const root = path.resolve(__dirname, '..');
 const output = path.resolve(process.argv[2] || path.join(root, 'dist/gateway-update-ui'));
 const origin = 'http://127.0.0.1:18886';
@@ -12,7 +11,7 @@ const defaults = JSON.parse(execFileSync(process.env.PPGW_PYTHON || 'python', ['
   "import sys,json;sys.path.insert(0,'integration');from manage_model import SCHEMA,SECRET_KEYS,public_settings;s={ns:{k:v[1] for k,v in f.items()} for ns,f in SCHEMA.items()};print(json.dumps({'settings':public_settings(s),'schema':{ns:{k:{'type':v[0],'secret':k in SECRET_KEYS,'constraints':v[2:]} for k,v in f.items()} for ns,f in SCHEMA.items()}}))"], {cwd:root,encoding:'utf8'}));
 
 async function main() {
-  const browser = await chromium.launch({channel:'chrome',headless:true});
+  const browser = await launchFixtureBrowser();
   try {
     const context = await browser.newContext({viewport:{width:1440,height:1000}, reducedMotion:'reduce'});
     const page = await context.newPage(), errors = [], posts = [];

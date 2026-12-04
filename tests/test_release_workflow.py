@@ -1,4 +1,4 @@
-"""Run the actual github-script publisher against a fake GitHub API."""
+"""Check reusable workflow wiring and exercise the publisher with a fake GitHub API."""
 import json
 from pathlib import Path
 import shutil
@@ -6,12 +6,60 @@ import subprocess
 import unittest
 import yaml
 
+WORKFLOWS = Path(__file__).resolve().parents[1] / '.github/workflows'
+
+
+class ReleaseWorkflowContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.debian = yaml.safe_load((WORKFLOWS / 'debian.yml').read_text(encoding='utf-8'))
+        cls.release = yaml.safe_load((WORKFLOWS / 'release.yml').read_text(encoding='utf-8'))
+
+    def test_debian_runs_independent_gates_before_packaging(self):
+        jobs = self.debian['jobs']
+        gates = {'browser', 'api-and-contract', 'rust-build'}
+        for name in gates:
+            self.assertFalse(jobs[name].get('needs'), name)
+        package = jobs['package']
+        self.assertEqual(set(package['needs']), gates)
+        self.assertNotIn('if', package)
+        self.assertEqual(jobs['rust-build']['container'], 'rust:bookworm')
+
+    def test_reusable_inputs_and_release_artifact_match_publisher(self):
+        call = self.debian['on']['workflow_call']
+        self.assertEqual(call['inputs'], {
+            'source_ref': {'required': True, 'type': 'string'},
+            'version': {'required': True, 'type': 'string'},
+        })
+        release = self.release['jobs']
+        self.assertEqual(release['build']['uses'], './.github/workflows/debian.yml')
+        self.assertEqual(release['build']['with'], {
+            'source_ref': '${{ inputs.commit }}', 'version': '${{ inputs.version }}',
+        })
+        package = self.debian['jobs']['package']['steps']
+        upload, = (step['with'] for step in package if step.get('uses') == 'actions/upload-artifact@v4')
+        download, = (step['with'] for step in release['publish']['steps']
+                     if step.get('uses') == 'actions/download-artifact@v4')
+        self.assertEqual(release['publish']['needs'], 'build')
+        self.assertEqual(upload['name'], 'lovestgateway-debian-amd64')
+        self.assertEqual(download['name'], upload['name'])
+
+    def test_package_uses_rust_artifact_and_release_skips_target_cache(self):
+        rust, package = (self.debian['jobs'][name]['steps'] for name in ['rust-build', 'package'])
+        upload, = (step['with'] for step in rust if step.get('uses') == 'actions/upload-artifact@v4')
+        download, = (step['with'] for step in package if step.get('uses') == 'actions/download-artifact@v4')
+        self.assertEqual(upload['path'], 'sniffbox/target/release/sniffbox')
+        self.assertEqual(download['name'], upload['name'])
+        self.assertEqual(package[0]['with']['ref'], '${{ needs.rust-build.outputs.sha }}')
+        target_cache, = (step for step in rust if step.get('uses') == 'actions/cache@v4'
+                         and step['with']['path'] == 'sniffbox/target')
+        self.assertEqual(target_cache['if'], '${{ !inputs.source_ref && !inputs.version }}')
+
 
 @unittest.skipUnless(shutil.which('node'), 'Node is required to exercise the workflow publisher')
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_drafts_tags_upload_failure_and_success(self):
-        path = Path(__file__).resolve().parents[1] / '.github/workflows/release.yml'
-        workflow = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        workflow = yaml.safe_load((WORKFLOWS / 'release.yml').read_text(encoding='utf-8'))
         script = workflow['jobs']['publish']['steps'][-1]['with']['script']
         harness = r'''
 const assert=require('node:assert/strict'),crypto=require('node:crypto');
