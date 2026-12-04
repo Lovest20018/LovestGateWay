@@ -5,24 +5,31 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.find(value=>value.startsWith('--evidence='))?.slice(11)||'dist/ui-optimization-20261106/navigation'),origin='http://127.0.0.1:18941';
 (async()=>{
   const {assets}=JSON.parse(await fs.readFile(path.join(output,'manifest.json'),'utf8'));
-  const management=['gateway.js','ppsub_panel.js','gateway_view.html','gateway.css','editor.css'];
+  const management=['gateway.js','gateway-copy.js','gateway-view.js','editor.js','ppsub-panel.js','gateway_view.html','gateway.css','editor.css'];
   const staticRequests=[];
   const requestsFor=label=>staticRequests.filter(name=>name===assets[label]).length;
-  const gatewayStyle=Promise.withResolvers();
+  const gatewayStyle=Promise.withResolvers(),editorStyle=Promise.withResolvers();
   await fs.mkdir(evidence,{recursive:true});const browser=await launchFixtureBrowser();
   let release;
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],modules=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(()=>localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]})));
-    let hold=true,failTemplate=true;
+    let hold=true,failTemplate=true,settingsReads=0,subscriptionReads=0;
     const sessions=sessionFixture({proof:()=> 'fixture-token'});
     await context.route(origin+'/**',async route=>{
       const request=route.request(),target=new URL(request.url()).pathname;
       const reply=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
       if(target.startsWith('/sniffbox/')||['/configs','/connections'].includes(target)){
         assert.equal(request.method(),'GET');
-        if(target.startsWith('/sniffbox/settings/'))return route.fulfill({status:503,contentType:'application/json',body:'{}'});
+        if(target.startsWith('/sniffbox/settings/')){
+          if(target.endsWith('/config'))settingsReads++;
+          return route.fulfill({status:503,contentType:'application/json',body:'{}'});
+        }
+        if(target.startsWith('/sniffbox/subscription/')){
+          if(target.endsWith('/status'))subscriptionReads++;
+          return route.fulfill({status:503,contentType:'application/json',body:'{}'});
+        }
         if(target.includes('proxies'))return reply({mode:'global',proxies:{GLOBAL:{type:'Selector',all:['DIRECT'],now:'DIRECT'},DIRECT:{type:'Direct'}}});
         if(target==='/connections')return reply({connections:null,downloadTotal:0,uploadTotal:0});
         if(target==='/configs')return reply({mode:'global'});
@@ -34,6 +41,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
       if(hold&&/\/proxies\.[a-f0-9]+\.js$/.test(target))await new Promise(resolve=>{release=resolve;});
       if(file===assets['gateway_view.html']&&failTemplate){failTemplate=false;return route.fulfill({status:503});}
       if(file===assets['gateway.css'])await gatewayStyle.promise;
+      if(file===assets['editor.css'])await editorStyle.promise;
       try{return await route.fulfill({body:await fs.readFile(path.join(output,target==='/ui/'?'index.html':path.basename(target))),contentType:target.endsWith('.js')?'application/javascript':target.endsWith('.css')?'text/css':target.endsWith('.svg')?'image/svg+xml':'text/html'});}catch{return route.fulfill({status:404,body:''});}
     });
     await sessions.install(context);
@@ -49,16 +57,45 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     assert.equal(requestsFor('region-catalog.js'),0);
     for(const label of management)assert.equal(requestsFor(label),0,label);
 
-    await page.locator('#shell-nav [data-route=settings]').click();
-    await page.locator('#shell-loading').getByRole('button',{name:'重试',exact:true}).click();
-    await page.waitForFunction(()=>document.getElementById('ppgw-gateway-view')&&window.ppgwGateway?.mount&&window.ppgwPpsub?.mount);
+    const managementModules=management.filter(label=>label.endsWith('.js'));
+    const modulesLoaded=Promise.all(managementModules.map(label=>
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/ui/'+assets[label]&&response.ok())
+    ));
+    await Promise.all([modulesLoaded,page.locator('#shell-nav [data-route=settings]').click()]);
+    const retry=page.locator('#shell-loading').getByRole('button',{name:'重试',exact:true});
+    await retry.waitFor();
+    for(const label of managementModules)assert.equal(requestsFor(label),1,label);
+    await retry.click();
+    await page.locator('template#ppgw-gateway-view').waitFor({state:'attached'});
+    assert.equal(await page.locator('.ppgw-workspace').count(),0,'management mounts after its stylesheets load');
+    assert.equal(settingsReads,0);
+    await page.locator('#shell-nav [data-route=subscriptions]').click();
+    await page.waitForURL('**/#/subscriptions');
+    assert.equal(await page.locator('.ppgw-workspace').count(),0,'concurrent navigation waits for the same stylesheets');
+    await Promise.all([
+      page.waitForResponse(response=>new URL(response.url()).pathname==='/ui/'+assets['gateway.css']&&response.ok()),
+      gatewayStyle.resolve(),
+    ]);
     assert.equal(await page.locator('.ppgw-workspace').count(),0,'management mounts after its stylesheet loads');
-    gatewayStyle.resolve();
-    await page.locator('.ppgw-workspace').waitFor();
+    assert.equal(settingsReads,0);
+    assert.equal(subscriptionReads,0);
+    editorStyle.resolve();
+    const workspace=page.locator('.ppgw-workspace[data-page=subscriptions]');
+    await workspace.getByRole('heading',{name:'订阅与策略',exact:true}).waitFor();
+    await workspace.locator('.source-editor[data-editor-state=error] [data-ppsub-status]').getByText('读取当前配置失败，请点击“重新读取”后再保存。',{exact:true}).waitFor();
+    assert.equal(settingsReads,1);
+    assert.equal(subscriptionReads,1);
+    await page.locator('#shell-nav [data-route=settings]').click();
+    await workspace.getByRole('heading',{name:'订阅与策略',exact:true}).waitFor({state:'hidden'});
+    await page.locator('.ppgw-workspace[data-page=settings]').getByRole('heading',{name:'网关设置',exact:true}).waitFor();
     await page.locator('#shell-nav [data-route=subscriptions]').click();
     await page.waitForURL('**/#/subscriptions');
     await page.locator('#shell-loading').waitFor({state:'hidden'});
     assert.equal(await page.locator('template#ppgw-gateway-view').count(),1);
+    assert.equal(await workspace.locator('.source-editor').count(),1);
+    assert.equal(await page.locator('script[src]').count(),1);
+    assert.equal(settingsReads,1);
+    assert.equal(subscriptionReads,1);
     for(const label of management)assert.equal(requestsFor(label),label==='gateway_view.html'?2:1,label);
     await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();
     const nav=page.locator('#shell-nav'),collapse=page.locator('#shell-collapse');
@@ -140,5 +177,5 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     assert.deepEqual(errors,[]);
     const report={syntheticOnly:true,lazyInitialRoutes:true,managementTemplateRetry:true,managementAssetsShared:true,mountWaitsForCss:true,regionCatalogDeferred:true,obsoleteImportIgnored:true,backNavigation:true,desktopWidths:[1440,1024,761],sidebarWidth:176,twoLineBrand:true,footerFollowsLinks:true,shortLogoutLabel:true,singleAppearanceCycle:true,brandAndFooterUnclipped:true,groupedShortLabels:true,indentedLinks:true,persistentDesktopCollapse:true,collapsedNavigation:true,mobileIgnoresDesktopCollapse:true,shortWindowFooter:true,mobileWidths:[375,320],themes:['light','dark'],backdrop:true,focusTrap:true,escapeRestoresFocus:true,closedEscapePreservesFocus:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));await context.close();
-  }finally{release?.();gatewayStyle.resolve();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();}
+  }finally{release?.();gatewayStyle.resolve();editorStyle.resolve();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

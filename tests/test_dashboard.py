@@ -4,13 +4,26 @@ import hashlib
 import gzip
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import prepare_dashboard as dashboard
+
+SOURCE = ROOT / 'frontend/src'
+UPSTREAM = Path('FILES/etc/config/clash/clash-dashboard/ui')
+SHARED = ('TwemojiCountryFlags.woff2', 'lovestgateway.svg', 'paopaogateway.svg')
+MANAGEMENT = ('gateway.js', 'gateway-copy.js', 'gateway-view.js', 'editor.js', 'ppsub-panel.js',
+              'gateway.css', 'editor.css', 'gateway_view.html')
+STATIC_IMPORT = re.compile(
+    r"""^\s*(?:import\s+(?:[^'";]+?\s+from\s+)?|export\s+(?:\{[^}]*\}|\*[^'";]*)\s+from\s+)['"]([^'"]+)['"]""",
+    re.MULTILINE,
+)
+DYNAMIC_IMPORT = re.compile(r"""\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)""")
 
 
 class EntryAssets(HTMLParser):
@@ -29,24 +42,42 @@ class EntryAssets(HTMLParser):
 
 
 class DashboardTests(unittest.TestCase):
+    def test_source_build_with_only_shared_upstream_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            shutil.copytree(ROOT/'frontend', project/'frontend',
+                            ignore=shutil.ignore_patterns('dist', 'node_modules'))
+            (project/UPSTREAM).mkdir(parents=True)
+            for name in SHARED:
+                shutil.copyfile(ROOT/UPSTREAM/name, project/UPSTREAM/name)
+            output = project/'ui'
+            with patch.object(dashboard, 'ROOT', project):
+                self.assertTrue((output/dashboard.prepare_dashboard(output)).is_file())
+            for name in SHARED:
+                self.assertEqual((output/name).read_bytes(), (ROOT/UPSTREAM/name).read_bytes())
+
     def test_source_build_without_retired_upstream_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             output=Path(temporary)
             (output/'bundle.retired.js').write_text('retired')
             (output/'bundle.retired.js.gz').write_bytes(b'retired')
             stale_template = 'gateway_view.123456789abc.html'
+            stale_panel = 'ppsub_panel.123456789abc.js'
             (output/stale_template).write_text('stale template')
             (output/(stale_template+'.gz')).write_bytes(b'stale template')
+            (output/stale_panel).write_text('stale classic script')
+            (output/(stale_panel+'.gz')).write_bytes(b'stale classic script')
             (output/'keep.txt').write_text('caller-owned')
             (output/'manifest.json').write_text(json.dumps({
-                'assets': {'gateway_view.html': stale_template},
+                'assets': {'gateway_view.html': stale_template, 'ppsub_panel.js': stale_panel},
                 'precompressed': {'bundle.retired.js': 'bundle.retired.js.gz'},
             }))
             entry=dashboard.prepare_dashboard(output)
             self.assertFalse((output/'bundle.retired.js').exists())
             self.assertFalse((output/'bundle.retired.js.gz').exists())
-            self.assertFalse((output/stale_template).exists())
-            self.assertFalse((output/(stale_template+'.gz')).exists())
+            for name in [stale_template, stale_panel]:
+                self.assertFalse((output/name).exists())
+                self.assertFalse((output/(name+'.gz')).exists())
             self.assertEqual((output/'keep.txt').read_text(),'caller-owned')
             index=(output/'index.html').read_text(encoding='utf-8')
             manifest=json.loads((output/'manifest.json').read_text())
@@ -56,45 +87,49 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(html.styles,[{'rel':'stylesheet','id':'ppgw-core-css','href':'/ui/'+assets['core.css']}])
             self.assertEqual(html.scripts,[{'type':'module','src':'/ui/'+entry}])
             self.assertNotIn('ppgw-gateway-view',index)
-            for label in ['gateway.js','ppsub_panel.js','gateway_view.html']:
+            self.assertNotIn('ppsub_panel.js',assets)
+            for label in MANAGEMENT:
                 self.assertNotIn(label,index)
                 self.assertNotIn(assets[label],index)
-            upstream=ROOT/'FILES/etc/config/clash/clash-dashboard/ui'
-            bundle=next(upstream.glob('bundle.*.js'))
+            bundle=next((ROOT/UPSTREAM).glob('bundle.*.js'))
             self.assertFalse((output/bundle.name).exists())
             self.assertFalse((output/(bundle.name+'.gz')).exists())
             self.assertNotIn(bundle.name,index)
             self.assertIn('location.replace',(output/'legacy.html').read_text())
-            self.assertEqual((output/'gateway.html').read_bytes(),(ROOT/'integration/gateway.html').read_bytes())
+            self.assertEqual((output/'gateway.html').read_bytes(),(SOURCE/'gateway.html').read_bytes())
             shell=(output/entry).read_text(encoding='utf-8')
             loader=(output/assets['route-assets.js']).read_text(encoding='utf-8')
             self.assertIn('./'+assets['route-assets.js'],shell)
-            for label in ['overview.css','proxies.css','rules.css','monitor.css','diagnostics.css','gateway.css','editor.css']:
+            for label in ['overview.css','proxies.css','rules.css','monitor.css','diagnostics.css']:
                 self.assertIn('./'+assets[label],shell)
-            for label in ['gateway.js','ppsub_panel.js','gateway_view.html']:
+            for label in ['gateway.css','editor.css','gateway_view.html']:
                 self.assertIn('./'+assets[label],loader)
             self.assertIn('ppgw-gateway-view',loader)
-            self.assertEqual((output/assets['gateway_view.html']).read_text(encoding='utf-8'),
-                             (ROOT/'integration/gateway_view.html').read_text(encoding='utf-8'))
+            self.assertNotIn("createElement('script')",loader)
+            for label in ['gateway_view.html', 'gateway.css']:
+                self.assertEqual((output/assets[label]).read_bytes(), (SOURCE/label).read_bytes())
             self.assertNotIn('legacy-bridge',shell)
             self.assertNotIn('legacy-bridge.js',assets)
             for view in ['Connections','Traffic','Distribution','Logs','Region']:
                 self.assertIn('mount'+view,shell)
-            core=(output/assets['core.css']).read_text(encoding='utf-8')
-            layout='\n'+(ROOT/'frontend/src/shell.css').read_text(encoding='utf-8')+'\n'+(ROOT/'frontend/src/page-layout.css').read_text(encoding='utf-8')
-            self.assertTrue(core.endswith(layout))
+            core=(output/assets['core.css']).read_bytes()
+            self.assertEqual(core,b'\n'.join((SOURCE/name).read_bytes()
+                                             for name in ['theme.css','shell.css','page-layout.css']))
             self.assertTrue({'theme.css','shell.css','page-layout.css'}.isdisjoint(assets))
-            theme=core[:-len(layout)]
+            theme=(SOURCE/'theme.css').read_bytes().decode('utf-8')
+            self.assertNotIn('\r',theme)
+            self.assertFalse(theme.startswith('\ufeff'))
             self.assertLess(len(theme.encode('utf-8')),25000)
             self.assertNotRegex(theme,r'\.svelte-[a-z0-9]+')
             self.assertIn('@font-face',theme)
             self.assertIn(':root[data-theme=dark]',theme)
+            self.assertIn(':root[data-theme=light]',theme)
             self.assertEqual(set(manifest['precompressed']),{'index.html','gateway.html','legacy.html',*assets.values()})
             for original,compressed in manifest['precompressed'].items():
                 self.assertEqual(compressed,original+'.gz')
                 self.assertEqual(gzip.decompress((output/compressed).read_bytes()),(output/original).read_bytes())
-            catalog_importers=[]
-            region_importers=[]
+            modules = {name: label for label,name in assets.items() if label.endswith('.js')}
+            static_imports, dynamic_imports = {}, {}
             for label,name in assets.items():
                 stem,extension=label.rsplit('.',1)
                 digest=hashlib.sha256((output/name).read_bytes()).hexdigest()[:12]
@@ -102,18 +137,31 @@ class DashboardTests(unittest.TestCase):
                 if label.endswith('.js'):
                     source=(output/name).read_text(encoding='utf-8')
                     self.assertNotIn(bundle.name,source)
-                    for imported in re.findall(r"(?:from\s*|import\s*\()\s*['\"]\./([^'\"]+)",source):
-                        self.assertTrue((output/imported).is_file(),imported)
-                    if './'+assets['region-catalog.js'] in source:
-                        catalog_importers.append(label)
-                    if './'+assets['region.js'] in source:
-                        region_importers.append(label)
-            self.assertEqual(catalog_importers,['region.js'])
-            self.assertEqual(region_importers,['shell.js'])
-            self.assertIn("region:()=>import('./"+assets['region.js']+"')",shell)
+                    self.assertNotRegex(source, r"""\bwindow\s*(?:\.\s*|\[\s*['"])ppgw(?:Gateway|Ppsub|UrlPrivacy|Auth)\b""")
+                    dynamic = DYNAMIC_IMPORT.findall(source)
+                    self.assertEqual(len(dynamic),len(re.findall(r'\bimport\s*\(',source)),label)
+                    for specifiers, graph in [(STATIC_IMPORT.findall(source), static_imports), (dynamic, dynamic_imports)]:
+                        graph[label] = set()
+                        for specifier in specifiers:
+                            self.assertTrue(specifier.startswith('./'), f'{label}: {specifier}')
+                            self.assertIn(specifier[2:],modules, f'{label}: {specifier}')
+                            graph[label].add(modules[specifier[2:]])
+            self.assertEqual([label for label in static_imports if 'region-catalog.js' in static_imports[label]],
+                             ['region.js'])
+            self.assertEqual([label for label in dynamic_imports if 'region.js' in dynamic_imports[label]],
+                             ['shell.js'])
+            self.assertEqual(dynamic_imports['route-assets.js'], {'gateway.js'})
+            self.assertLessEqual({'gateway-copy.js','gateway-view.js','editor.js'}, static_imports['gateway.js'])
+            self.assertIn('ppsub-panel.js',static_imports['editor.js'])
+            pending = ['shell.js', 'overview.js']
+            startup = set(pending)
+            while pending:
+                for label in static_imports[pending.pop()] - startup:
+                    startup.add(label)
+                    pending.append(label)
+            self.assertTrue(startup.isdisjoint(MANAGEMENT))
             self.assertNotIn("el('iframe'",shell)
-            self.assertIn('window.ppgwGateway.mount',shell)
-            self.assertIn('mountEditor',shell)
+            self.assertIn('mountGateway(settings,',shell)
             self.assertNotIn('ppgwGatewayRoute',shell)
             self.assertNotIn('Fl(()=>',shell)
             self.assertNotIn('Fl(()=>',Path(dashboard.__file__).read_text(encoding='utf-8'))

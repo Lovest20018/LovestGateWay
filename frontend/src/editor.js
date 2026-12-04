@@ -1,9 +1,10 @@
 import {clone,documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,ruleType,setRuleType,ruleSetDefaults} from './model.js';
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
+import {mountPpsubPanel} from './ppsub-panel.js';
 
-export function mountEditor(host,{navigate}) {
-  let doc=documentModel(),destroy,serial=0,editRevision=0,importSequence=0,stopped=false;
+export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}) {
+  let doc=documentModel(),serial=0,editRevision=0,importSequence=0,stopped=false;
   const expanded=new WeakMap(),roles=new WeakMap();
   const defaultCipher='aes-128-gcm';
   const el=(tag,attrs={},children=[])=>{const node=document.createElement(tag);for(const [key,value]of Object.entries(attrs)){if(key==='text')node.textContent=value;else if(key.startsWith('on'))node.addEventListener(key.slice(2),value);else if(key==='class')node.className=value;else node.setAttribute(key,value);}node.append(...children);return node;};
@@ -23,7 +24,7 @@ export function mountEditor(host,{navigate}) {
     const sequence=++importSequence,baseline=JSON.stringify(doc),file=upload.files[0];
     try{
       if(!file||stopped)return;
-      if(window.ppgwPpsub.hasChanges()&&!await confirmAction('导入将替换未保存的编辑内容，继续吗？',{title:'导入 LovestSub',accept:'替换并导入',trigger:importMenu.firstElementChild}))return;
+      if(panel.hasChanges()&&!await confirmAction('导入将替换未保存的编辑内容，继续吗？',{title:'导入 LovestSub',accept:'替换并导入',trigger:importMenu.firstElementChild}))return;
       if(stopped||sequence!==importSequence)return;
       if(baseline!==JSON.stringify(doc)){importNotice('编辑内容已变化，请重新选择文件。');return;}
       const revision=editRevision;
@@ -37,7 +38,7 @@ export function mountEditor(host,{navigate}) {
     finally{if(!stopped&&sequence===importSequence)upload.value='';}
   };
   const importMenu=menu('导入 LovestSub',()=>upload.click());
-  header.append(menu('导出编辑内容',download),importMenu,button('重新读取',()=>window.ppgwPpsub.loadCurrent(importConfig)),upload);
+  header.append(menu('导出编辑内容',download),importMenu,button('重新读取',()=>panel.loadCurrent()),upload);
   const skeleton=el('div',{class:'editor-skeleton',role:'status',text:'正在读取配置…'});body.hidden=true;root.append(header,importStatus,skeleton,body);host.append(root);
   function field(row,key,label,type='text',options={}) {
     const id='editor-field-'+(++serial),wrap=el('label',{class:'editor-field'+(type==='checkbox'?' editor-check':''),for:id}),input=el(type==='lines'||type==='textarea'?'textarea':type==='select'?'select':'input',{id,'data-field':key});
@@ -166,7 +167,7 @@ export function mountEditor(host,{navigate}) {
     const includeChoices=()=>{
       const rows=doc['node-groups'],builtins=['DIRECT','REJECT'];
       const groups=policy?['node','policy'].flatMap(kind=>rows.filter(r=>roles.get(r)===kind).map(r=>r.name)):rows.map(r=>r.name);
-      return [...new Set([...(policy?[...groups,...builtins]:[...builtins,...groups]),...window.ppgwPpsub.nodeChoices().map(r=>r.name)])].filter(name=>name&&name!==row.name);
+      return [...new Set([...(policy?[...groups,...builtins]:[...builtins,...groups]),...panel.nodeChoices().map(r=>r.name)])].filter(name=>name&&name!==row.name);
     };
     const grid=el('div',{class:'editor-group-body'},[el('div',{class:'editor-group-basics'},[field(row,'name',title+'名称'),modes])]);
     if(!policy)grid.append(
@@ -217,14 +218,14 @@ export function mountEditor(host,{navigate}) {
   function render(){
     ++editRevision;
     const optionsHost=root.querySelector('.editor-schedule')||root.querySelector('.ppgw-global-settings');
-    const list=el('datalist',{id:'node-choices'}),names=[...new Set(['DIRECT','REJECT',...doc['node-groups'].map(r=>r.name),...window.ppgwPpsub.nodeChoices().map(r=>r.name)])];for(const name of names)list.append(el('option',{value:name}));
+    const list=el('datalist',{id:'node-choices'}),names=[...new Set(['DIRECT','REJECT',...doc['node-groups'].map(r=>r.name),...panel.nodeChoices().map(r=>r.name)])];for(const name of names)list.append(el('option',{value:name}));
     body.replaceChildren(list,features(),section('subs','订阅提供商',()=>({name:'',url:''}),subscription),
       section('node-groups','策略组',()=>({name:'',subs:[],include:[]}),group,'policy'),
       section('node-groups','节点组',()=>({name:'',subs:['all'],include:[]}),group,'node'),
       section('rules','规则',()=>({priority:(doc.rules.length+1)*10,fixrule:[]}),rules));
     if(optionsHost)body.querySelector('.monitor').append(optionsHost);
     body.append(advanced(doc,'完整配置与扩展字段（JSON）'));
-    root.dispatchEvent(new Event('ppgw:editor-render'));
+    panel.editorRendered();
   }
   function groupIssueLocation(index){
     const groups=doc['node-groups'],row=groups[index];
@@ -258,6 +259,15 @@ export function mountEditor(host,{navigate}) {
     for(const row of doc['node-groups'])roles.set(row,groupRole(row));
     render();
   }
-  destroy=window.ppgwPpsub.mount({header,navigate,confirmAction,setLoading:(loading,loaded)=>{root.dataset.editorState=loading?'loading':loaded?'loaded':'error';root.setAttribute('aria-busy',String(loading));body.hidden=loading||!loaded;skeleton.hidden=!loading&&loaded;skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';},exportConfig:()=>exported(doc),importConfig,showIssue,groupIssueLocation,providers:()=>doc.subs});
-  return ()=>{stopped=true;++importSequence;destroy();root.remove();};
+  const panel=mountPpsubPanel({
+    header,navigate,confirmAction,exportConfig:()=>exported(doc),importConfig,showIssue,groupIssueLocation,providers:()=>doc.subs,
+    setLoading(loading,loaded){
+      root.dataset.editorState=loading?'loading':loaded?'loaded':'error';
+      root.setAttribute('aria-busy',String(loading));
+      body.hidden=loading||!loaded;
+      skeleton.hidden=!loading&&loaded;
+      skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';
+    },
+  },{settings,onUnauthorized,requestLogin});
+  return {...panel,destroy(){stopped=true;++importSequence;panel.destroy();root.remove();}};
 }

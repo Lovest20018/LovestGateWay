@@ -2,9 +2,9 @@ import {readFile,writeFile,mkdir,copyFile,unlink} from 'node:fs/promises';
 import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {pruneScopedStyles} from './css-prune.mjs';
 import {gzipSync} from 'node:zlib';
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'..');
+const src=join(here,'src');
 const textFile=async path=>(await readFile(path,'utf8')).replaceAll('\r\n','\n');
 export async function build(output=join(here,'dist')) {
   await mkdir(output,{recursive:true});
@@ -21,7 +21,6 @@ export async function build(output=join(here,'dist')) {
     await unlink(join(output,name+'.gz')).catch(()=>{});
   }
   const original=join(root,'FILES/etc/config/clash/clash-dashboard/ui');
-  const html=await textFile(join(original,'index.html'));
   const assets={};
   async function emit(label,raw) {
     const ext=label.slice(label.lastIndexOf('.')), name=label.slice(0,-ext.length)+'.'+createHash('sha256').update(raw).digest('hex').slice(0,12)+ext;
@@ -29,21 +28,29 @@ export async function build(output=join(here,'dist')) {
   }
   // All active routes are maintained source modules. Keep only shared upstream assets.
   for(const name of ['TwemojiCountryFlags.woff2','lovestgateway.svg','paopaogateway.svg']) await copyFile(join(original,name),join(output,name));
-  const styles=[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n');
-  const core=[pruneScopedStyles(styles),await textFile(join(here,'src/shell.css')),await textFile(join(here,'src/page-layout.css'))].join('\n');
-  await emit('core.css',core);
-  for(const name of ['gateway.js','gateway.css','ppsub_panel.js','gateway_view.html']) await emit(name,await textFile(join(root,'integration',name)));
-  for(const name of ['editor.css','diagnostics.css','overview.css','proxies.css','rules.css','monitor.css']) await emit(name,await textFile(join(here,'src',name)));
-  for(const name of ['format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js','monitor-model.js','monitor-view.js','dialog.js','client-remarks.js','connection-model.js','traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js','editor.js','recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js','connections.js','traffic.js','distribution.js','logs.js','region.js','route-assets.js','shell.js']) {
-    let source=await textFile(join(here,'src',name));
+  const core=await Promise.all(['theme.css','shell.css','page-layout.css'].map(name=>textFile(join(src,name))));
+  await emit('core.css',core.join('\n'));
+  for(const name of ['gateway.css','gateway_view.html','editor.css','diagnostics.css','overview.css','proxies.css','rules.css','monitor.css']) {
+    await emit(name,await textFile(join(src,name)));
+  }
+  // Emit dependencies before their importers so each import uses the emitted content hash.
+  for(const name of [
+    'format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js',
+    'monitor-model.js','monitor-view.js','dialog.js','client-remarks.js','connection-model.js',
+    'traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js',
+    'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor.js','gateway.js',
+    'recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js',
+    'connections.js','traffic.js','distribution.js','logs.js','region.js','route-assets.js','shell.js',
+  ]) {
+    let source=await textFile(join(src,name));
     for(const [label,hashed] of Object.entries(assets)) source=source.replaceAll('./'+label,'./'+hashed);
     await emit(name,source);
   }
   await writeFile(join(output,'legacy.html'),'<!doctype html><meta charset="utf-8"><script>location.replace("/ui/"+location.hash)</script>');
-  let index=await textFile(join(here,'src/index.html'));
+  let index=await textFile(join(src,'index.html'));
   for(const [label,hashed] of Object.entries(assets)) index=index.replaceAll('@@'+label+'@@',hashed);
   await writeFile(join(output,'index.html'),index);
-  await copyFile(join(root,'integration/gateway.html'),join(output,'gateway.html'));
+  await copyFile(join(src,'gateway.html'),join(output,'gateway.html'));
   const precompressed={};
   for(const name of ['index.html','gateway.html','legacy.html',...Object.values(assets)]){
     const compressed=name+'.gz';await writeFile(join(output,compressed),gzipSync(await readFile(join(output,name)),{level:9}));precompressed[name]=compressed;

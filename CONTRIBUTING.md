@@ -7,8 +7,8 @@ LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常�
 | 位置 | 内容 |
 | --- | --- |
 | `sniffbox/` | Rust 工作区：转发核心、DNS、运行接口及 LovestSub CLI |
-| `frontend/` | 面板源码、构建器和前端单元测试 |
-| `integration/` | Python 管理、配置事务、订阅、观测 API 和历史采集；设置/订阅兼容视图源码 |
+| `frontend/` | 全部面板源码（含主题、网关设置和订阅面板）、构建器及前端单元测试 |
+| `integration/` | Python 管理、配置事务、订阅、观测 API、历史采集及 API 契约夹具 |
 | `deploy/debian/` | Debian 安装、升级、卸载和 systemd 服务 |
 | `FILES/` | 继承的运行资源与控制脚本；Debian 打包仍使用其中的指定文件 |
 | `scripts/`、`tests/` | 打包、契约、合成浏览器/CLI 验证及 Python 测试 |

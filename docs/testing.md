@@ -13,8 +13,8 @@ python3 scripts/check-public-source.py
 python3 scripts/export-api-contract.py
 python3 scripts/check-api-contract.py
 git diff --exit-code -- docs/openapi-v1.json integration/fixtures
-node --check integration/gateway.js
-node --check integration/ppsub_panel.js
+node --check frontend/src/gateway.js
+node --check frontend/src/ppsub-panel.js
 ```
 
 浏览器会话使用真实 Rust HTTP 测试核对登录、限速、同源边界、远端永久 Bearer 拒绝和 Cookie 撤销；实际 SSE socket 覆盖注销、改密和到期后断开。`node scripts/verify-browser-sessions.cjs dist/test-ui` 额外核对刷新恢复、HttpOnly、旧凭据清理、偏好保留和注销失败重试。其合成 API 不替代服务端认证测试，接口约定见[浏览器管理会话](browser-sessions.md)。
@@ -42,6 +42,8 @@ cargo build --release --locked -p sniffbox
 
 ```sh
 python3 scripts/prepare_dashboard.py --output dist/test-ui
+node scripts/verify-shell-loading-fixture.cjs dist/test-ui
+node scripts/verify-browser-sessions.cjs dist/test-ui
 node scripts/verify-management-auth-fixture.cjs dist/test-ui
 node scripts/verify-settings-fixture.cjs dist/test-ui
 node scripts/verify-gateway-update-fixture.cjs dist/test-ui

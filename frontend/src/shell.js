@@ -1,5 +1,4 @@
 import {icon} from './icons.js';
-import * as urlPrivacy from './url-privacy.js';
 import {restoreSession,loginSession,logoutSession} from './auth.js';
 import {pendingRecoveryJob} from './recovery-job.js';
 import {confirmAction,showDialog} from './dialog.js';
@@ -9,16 +8,14 @@ const loaders={
   overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
   connections:()=>import('./connections.js'),traffic:()=>import('./traffic.js'),distribution:()=>import('./distribution.js'),
   logs:()=>import('./logs.js'),region:()=>import('./region.js'),diagnostics:()=>import('./diagnostics.js'),
-  settings:()=>import('./editor.js'),subscriptions:()=>import('./editor.js'),
 };
 const monitorMount={connections:'mountConnections',traffic:'mountTraffic',distribution:'mountDistribution',logs:'mountLogs',region:'mountRegion'};
 const routeStyles={overview:'./overview.css',proxies:'./proxies.css',rules:'./rules.css',diagnostics:'./diagnostics.css'};
 const routeAssets=createRouteAssetLoader(document);
-window.ppgwUrlPrivacy=urlPrivacy;
 let monitor=null,monitorHost=null,monitorRoute='';
 const app=document.getElementById('app'),routes=[['overview','概览'],['proxies','代理'],['rules','规则'],['connections','连接'],['traffic','流量'],['distribution','分布'],['logs','日志'],['region','区域'],['subscriptions','订阅'],['settings','设置'],['diagnostics','诊断']];
 const navigationGroups=[['网络',['overview','proxies','rules']],['观测',['connections','traffic','distribution','logs','region']],['管理',['subscriptions','settings','diagnostics']]];
-let info=null,gateway=null,editor=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null,route='',timer=null,authenticated=false,runtimePaused=false,routeSequence=0;
+let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null,route='',timer=null,authenticated=false,runtimePaused=false,routeSequence=0;
 let navigationIndex=history.state?.ppgwIndex||0,stableUrl=location.href,pendingTraversal=null;
 history.replaceState({...history.state,ppgwIndex:navigationIndex},'');
 const el=(tag,attrs={},children=[])=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='text')n.textContent=v;else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else n.setAttribute(k,v);}n.append(...children);return n;};
@@ -34,8 +31,6 @@ function passwordChangeNotice(){
   } catch {return '';}
 }
 function expired(){runtimePaused=true;clearTimeout(timer);monitor?.expire();if(document.getElementById('reauth-panel'))return;const status=document.getElementById('shell-status');if(status){const notice=passwordChangeNotice();if(notice){login(true,notice);return;}status.hidden=false;status.replaceChildren(document.createTextNode('登录已失效，任务与未保存的编辑仍保留。 '),button('重新登录',()=>login(true)));}}
-window.addEventListener('ppgw:unauthorized',expired);
-window.addEventListener('ppgw:login',()=>login(true));
 const systemTheme=matchMedia('(prefers-color-scheme: dark)');
 const themeChoices=[['system','系统','跟随系统','monitor'],['light','亮色','亮色','sun'],['dark','暗色','暗色','moon']];
 function selectedTheme(){const saved=localStorage.getItem('ppgw-theme');return ['system','light','dark'].includes(saved)?saved:'system';}
@@ -107,7 +102,7 @@ async function navigate(hash,replace=false){
   else history.pushState({...history.state,ppgwIndex:++navigationIndex},'',hash);
   show();scrollTo(0,0);return true;
 }
-async function show(){if(!authenticated)return;const next=currentHash(),migrated=['settings','subscriptions'].includes(next);
+async function show(){if(!authenticated)return;const next=currentHash(),management=['settings','subscriptions'].includes(next);
   if(/^#\/ppsub(?:\?|$)/.test(location.hash))history.replaceState({...history.state,ppgwIndex:navigationIndex},'',location.hash.replace('#/ppsub','#/subscriptions'));
   route=next;stableUrl=location.href;setNavigation(false);
   const name=routes.find(row=>row[0]===next)[1];
@@ -117,15 +112,13 @@ async function show(){if(!authenticated)return;const next=currentHash(),migrated
   if(overview&&next!=='overview'){overview.dispose();overview=null;overviewHost.remove();overviewHost=null;}
   if(proxies&&next!=='proxies'){proxies.dispose();proxies=null;proxyHost.remove();proxyHost=null;}
   if(rules&&next!=='rules'){rules.dispose();rules=null;rulesHost.remove();rulesHost=null;}
-  if(!migrated&&workspace){editor?.();editor=null;gateway?.();gateway=null;workspace.remove();workspace=null;}
+  if(!management&&workspace){gateway?.destroy();gateway=null;workspace.remove();workspace=null;}
   const turn=++routeSequence;let loadedRoute;
   const loading=document.getElementById('shell-loading');loading.hidden=false;loading.textContent='正在加载页面…';
-  const styles=migrated?['./gateway.css','./editor.css']:[monitorMount[next]?'./monitor.css':routeStyles[next]];
   try{
-    [loadedRoute]=await Promise.all([
-      loaders[next](),
-      ...styles.map(routeAssets.loadStylesheet),
-      migrated?routeAssets.loadGateway():null,
+    if(management)loadedRoute=await routeAssets.loadGateway();
+    else [loadedRoute]=await Promise.all([
+      loaders[next](),routeAssets.loadStylesheet(monitorMount[next]?'./monitor.css':routeStyles[next]),
     ]);
   }catch{
     if(turn===routeSequence&&authenticated){loading.replaceChildren(document.createTextNode('页面加载失败。 '),button('重试',()=>show()));}
@@ -133,8 +126,17 @@ async function show(){if(!authenticated)return;const next=currentHash(),migrated
   }
   if(turn!==routeSequence||!authenticated)return;
   loading.hidden=true;
-  const {mountEditor,mountOverview,mountProxies,mountRules,mountDiagnostics}=loadedRoute;
-  if(migrated){if(!workspace){workspace=el('div',{class:'ppgw-workspace page'});const settings=el('div',{class:'ppgw-gateway page'}),host=el('div',{class:'ppgw-subscription-editor',hidden:''});workspace.append(settings,host);document.getElementById('shell-content').append(workspace);gateway=window.ppgwGateway.mount(settings,{editorHost:host,createEditor:()=>{editor ||=mountEditor(host,{navigate});},confirmAction,showDialog,refreshRuntime:async isCurrent=>{if(isCurrent())await runtime();}});}workspace.hidden=false;gateway.refresh();}
+  const {mountGateway,mountOverview,mountProxies,mountRules,mountDiagnostics}=loadedRoute;
+  if(management){
+    if(!workspace){
+      workspace=el('div',{class:'ppgw-workspace page'});
+      const settings=el('div',{class:'ppgw-gateway page'}),editorHost=el('div',{class:'ppgw-subscription-editor',hidden:''});
+      workspace.append(settings,editorHost);document.getElementById('shell-content').append(workspace);
+      gateway=mountGateway(settings,{editorHost,navigate,confirmAction,showDialog,onUnauthorized:expired,requestLogin:()=>login(true),
+        refreshRuntime:async isCurrent=>{if(isCurrent())await runtime();}});
+    }
+    workspace.hidden=false;gateway.refresh();
+  }
   else if(next==='overview'){if(!overview){overviewHost=el('div');document.getElementById('shell-content').append(overviewHost);overview=mountOverview(overviewHost,{initialInfo:info,onUnauthorized:expired,onInfo:value=>{info=value;updateNav();}});}}
   else if(next==='proxies'){if(!proxies){proxyHost=el('div');document.getElementById('shell-content').append(proxyHost);proxies=mountProxies(proxyHost,{initialInfo:info,onUnauthorized:expired});}}
   else if(next==='rules'){if(!rules){rulesHost=el('div');document.getElementById('shell-content').append(rulesHost);rules=mountRules(rulesHost,{initialInfo:info,onUnauthorized:expired});}}

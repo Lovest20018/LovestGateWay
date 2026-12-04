@@ -8,11 +8,9 @@ const templateResponse = () => new Response(templateMarkup);
 
 function fixture(fetchAsset = templateResponse) {
   const core = {id:'ppgw-core-css', before:node => head.splice(head.indexOf(core), 0, node)};
-  const head = [core], body = [], window = {};
+  const head = [core], body = [];
   const document = {
-    head:{append:node => head.push(node)},
     body:{append:node => body.push(node)},
-    defaultView:window,
     getElementById:id => [...head,...body].find(node => node.id === id),
     createElement(tag) {
       const node = new EventTarget();
@@ -20,12 +18,8 @@ function fixture(fetchAsset = templateResponse) {
       return node;
     },
   };
-  const asset = name => head.find(node => (node.href || node.src)?.endsWith('/' + name));
-  function execute(name, global) {
-    window[global] = {mount(){}};
-    asset(name).dispatchEvent(new Event('load'));
-  }
-  return {loader:createRouteAssetLoader(document, fetchAsset), asset, head, body, core, execute};
+  const asset = name => head.find(node => node.href?.endsWith('/' + name));
+  return {loader:createRouteAssetLoader(document, fetchAsset), asset, head, body, core};
 }
 
 test('a shared route stylesheet loads once and is ready before the route can mount', async () => {
@@ -65,81 +59,88 @@ test('a failed stylesheet link is removed and the next visit can retry it', asyn
   assert.deepEqual(head, [link, core]);
 });
 
-test('the two management routes share an inert template and execute the scripts in order', async () => {
+test('management routes share one ESM load, two stylesheets and an inert template', async () => {
   const response = Promise.withResolvers(), requests = [];
-  const {loader, asset, head, body, execute} = fixture(url => {
+  const {loader, asset, head, body, core} = fixture(url => {
     requests.push(url);
     return response.promise;
   });
-  const settings = loader.loadGateway(), subscriptions = loader.loadGateway();
+  const settings = loader.loadGateway();
+  assert.equal(loader.loadGateway(), settings);
   let ready = false;
   settings.then(() => { ready = true; });
+  const module = await import('../src/gateway.js');
   await nextTurn();
   assert.match(requests[0], /gateway_view\.html$/);
   assert.equal(requests.length, 1);
-  assert.ok(asset('gateway.js'));
-  assert.equal(asset('ppsub_panel.js'), undefined);
-  execute('gateway.js', 'ppgwGateway');
-  await nextTurn();
-  execute('ppsub_panel.js', 'ppgwPpsub');
+  const gateway = asset('gateway.css'), editor = asset('editor.css');
+  assert.deepEqual(head, [gateway, editor, core]);
+  assert.equal(gateway.tag, 'link');
+  assert.equal(editor.tag, 'link');
+  gateway.dispatchEvent(new Event('load'));
+  editor.dispatchEvent(new Event('load'));
   await nextTurn();
   assert.equal(ready, false);
   assert.deepEqual(body, []);
 
   response.resolve(templateResponse());
-  await Promise.all([settings, subscriptions, loader.loadGateway()]);
+  assert.equal(await settings, module);
+  assert.equal(typeof module.mountGateway, 'function');
+  assert.equal(loader.loadGateway(), settings);
   assert.equal(ready, true);
   assert.equal(requests.length, 1);
-  assert.equal(head.filter(node => node.tag === 'script').length, 2);
+  assert.deepEqual(head, [gateway, editor, core]);
   assert.equal(body.length, 1);
   assert.equal(body[0].tag, 'template');
   assert.equal(body[0].id, 'ppgw-gateway-view');
   assert.equal(body[0].innerHTML, templateMarkup);
 });
 
-test('a failed template fetch retries without rerunning the registered scripts', async () => {
+test('a failed template fetch retries without reloading native modules or styles', async () => {
   let fetches = 0;
-  const {loader, body, asset, execute} = fixture(() => ++fetches === 1 ? new Response('', {status:503}) : templateResponse());
+  const response = Promise.withResolvers();
+  const {loader, body, asset} = fixture(() => ++fetches === 1 ? response.promise : templateResponse());
   const first = assert.rejects(loader.loadGateway(), /gateway_view\.html.*503/);
+  const module = await import('../src/gateway.js');
   await nextTurn();
-  execute('gateway.js', 'ppgwGateway');
-  await nextTurn();
-  const panel = asset('ppsub_panel.js');
-  execute('ppsub_panel.js', 'ppgwPpsub');
+  const gateway = asset('gateway.css'), editor = asset('editor.css');
+  gateway.dispatchEvent(new Event('load'));
+  response.resolve(new Response('', {status:503}));
   await first;
   assert.deepEqual(body, []);
 
-  await Promise.all([loader.loadGateway(), loader.loadGateway()]);
+  const retry = loader.loadGateway();
+  assert.equal(loader.loadGateway(), retry);
+  let ready = false;
+  retry.then(() => { ready = true; });
+  await nextTurn();
   assert.equal(fetches, 2);
   assert.equal(body.length, 1);
-  assert.equal(asset('ppsub_panel.js'), panel);
+  assert.equal(asset('gateway.css'), gateway);
+  assert.equal(asset('editor.css'), editor);
+  assert.equal(ready, false);
+  editor.dispatchEvent(new Event('load'));
+  assert.equal(await retry, module);
 });
 
-test('a failed script is retried in sequence and retains successfully loaded assets', async () => {
-  const {loader, asset, body, execute} = fixture();
-  const first = assert.rejects(loader.loadGateway(), /gateway\.js/);
+test('a failed management stylesheet retries while keeping the other assets', async () => {
+  const {loader, asset, body} = fixture();
+  const first = assert.rejects(loader.loadGateway(), /editor\.css/);
   await nextTurn();
-  const failed = asset('gateway.js');
+  const gateway = asset('gateway.css'), failed = asset('editor.css');
+  gateway.dispatchEvent(new Event('load'));
   failed.dispatchEvent(new Event('error'));
   await first;
-  assert.equal(asset('gateway.js'), undefined);
-  assert.equal(asset('ppsub_panel.js'), undefined);
-
-  const second = assert.rejects(loader.loadGateway(), /ppsub_panel\.js/);
-  await nextTurn();
-  const gateway = asset('gateway.js');
-  assert.notEqual(gateway, failed);
-  execute('gateway.js', 'ppgwGateway');
-  await nextTurn();
-  // A script that loads without publishing its mount hook is also a failure.
-  asset('ppsub_panel.js').dispatchEvent(new Event('load'));
-  await second;
-  assert.equal(asset('ppsub_panel.js'), undefined);
+  assert.equal(asset('editor.css'), undefined);
+  const [template] = body;
+  assert.ok(template);
 
   const success = loader.loadGateway();
   await nextTurn();
-  execute('ppsub_panel.js', 'ppgwPpsub');
+  const editor = asset('editor.css');
+  assert.notEqual(editor, failed);
+  editor.dispatchEvent(new Event('load'));
   await success;
-  assert.equal(asset('gateway.js'), gateway);
-  assert.equal(body.length, 1);
+  assert.equal(asset('gateway.css'), gateway);
+  assert.deepEqual(body, [template]);
 });

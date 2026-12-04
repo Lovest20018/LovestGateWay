@@ -37,6 +37,12 @@
 - 首屏入口直接引用 `core.css` 和壳模块。路由在样式就绪后挂载。设置和订阅共享按需加载的管理脚本和模板，加载失败可重试。59 项地区检测定义仍为 ESM，只在进入 `#/region` 时加载。
 - Debian CI 并行运行浏览器、API 与契约、Rust 三项验证。Playwright Chromium 按版本缓存，Cargo 下载和开发构建目录各自缓存。正式发布从干净的 Cargo 构建目录编译。打包任务在三项验证完成后使用已验证的 Rust 二进制，交付 `lovestgateway-debian-amd64`。
 
+## Phase 3 前端架构
+
+- `frontend/src/theme.css` 维护 Phase 2 的亮暗主题和公共样式，与壳样式及页面布局合成 `core.css`。上游目录仅用作三个共享字体和图标资源的来源。首屏入口保持一个 `core.css` 和一个壳模块。
+- 设置与订阅共用 `frontend/src/` 下的管理工作区。原生 ESM 与两个样式表、内容哈希模板并行加载，资源就绪后挂载。两个路由共享草稿和任务状态，模板失败可单独重试。旧 `/ui/gateway.html` 继续跳转。
+- `gateway.js` 管理设置、来源与任务，`gateway-copy.js` 提供字段说明和错误文案，`gateway-view.js` 渲染预览。`editor.js` 与 `ppsub-panel.js` 通过回调协调表单、设置草稿、锁和重新登录后的只读续查。
+
 ## 已有验证
 
 - v0.2.7 在隔离 Debian 环境验证了 `free` 和 `suburl` 的 TCP、UDP 长连接，覆盖手动清零、月度清零和清零后字节累计。浏览器回归覆盖 API 地址预览和设置回滚。正式包全量测试结果见对应的 Actions。
