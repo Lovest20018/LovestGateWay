@@ -14,6 +14,7 @@ pub mod geo;
 pub mod http;
 mod idle_gate;
 pub mod info;
+mod loopback;
 pub mod native;
 pub mod nodes;
 pub mod probe;

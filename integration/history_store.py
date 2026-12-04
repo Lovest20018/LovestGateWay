@@ -11,21 +11,31 @@ import time
 
 DATABASE = Path('/var/lib/paopaogw/history/observations.sqlite3')
 MAX_ROWS = 100000
+_EXPIRY_INTERVAL = 60
+_LOOKUP_BATCH_SIZE = 500
 
 
 def open_database(path=DATABASE, readonly=False):
     if readonly:
-        db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=3)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-        db = sqlite3.connect(path, timeout=3)
-        db.execute('PRAGMA journal_mode=DELETE')
+        return sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=3)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    db = sqlite3.connect(path, timeout=3)
+    try:
+        # SQLite derives the permissions of new WAL and shared-memory files from the database.
+        os.chmod(path, 0o640)
+        if db.execute('PRAGMA journal_mode=WAL').fetchone()[0] != 'wal':
+            raise sqlite3.OperationalError('Could not enable WAL for observation history')
+        db.execute('PRAGMA synchronous=NORMAL')
         db.execute('CREATE TABLE IF NOT EXISTS observations (boot TEXT NOT NULL, id TEXT NOT NULL, source TEXT NOT NULL, first_seen REAL NOT NULL, last_seen REAL NOT NULL, domain TEXT, client TEXT, value TEXT NOT NULL, PRIMARY KEY(boot,id,source))')
         db.execute('CREATE INDEX IF NOT EXISTS seen ON observations(last_seen)')
         db.execute('CREATE INDEX IF NOT EXISTS domain ON observations(domain)')
+        db.execute('CREATE INDEX IF NOT EXISTS client ON observations(client)')
+        db.execute('CREATE INDEX IF NOT EXISTS first_seen ON observations(first_seen)')
         db.execute('CREATE TABLE IF NOT EXISTS metric_minutes (at INTEGER PRIMARY KEY, samples INTEGER NOT NULL, seconds REAL NOT NULL, down REAL NOT NULL, up REAL NOT NULL, cpu REAL NOT NULL, cpu_n INTEGER NOT NULL, memory REAL NOT NULL, memory_n INTEGER NOT NULL, active REAL NOT NULL, active_n INTEGER NOT NULL, latency REAL NOT NULL, latency_n INTEGER NOT NULL, connected INTEGER NOT NULL, failed INTEGER NOT NULL, gaps INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS collector_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
-        os.chmod(path, 0o640)
+    except BaseException:
+        db.close()
+        raise
     return db
 
 
@@ -43,6 +53,11 @@ class HistoryWriter:
     """Reuse a connection; commit all successful sources in one sample together."""
     def __init__(self, path=DATABASE):
         self.db = open_database(path)
+        self._last_maintenance = None
+        self._last_store_at = None
+        self._retention_days = None
+        self._data_version = None
+        self._last_rowid = self._row_count = 0
 
     def __enter__(self):
         return self
@@ -64,40 +79,76 @@ class HistoryWriter:
 
     def store(self, boot, batches, retention_days=30, now=None, *, metrics=None, cursor=None):
         now = time.time() if now is None else now
-        values = []
+        values, completed = [], {}
         for source, rows in batches:
             for row in rows:
                 if not isinstance(row, dict) or not row.get('id'): continue
+                identifier = str(row['id'])
                 metadata = row.get('metadata')
                 if not isinstance(metadata, dict): metadata = {}
                 domain = row.get('domain') or metadata.get('host')
                 client = row.get('source_address') or metadata.get('sourceIP')
-                values.append((boot, str(row['id']), source, now, now, domain, client,
+                values.append((boot, identifier, source, now, now, domain, client,
                                json.dumps(row, ensure_ascii=False, separators=(',', ':'))))
+                if metrics is not None and source == 'sniffbox_lifecycle' and row.get('ended_at') is not None:
+                    completed.setdefault(identifier, row)
+        expire = (self._last_maintenance is None or now - self._last_maintenance >= _EXPIRY_INTERVAL
+                  or now < self._last_store_at or retention_days != self._retention_days)
         with self.db as db:
-            connected = failed = 0
-            if metrics is not None:
-                for source, rows in batches:
-                    if source != 'sniffbox_lifecycle': continue
-                    for row in rows:
-                        if not row.get('id') or row.get('ended_at') is None: continue
-                        known = db.execute('SELECT 1 FROM observations WHERE boot=? AND id=? AND source=?',
-                                           (boot, str(row['id']), source)).fetchone()
-                        if known: continue
-                        result = (row.get('decision') or {}).get('connect_result')
-                        connected += result == 'connected'
-                        failed += result == 'failed'
+            db.execute('BEGIN IMMEDIATE')
+            connected, failed = self._connection_results(db, boot, completed)
             db.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(boot,id,source) DO UPDATE SET last_seen=excluded.last_seen,domain=excluded.domain,client=excluded.client,value=excluded.value', values)
             if metrics is not None:
                 self._metrics(db, boot, metrics, now, connected, failed)
-                db.execute('DELETE FROM metric_minutes WHERE at < ?', (now - retention_days * 86400,))
             if cursor is not None:
                 db.execute("INSERT OR REPLACE INTO collector_state VALUES ('cursor',?)", (json.dumps({'boot': boot, 'after': cursor}),))
-            # Indexed expiry stays exact. Avoid the full offset eviction scan
-            # unless the hard capacity is actually exceeded.
-            db.execute('DELETE FROM observations WHERE last_seen < ?', (now - retention_days * 86400,))
-            if db.execute('SELECT COUNT(*) FROM observations').fetchone()[0] > MAX_ROWS:
-                db.execute('DELETE FROM observations WHERE rowid IN (SELECT rowid FROM observations ORDER BY last_seen DESC LIMIT -1 OFFSET ?)', (MAX_ROWS,))
+
+            version = db.execute('PRAGMA data_version').fetchone()[0]
+            rowid = db.execute('SELECT COALESCE(MAX(rowid), 0) FROM observations').fetchone()[0]
+            # New observations get consecutive rowids; conflict updates leave them alone.
+            # Recount on first use, after another writer commits, or at SQLite's rowid ceiling.
+            if version == self._data_version and self._last_rowid <= rowid < 2**63 - 1:
+                count = self._row_count + rowid - self._last_rowid
+            else:
+                count = db.execute('SELECT COUNT(*) FROM observations').fetchone()[0]
+
+            expired = 0
+            if expire:
+                cutoff = now - retention_days * 86400
+                expired = db.execute('DELETE FROM observations WHERE last_seen < ?', (cutoff,)).rowcount
+                if metrics is not None:
+                    db.execute('DELETE FROM metric_minutes WHERE at < ?', (cutoff,))
+            overflow = max(0, count - expired - MAX_ROWS)
+            if overflow:
+                db.execute('DELETE FROM observations WHERE rowid IN '
+                           '(SELECT rowid FROM observations ORDER BY last_seen, rowid LIMIT ?)', (overflow,))
+            if expired or overflow:
+                rowid = db.execute('SELECT COALESCE(MAX(rowid), 0) FROM observations').fetchone()[0]
+
+        self._data_version, self._last_rowid, self._row_count = version, rowid, count - expired - overflow
+        self._last_store_at, self._retention_days = now, retention_days
+        if expire:
+            self._last_maintenance = now
+        if metrics is not None and metrics.get('latency_checked'):
+            self._latency_minute = int(now // 60)
+
+    @staticmethod
+    def _connection_results(db, boot, completed):
+        ids = list(completed)
+        known = set()
+        for start in range(0, len(ids), _LOOKUP_BATCH_SIZE):
+            chunk = ids[start:start + _LOOKUP_BATCH_SIZE]
+            parameters = ','.join('?' for _ in chunk)
+            known.update(identifier for identifier, in db.execute(
+                "SELECT id FROM observations WHERE boot=? AND source='sniffbox_lifecycle' "
+                f'AND id IN ({parameters})', (boot, *chunk)))
+        connected = failed = 0
+        for identifier, row in completed.items():
+            if identifier in known: continue
+            result = (row.get('decision') or {}).get('connect_result')
+            connected += result == 'connected'
+            failed += result == 'failed'
+        return connected, failed
 
     def _metrics(self, db, boot, sample, now, connected, failed):
         def number(value): return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
@@ -127,7 +178,6 @@ class HistoryWriter:
         db.execute("INSERT OR REPLACE INTO collector_state VALUES ('sample',?)", (json.dumps({
             'boot': boot, 'at': now, 'down': down, 'up': up, 'outbound_uptime': uptime,
             'reset_generation': reset_generation}),))
-        if sample.get('latency_checked'): self._latency_minute = int(now // 60)
 
 
 def metrics_summary(path=DATABASE, now=None):
@@ -139,7 +189,11 @@ def metrics_summary(path=DATABASE, now=None):
              'download_bytes': 0, 'upload_bytes': 0, 'connected': 0, 'failed': 0, 'failure_percent': None}
     if not path.is_file(): return empty
     with connect(path, True) as db:
-        count, oldest, latest = db.execute('SELECT COUNT(*),MIN(first_seen),MAX(last_seen) FROM observations').fetchone()
+        db.execute('BEGIN')
+        # Separate the aggregates so SQLite can use the timestamp index endpoints.
+        count, oldest, latest = db.execute(
+            'SELECT (SELECT COUNT(*) FROM observations), (SELECT MIN(first_seen) FROM observations), '
+            '(SELECT MAX(last_seen) FROM observations)').fetchone()
         empty.update(connection_rows=count, oldest_record_at=oldest, latest_record_at=latest)
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if 'metric_minutes' not in tables: return empty

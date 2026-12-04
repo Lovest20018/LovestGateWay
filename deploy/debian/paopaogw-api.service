@@ -13,6 +13,8 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
+# Read-only SQLite connections may need to create WAL sidecars when the collector is stopped.
+ReadWritePaths=/var/lib/paopaogw/history
 ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

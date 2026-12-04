@@ -1,8 +1,8 @@
 # 项目状态与验收边界
 
-更新于 2026-11-21，对应 v0.2.7 源码。正式安装包见 [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)。
+已发布状态更新至 v0.2.12（2026-11-30）。Phase 1 P0 记录在其基础上开展的源码优化。正式安装包见 [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)。
 
-## 本轮已完成
+## 截至 v0.2.12 已完成
 
 | 范围 | 当前实现 |
 | --- | --- |
@@ -18,6 +18,19 @@
 | 侧栏与内容区 | 紧凑分组、收起记忆、单按钮外观切换；11 个分栏统一标题、工具栏、反馈和表格操作，手机布局及复杂编辑回归通过 |
 
 此前的服务端会话、Web 网关更新、受限静态策略热加载、节点选择保留和 FakeIP TCP DNS 也已实施。具体边界见[Web 使用说明](debian-web-settings.md)、[热加载说明](mihomo-reload-assessment.md)和[节点选择保留](node-selection-persistence.md)。
+
+- 改善规则和规则集校验定位，检测 Mihomo 子规则循环引用。静态策略热加载支持组改名后的选择和锁定继承，实时日志支持断线补读并提示缺口。 [v0.2.8](releases/0.2.8.md)
+- 订阅与策略编辑收口为原生 LovestSub，兼容旧文件导入。多订阅私有 DoH/DoT 按节点域名隔离，合并 `base.yaml` 的 DNS 与 `hosts`，并在展开别名时保留原有 TLS 身份。 [v0.2.9](releases/0.2.9.md)
+- 常规服务重启保留管理会话。显式停服、主机重启、退出和改密会撤销会话。仅改 LovestSub 更新计划可跳过核心重启，白名单内策略改动可热重载。代理页新增策略组与节点池分层视图。 [v0.2.10](releases/0.2.10.md)
+- 设备备注支持同一设备的多个 IPv4/IPv6 地址及管理员确认的同 LAN 接口 MAC 关联建议，连接、日志和客户端流量可按设备查询或归并。代理页和 LovestSub 分别展示策略组和节点组。 [v0.2.11](releases/0.2.11.md)
+- 来源地址快捷编辑直接聚焦备注，设备管理先展示列表，移除地址或删除备注前显示影响范围。 [v0.2.12](releases/0.2.12.md)
+- `sniffbox/Cargo.lock` 已随上游 `8a165c2` 评审同步注册表依赖版本，并将 `url` 和 `form_urlencoded` 更新至 2.5.9 和 1.2.3，修复 `RUSTSEC-2026-0592`。 [上游台账](../.github/upstream.json)
+
+## Phase 1 P0 源码优化
+
+- SQLite 写连接使用 WAL 和 `synchronous=NORMAL`。只读 API 保持 `mode=ro`，其 systemd 单元允许 SQLite 在历史目录创建 WAL 辅助文件。采集按批查询已知生命周期 ID，每批重复 ID 只统计一次。
+- 首次写入、距上次清理达到 60 秒、时钟回退或保留期变化时执行过期清理。容量始终限制为 10 万条，超限时按最近观测时间淘汰最旧的记录。常规写入用缓存行数和新增 rowid 核算容量，发现其他写连接提交时重算。客户端过滤及摘要首尾时间使用索引，精确总量仍需计数。
+- 设置和订阅共用 loopback 转发，服务不可用时分别返回 `Settings service is unavailable` 和 `Subscription service is unavailable`。
 
 ## 已有验证
 
@@ -43,7 +56,6 @@
 
 - **运行告警跟进**。节点拨号拒绝、超时和整组测速失败按时段、出站、目标核对。GeoIP 下载持续失败时检查现存数据能否加载。
 - **真实客户端业务验收**：从独立客户端验证 DNS、透明 TCP/UDP、订阅更新后的业务访问与实际代理出口。缺少公网 IPv6 条件时明确保留待测；UDP/443 回显不证明 QUIC 协议通过。
-- **上游依赖评审**：台账仍暂缓上游 `Cargo.lock` 更新，需单独评估兼容和安全影响，见[上游跟进](upstream-maintenance.md)。
 - **更深层性能优化**：连接聚合锁、TCP/UDP 参数和整体转发吞吐先按真实负载剖析决定，没有依据时不改变网络参数。
 
 自动测试方法见[测试与验收](testing.md)，本轮 UI 实施结果见[UI 优化结果](ui-optimization-plan.md)。

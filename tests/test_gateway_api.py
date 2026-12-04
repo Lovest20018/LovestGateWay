@@ -1,4 +1,5 @@
 import copy
+from functools import partial
 from http.client import HTTPConnection
 import importlib.util
 import json
@@ -13,6 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'integration'))
 import gateway_api as api
+import history_store as history
 
 IDENTITY = '00000000-0000-4000-8000-000000000001'
 BOOT = '00000000-0000-4000-8000-000000000002'
@@ -72,6 +74,16 @@ class InternalChannelAddressTests(unittest.TestCase):
 
 
 class ObserverStartupTests(unittest.TestCase):
+    def test_debian_observer_api_allows_wal_sidecars_in_history_directory(self):
+        units = ROOT / 'deploy/debian'
+        read_api = (units / 'paopaogw-api.service').read_text().splitlines()
+        writer = (units / 'paopaogw-observe.service').read_text().splitlines()
+        self.assertIn('ProtectSystem=strict', read_api)
+        for unit in (read_api, writer):
+            self.assertIn('User=paopaogw-api', unit)
+            self.assertEqual([line for line in unit if line.startswith('ReadWritePaths=')],
+                             ['ReadWritePaths=/var/lib/paopaogw/history'])
+
     def test_disabled_api_does_not_construct_a_listener(self):
         settings = api.Settings(IDENTITY, TOKEN)
         self.assertFalse(settings.enabled)
@@ -169,6 +181,21 @@ class ApiTests(unittest.TestCase):
         with patch('history_store.query', return_value={'items': []}) as mocked:
             self.request('/api/v1/history?domain=EXAMPLE.COM.&client=2001:db8::1&source=mihomo_snapshot')
             self.assertEqual(mocked.call_args.args, (100, None, 'example.com', '2001:db8::1', 'mihomo_snapshot'))
+
+    def test_history_query_reads_during_an_uncommitted_wal_write_and_after_close(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            target = '/api/v1/history?client=192.0.2.1'
+            rows = [{'id': 'one', 'source_address': '192.0.2.1'}]
+            with patch.object(history, 'query', partial(history.query, path=path)):
+                with history.HistoryWriter(path) as writer:
+                    writer.store(BOOT, [('sniffbox_lifecycle', rows)], now=100)
+                    with writer.db as pending:
+                        pending.execute("UPDATE observations SET client='192.0.2.2'")
+                        response = self.request(target)['data']
+                        self.assertEqual([item['id'] for item in response['items']], ['one'])
+                self.assertEqual(self.request(target)['data']['items'], [])
+                self.assertEqual(self.request('/api/v1/history?client=192.0.2.2')['data']['items'][0]['id'], 'one')
 
     def test_unknown_timestamp(self):
         for value in (None, float('nan'), time.time() + 100, True, 'today'):

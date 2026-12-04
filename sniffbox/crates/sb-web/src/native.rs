@@ -40,7 +40,7 @@ pub async fn handle(
                 respond::not_found(stream, ka).await?;
             } else {
                 let token = cfg.token.load_full();
-                crate::settings::handle(stream, req, token.as_str(), ka, body).await?;
+                crate::settings::handle(stream, req, token.as_str(), ka, body, crate::settings::PORT).await?;
             }
             Ok(ka)
         }
@@ -49,7 +49,7 @@ pub async fn handle(
                 respond::not_found(stream, ka).await?;
             } else {
                 let token = cfg.token.load_full();
-                crate::subscription::handle(stream, req, token.as_str(), ka, body).await?;
+                crate::subscription::handle(stream, req, token.as_str(), ka, body, crate::subscription::PORT).await?;
             }
             Ok(ka)
         }
@@ -240,7 +240,7 @@ async fn client_remarks(
     if req.method != "POST" {
         return respond::send(stream, 405, "Method Not Allowed", &[("Allow", "GET, POST")], b"", ka).await;
     }
-    if !crate::subscription::origin_allowed(req) {
+    if !crate::loopback::origin_allowed(req) {
         return reject_client_remarks_origin(stream, ka).await;
     }
     if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {

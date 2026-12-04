@@ -1,7 +1,9 @@
 //! Fixed authenticated routes for the independent Debian settings worker.
-use crate::{http, respond, subscription};
+use crate::{http, loopback, respond};
 use std::io;
 use tokio::net::TcpStream;
+
+pub(crate) const PORT: u16 = 8790;
 
 fn target(method: &str, path: &str) -> Option<String> {
     let fixed = match (method, path) {
@@ -36,9 +38,9 @@ fn target(method: &str, path: &str) -> Option<String> {
 }
 
 pub(crate) async fn handle(
-    stream: &mut TcpStream, req: &http::ReqHead, token: &str, ka: bool, body: &[u8],
+    stream: &mut TcpStream, req: &http::ReqHead, token: &str, ka: bool, body: &[u8], port: u16,
 ) -> io::Result<()> {
-    if !subscription::origin_allowed(req) {
+    if !loopback::origin_allowed(req) {
         return respond::send(stream, 403, "Forbidden",
             &[("Content-Type", "application/json"), ("Cache-Control", "no-store")],
             br#"{"error":"ORIGIN_REJECTED"}"#, ka).await;
@@ -46,23 +48,38 @@ pub(crate) async fn handle(
     let Some(path) = target(&req.method, &req.path) else {
         return respond::send(stream, 405, "Method Not Allowed", &[], b"", ka).await;
     };
-    subscription::forward(stream, &req.method, &path, token, ka, body, 8790).await
+    let backend = loopback::Backend { port, unavailable_body: br#"{"error":"Settings service is unavailable"}"# };
+    backend.forward(stream, &req.method, &path, token, ka, body).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn unavailable_settings_service_returns_settings_error() {
+        let upstream = loopback::tests::unavailable_socket();
+        let port = upstream.local_addr().unwrap().port();
+        let (mut server, mut client) = loopback::tests::connected_pair().await;
+        let request = http::parse_request(b"GET /sniffbox/settings/status HTTP/1.1\r\nHost: gateway.test\r\n\r\n").unwrap();
+        let mut response = Vec::new();
+        let (sent, received) = tokio::join!(
+            async move { handle(&mut server, &request, "synthetic-token", false, b"", port).await },
+            client.read_to_end(&mut response),
+        );
+        sent.unwrap();
+        received.unwrap();
+        let body_start = response.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap() + 4;
+        assert!(response.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n"));
+        assert_eq!(&response[body_start..], br#"{"error":"Settings service is unavailable"}"#);
+    }
+
     #[tokio::test]
     async fn foreign_origin_is_rejected_before_forwarding() {
-        use tokio::io::AsyncReadExt;
-        use tokio::net::TcpListener;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let (accepted, client) = tokio::join!(listener.accept(), TcpStream::connect(address));
-        let (mut server, _) = accepted.unwrap();
-        let mut client = client.unwrap();
+        let (mut server, mut client) = loopback::tests::connected_pair().await;
         let request = http::parse_request(b"POST /sniffbox/settings/recheck HTTP/1.1\r\nHost: gateway.test\r\nOrigin: https://foreign.invalid\r\n\r\n").unwrap();
-        let task = tokio::spawn(async move { handle(&mut server, &request, "synthetic-token", false, b"{}").await.unwrap(); });
+        let task = tokio::spawn(async move { handle(&mut server, &request, "synthetic-token", false, b"{}", PORT).await.unwrap(); });
         let mut response = Vec::new();
         client.read_to_end(&mut response).await.unwrap();
         task.await.unwrap();

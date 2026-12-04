@@ -1,26 +1,9 @@
 //! Fixed loopback bridge for the Debian administrator UI, after native bearer/ACL checks.
-use crate::{http, respond};
+use crate::{http, loopback, respond};
 use std::io;
-use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-pub(crate) const MAX_BODY: usize = 1_100_000;
-const MAX_RESPONSE: usize = 2 * 1024 * 1024;
-
-pub(crate) fn origin_allowed(req: &http::ReqHead) -> bool {
-    if req.method != "POST" { return true; }
-    let origins: Vec<_> = req.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("origin")).collect();
-    // Bearer-authenticated command-line clients do not send Origin. Browsers
-    // that do send it must match the public authority before loopback rewrite.
-    if origins.is_empty() { return true; }
-    let hosts: Vec<_> = req.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("host")).collect();
-    if origins.len() != 1 || hosts.len() != 1 { return false; }
-    let (Ok(origin), Ok(host)) = (std::str::from_utf8(&origins[0].1), std::str::from_utf8(&hosts[0].1)) else {
-        return false;
-    };
-    origin.eq_ignore_ascii_case(&format!("http://{host}")) || origin.eq_ignore_ascii_case(&format!("https://{host}"))
-}
+pub(crate) const PORT: u16 = 8789;
 
 fn target(method: &str, path: &str) -> Option<&'static str> {
     match (method, path) {
@@ -37,30 +20,15 @@ fn target(method: &str, path: &str) -> Option<&'static str> {
     }
 }
 
-async fn request(method: &str, target: &str, token: &str, body: &[u8], port: u16) -> io::Result<Vec<u8>> {
-    let mut upstream = TcpStream::connect(("127.0.0.1", port)).await?;
-    let head = format!(
-        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    upstream.write_all(head.as_bytes()).await?;
-    upstream.write_all(body).await?;
-    let mut raw = Vec::new();
-    upstream.take((MAX_RESPONSE + 1) as u64).read_to_end(&mut raw).await?;
-    if raw.len() > MAX_RESPONSE {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "admin response too large"));
-    }
-    Ok(raw)
-}
-
 pub(crate) async fn handle(
     stream: &mut TcpStream,
     req: &http::ReqHead,
     token: &str,
     ka: bool,
     body: &[u8],
+    port: u16,
 ) -> io::Result<()> {
-    if !origin_allowed(req) {
+    if !loopback::origin_allowed(req) {
         return respond::send(stream, 403, "Forbidden",
             &[("Content-Type", "application/json"), ("Cache-Control", "no-store")],
             br#"{"error":"ORIGIN_REJECTED"}"#, ka).await;
@@ -68,36 +36,33 @@ pub(crate) async fn handle(
     let Some(path) = target(&req.method, &req.path) else {
         return respond::send(stream, 405, "Method Not Allowed", &[], b"", ka).await;
     };
-    forward(stream, &req.method, path, token, ka, body, 8789).await
-}
-
-pub(crate) async fn forward(
-    stream: &mut TcpStream, method: &str, path: &str, token: &str,
-    ka: bool, body: &[u8], port: u16,
-) -> io::Result<()> {
-    let result = tokio::time::timeout(Duration::from_secs(12), request(method, path, token, body, port)).await;
-    if let Ok(Ok(raw)) = result {
-        if let Some(end) = raw.windows(4).position(|v| v == b"\r\n\r\n").map(|v| v + 4) {
-            if let Ok(head) = http::parse_response(&raw[..end]) {
-                let body = &raw[end..];
-                if matches!(head.framing(false), Ok(http::Framing::Length(n)) if n == body.len() as u64)
-                    && serde_json::from_slice::<serde_json::Value>(body).is_ok()
-                {
-                    return respond::send(stream, head.status, &head.reason,
-                        &[("Content-Type", "application/json; charset=utf-8"), ("Cache-Control", "no-store")],
-                        body, ka).await;
-                }
-            }
-        }
-    }
-    respond::send(stream, 503, "Service Unavailable",
-        &[("Content-Type", "application/json"), ("Cache-Control", "no-store")],
-        br#"{"error":"Subscription service is unavailable"}"#, ka).await
+    let backend = loopback::Backend { port, unavailable_body: br#"{"error":"Subscription service is unavailable"}"# };
+    backend.forward(stream, &req.method, path, token, ka, body).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loopback::origin_allowed;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn unavailable_subscription_service_returns_subscription_error() {
+        let upstream = loopback::tests::unavailable_socket();
+        let port = upstream.local_addr().unwrap().port();
+        let (mut server, mut client) = loopback::tests::connected_pair().await;
+        let request = http::parse_request(b"GET /sniffbox/subscription/status HTTP/1.1\r\nHost: gateway.test\r\n\r\n").unwrap();
+        let mut response = Vec::new();
+        let (sent, received) = tokio::join!(
+            async move { handle(&mut server, &request, "synthetic-token", false, b"", port).await },
+            client.read_to_end(&mut response),
+        );
+        sent.unwrap();
+        received.unwrap();
+        let body_start = response.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap() + 4;
+        assert!(response.starts_with(b"HTTP/1.1 503 Service Unavailable\r\n"));
+        assert_eq!(&response[body_start..], br#"{"error":"Subscription service is unavailable"}"#);
+    }
 
     #[test]
     fn browser_post_origin_is_checked_before_loopback_rewrite() {

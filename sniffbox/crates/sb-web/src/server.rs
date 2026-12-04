@@ -223,7 +223,7 @@ async fn handle_conn(
             continue;
         }
         // Give the remarks POST its origin error before cookie gating discards cross-origin sessions.
-        if req.path_only() == crate::client_remarks::PATH && !crate::subscription::origin_allowed(&req) {
+        if req.path_only() == crate::client_remarks::PATH && !crate::loopback::origin_allowed(&req) {
             native::reject_client_remarks_origin(&mut stream, false).await?;
             return Ok(());
         }
@@ -420,8 +420,8 @@ async fn handle_conn(
             router::Route::Native => {
                 let max_body = match req.path_only() {
                     crate::client_remarks::PATH => crate::client_remarks::MAX_BODY,
-                    "/sniffbox/subscription/apply" => crate::subscription::MAX_BODY,
-                    path if path.starts_with("/sniffbox/settings/") => crate::subscription::MAX_BODY,
+                    "/sniffbox/subscription/apply" => crate::loopback::MAX_BODY,
+                    path if path.starts_with("/sniffbox/settings/") => crate::loopback::MAX_BODY,
                     _ => MAX_NATIVE_BODY,
                 };
                 let (body, leftover) = match http::read_body_bounded(

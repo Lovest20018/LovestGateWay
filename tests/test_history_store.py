@@ -1,6 +1,10 @@
+from contextlib import closing
+import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integration'))
@@ -8,6 +12,92 @@ import history_store as history
 
 
 class HistoryTests(unittest.TestCase):
+    def test_writer_enables_wal_and_normal_sync_on_legacy_history(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            history.store('boot', 'mihomo_snapshot', [{'id': 'legacy'}], path, now=100)
+            with history.connect(path, True) as db:
+                self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+            # Model an existing installation with no indexes for the new lookups.
+            with closing(history.sqlite3.connect(path)) as legacy:
+                self.assertEqual(legacy.execute('PRAGMA journal_mode=DELETE').fetchone()[0], 'delete')
+                legacy.execute('DROP INDEX client')
+                legacy.execute('DROP INDEX first_seen')
+            self.assertEqual(history.metrics_summary(path)['oldest_record_at'], 100)
+
+            with history.HistoryWriter(path) as writer:
+                self.assertEqual(writer.db.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+                self.assertEqual(writer.db.execute('PRAGMA synchronous').fetchone()[0], 1)
+                if os.name == 'posix':
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+                    for suffix in ('-wal', '-shm'):
+                        sidecar = path.with_name(path.name + suffix)
+                        self.assertEqual(stat.S_IMODE(sidecar.stat().st_mode), 0o640)
+                self.assertEqual(history.query(path=path)['items'][0]['id'], 'legacy')
+                indexes = {row[1] for row in writer.db.execute('PRAGMA index_list(observations)')}
+                self.assertTrue({'client', 'first_seen'} <= indexes)
+
+    def test_lifecycle_results_are_deduplicated_in_chunks_by_boot_source_and_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            rows = [{'id': number, 'ended_at': 1, 'decision': {'connect_result': 'connected'}}
+                    for number in range(1, 1002)]
+            source = 'sniffbox_lifecycle'
+            with history.HistoryWriter(path) as writer:
+                writer.store('older-boot', [(source, [rows[0]])], now=600)
+                writer.store('boot', [(source, [rows[499], rows[-1]]), ('mihomo_snapshot', [rows[0]])], now=600)
+                writer.db.setlimit(history.sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+                sql = []
+                writer.db.set_trace_callback(sql.append)
+                duplicate = {'id': '1', 'ended_at': 1, 'decision': {'connect_result': 'failed'}}
+                # Repeat an ID in a later batch, following both an open record and a completed one.
+                writer.store('boot', [(source, [{'id': 1}]), (source, iter(rows)), (source, [duplicate])],
+                             now=601, metrics={})
+                lookups = [stmt for stmt in sql if stmt.startswith('SELECT id FROM observations')]
+                self.assertEqual(len(lookups), 3)
+                writer.store('boot', [(source, rows)], now=602, metrics={})
+            result = history.metrics_summary(path, now=602)
+            self.assertEqual((result['connection_rows'], result['connected'], result['failed']), (1003, 999, 0))
+
+    def test_client_filter_keeps_pagination_and_uses_its_index(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            client = '2001:db8::1'
+            with history.HistoryWriter(path) as writer:
+                writer.store('boot', [('sniffbox_lifecycle', [{'id': 'native', 'source_address': client}]),
+                                      ('mihomo_snapshot', [{'id': 'snapshot', 'metadata': {'sourceIP': client}},
+                                                           {'id': 'other', 'source_address': '192.0.2.1'}])], now=100)
+                plan = writer.db.execute('EXPLAIN QUERY PLAN SELECT rowid, value FROM observations '
+                                         'WHERE client=? ORDER BY rowid DESC LIMIT 2', (client,)).fetchall()
+                self.assertTrue(any('USING INDEX client' in step[-1] for step in plan), plan)
+            first = history.query(limit=1, client=client, path=path)
+            self.assertEqual([row['id'] for row in first['items']], ['snapshot'])
+            self.assertIsNotNone(first['next_before'])
+            second = history.query(limit=1, client=client, before=first['next_before'], path=path)
+            self.assertEqual([row['id'] for row in second['items']], ['native'])
+            self.assertIsNone(second['next_before'])
+
+    def test_wal_read_snapshot_and_summary_can_overlap_a_writer_commit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            layout = SimpleNamespace(path=lambda name: root / name)
+            path = layout.path('var/lib/paopaogw/history/observations.sqlite3')
+            now = 90000
+            with history.HistoryWriter(path) as writer:
+                writer.store('boot', [('sniffbox_lifecycle', [{'id': 'one'}])], now=now, metrics={})
+                summary = history.HistorySummary(layout)
+                with history.connect(path, True) as reader, patch.object(history.time, 'time', return_value=now + 1):
+                    reader.execute('BEGIN')
+                    self.assertEqual(reader.execute('SELECT id FROM observations').fetchall(), [('one',)])
+                    self.assertEqual(summary.read()['connection_rows'], 1)
+                    writer.store('boot', [('sniffbox_lifecycle', [{'id': 'two'}])], now=now + 1, metrics={})
+                    self.assertEqual(reader.execute('SELECT id FROM observations').fetchall(), [('one',)])
+                    summary.invalidate()
+                    fresh = summary.read()
+                    self.assertEqual(fresh['status'], 'available')
+                    self.assertEqual(fresh['connection_rows'], 2)
+                    self.assertEqual((fresh['oldest_record_at'], fresh['latest_record_at']), (now, now + 1))
+
     def test_reset_generation_breaks_the_delta_even_if_new_totals_are_higher(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'metrics.sqlite3'
@@ -84,6 +174,9 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(len(history.metrics_summary(path, now=901)['points']), 2)
                 writer.store('boot', [], retention_days=1, now=100000, metrics={})
             self.assertEqual(len(history.metrics_summary(path, now=100000)['points']), 1)
+            history.store('boot', 'mihomo_snapshot', [], path, retention_days=1, now=200000)
+            with history.connect(path, True) as db:
+                self.assertEqual(db.execute('SELECT at FROM metric_minutes').fetchall(), [(99960,)])
 
     def test_readonly_paths_escape_uri_characters(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -123,17 +216,79 @@ class HistoryTests(unittest.TestCase):
                 self.assertEqual(len(rows), 2)
                 item = next(row for row in rows if row['source'] == 'mihomo_snapshot')
                 self.assertEqual((item['first_seen_at'], item['last_seen_at'], item['record']['download']), (100, 101, 20))
+
+    def test_expiry_waits_up_to_one_minute_without_counting_the_table_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            with history.HistoryWriter(path) as writer:
+                sql = []
+                writer.db.set_trace_callback(sql.append)
+                writer.store('boot', [('mihomo_snapshot', [{'id': 'old'}])], retention_days=1, now=120, metrics={})
+                self.assertEqual(sql.count('SELECT COUNT(*) FROM observations'), 1)
+                # At the retention boundary both records still exist.
+                writer.store('boot', [], retention_days=1, now=86520, metrics={})
+                sql.clear()
+                writer.store('boot', [], retention_days=1, now=86579, metrics={})
+                self.assertFalse(any(stmt.startswith(('DELETE ', 'SELECT COUNT(')) for stmt in sql), sql)
+                self.assertEqual(writer.db.execute('SELECT id FROM observations').fetchall(), [('old',)])
+                self.assertEqual(writer.db.execute('SELECT at FROM metric_minutes WHERE at=120').fetchall(), [(120,)])
+
+                sql.clear()
+                writer.store('boot', [], retention_days=1, now=86580, metrics={})
+                self.assertEqual(sum(stmt.startswith('DELETE ') for stmt in sql), 2)
+                self.assertNotIn('SELECT COUNT(*) FROM observations', sql)
+                self.assertEqual(writer.db.execute('SELECT id FROM observations').fetchall(), [])
+                self.assertEqual(writer.db.execute('SELECT at FROM metric_minutes WHERE at=120').fetchall(), [])
+
+    def test_expiry_runs_immediately_after_retention_change_or_clock_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            with history.HistoryWriter(path) as writer:
+                writer.store('boot', [('mihomo_snapshot', [{'id': 'old'}])], retention_days=2, now=120, metrics={})
+                writer.store('boot', [], retention_days=2, now=90000, metrics={})
+                writer.store('boot', [], retention_days=1, now=90001, metrics={})
+                self.assertEqual(history.query(path=path)['items'], [])
+                self.assertEqual(writer.db.execute('SELECT at FROM metric_minutes WHERE at=120').fetchall(), [])
+                writer.store('boot', [], retention_days=1, now=90010, metrics={})
+                sql = []
+                writer.db.set_trace_callback(sql.append)
+                writer.store('boot', [], retention_days=1, now=90009, metrics={})
+                self.assertEqual(sum(stmt.startswith('DELETE ') for stmt in sql), 2)
+
+    def test_capacity_recounts_after_another_writer_commits(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(history, 'MAX_ROWS', 3):
+            path = Path(temporary) / 'events.sqlite3'
+            with history.HistoryWriter(path) as writer:
+                writer.store('boot', [('mihomo_snapshot', [{'id': 'first'}])], now=100)
+                history.store('boot', 'mihomo_snapshot', [{'id': 'second'}, {'id': 'third'}, {'id': 'fourth'}], path, now=101)
+                sql = []
+                writer.db.set_trace_callback(sql.append)
+                writer.store('boot', [('mihomo_snapshot', [{'id': 'fifth'}])], now=102)
+                self.assertEqual(sql.count('SELECT COUNT(*) FROM observations'), 1)
+                self.assertEqual([row['id'] for row in history.query(path=path)['items']], ['fifth', 'fourth', 'third'])
+
+    def test_one_shot_store_enforces_the_default_capacity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            rows = ({'id': str(number)} for number in range(100001))
+            history.store('boot', 'mihomo_snapshot', rows, path, now=100)
             with history.connect(path, True) as db:
-                self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0], 'delete')
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM observations').fetchone()[0], 100000)
+                self.assertIsNone(db.execute("SELECT 1 FROM observations WHERE id='0'").fetchone())
+                self.assertEqual(db.execute('SELECT id FROM observations ORDER BY rowid DESC LIMIT 1').fetchone(), ('100000',))
 
     def test_capacity_expiry_and_preparation_failure_remain_atomic(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(history, 'MAX_ROWS', 3):
             path = Path(temporary) / 'events.sqlite3'
             with history.HistoryWriter(path) as writer:
                 writer.store('boot', [('mihomo_snapshot', [{'id': str(i)} for i in range(3)])], now=100)
+                sql = []
+                writer.db.set_trace_callback(sql.append)
+                writer.store('boot', [('mihomo_snapshot', [{'id': '2'}])], now=101)
+                self.assertFalse(any(stmt.startswith(('DELETE ', 'SELECT COUNT(')) for stmt in sql), sql)
                 writer.store('boot', [('mihomo_snapshot', [{'id': 'new'}])], now=101)
-                self.assertEqual(len(history.query(path=path)['items']), 3)
-                self.assertIn('new', [row['id'] for row in history.query(path=path)['items']])
+                self.assertNotIn('SELECT COUNT(*) FROM observations', sql)
+                self.assertEqual([row['id'] for row in history.query(path=path)['items']], ['new', '2', '1'])
                 before = history.query(path=path)
                 with self.assertRaises(TypeError):
                     writer.store('boot', [('sniffbox_lifecycle', [{'id': 'good'}]), ('mihomo_snapshot', [{'id': 'bad', 'invalid': object()}])], now=102)
