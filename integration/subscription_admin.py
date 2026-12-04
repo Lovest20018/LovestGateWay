@@ -262,11 +262,11 @@ class Admin:
             with self.lock: self.operation.update(status='failed', recovery='check_required',
                 message='恢复原始策略未完成；已尝试还原保存文件，运行结果尚未确认，请检查系统服务。')
 
-    def node_cache(self):
+    def node_cache(self, raw=None):
         try:
             from manage_subscription_schedule import provider_status
             layout = management_layout()
-            values = parse_assignments(CONFIG.read_bytes())
+            values = parse_assignments(CONFIG.read_bytes() if raw is None else raw)
             if not native_ppsub_source(values): return {'subscriptions': []}
             settings = {'ini': {'subtime': values.get('subtime', '1d'), 'subcron': values.get('subcron', '')}}
             return {'subscriptions': provider_status(layout, settings)}
@@ -388,7 +388,7 @@ class Admin:
                 notice = '当前使用完整 Clash 配置，本版本不再支持在线编辑完整 Clash YAML；请先在“配置来源”切换到 LovestSub。'
             else:
                 notice = '当前不是 LovestSub 模式，请先在“配置来源”切换到 LovestSub。'
-        return {'config': data, 'source': source, 'notice': notice, 'node_cache': self.node_cache(),
+        return {'config': data, 'source': source, 'notice': notice, 'node_cache': self.node_cache(raw),
                 'base_revision': revision(raw), 'edit_kind': 'ppsub', 'write_allowed': source != 'empty',
                 'settings_revision': full_revision, 'source_details': details}
 
@@ -405,7 +405,7 @@ class Admin:
             operation = dict(self.operation) if self.operation else None
         return {'base_revision': revision(raw), 'saved_mode': values.get('mode') or 'unknown',
                 'running_mode': running_mode, 'ready': ready,
-                'mihomo_installed': (CODE / 'bin/clash').is_file(), 'operation': operation, 'node_cache': self.node_cache(),
+                'mihomo_installed': (CODE / 'bin/clash').is_file(), 'operation': operation, 'node_cache': self.node_cache(raw),
                 'ppsub_write_allowed': ready and native_ppsub_source(values),
                 'edit_kind': 'ppsub'}
 

@@ -78,11 +78,15 @@ class ObserverStartupTests(unittest.TestCase):
         units = ROOT / 'deploy/debian'
         read_api = (units / 'paopaogw-api.service').read_text().splitlines()
         writer = (units / 'paopaogw-observe.service').read_text().splitlines()
+        core = (units / 'paopaogw.service').read_text().splitlines()
         self.assertIn('ProtectSystem=strict', read_api)
         for unit in (read_api, writer):
             self.assertIn('User=paopaogw-api', unit)
             self.assertEqual([line for line in unit if line.startswith('ReadWritePaths=')],
                              ['ReadWritePaths=/var/lib/paopaogw/history'])
+        for unit in (read_api, writer, core):
+            self.assertIn('Group=paopaogw-api', unit)
+            self.assertEqual([line for line in unit if line.startswith('UMask=')], ['UMask=0027'])
 
     def test_disabled_api_does_not_construct_a_listener(self):
         settings = api.Settings(IDENTITY, TOKEN)

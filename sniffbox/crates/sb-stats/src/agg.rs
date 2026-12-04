@@ -108,8 +108,10 @@ impl AggTable {
         row.dports.insert(rec.dst.1);
         row.sniffs.insert(sniff);
         row.inbounds.insert(inbound);
-        if let Some(h) = head {
-            row.head = Some(h);
+        if let Some(head) = head {
+            let previous = row.head.replace(head);
+            drop(rows);
+            drop(previous);
         }
     }
 
@@ -175,11 +177,16 @@ fn prune_rows(rows: &mut HashMap<AggKey, AggRow>, window: Duration, max_rows: us
     let window_ms = window.as_millis() as u64;
     rows.retain(|_, r| now.saturating_sub(r.last_ms) < window_ms);
     if rows.len() > max_rows {
-        let mut by_recency: Vec<(AggKey, u64)> =
-            rows.iter().map(|(k, r)| (k.clone(), r.last_ms)).collect();
-        by_recency.sort_unstable_by_key(|x| std::cmp::Reverse(x.1));
-        for (k, _) in by_recency.into_iter().skip(max_rows) {
-            rows.remove(&k);
+        let removed: Vec<AggKey> = {
+            let mut by_recency: Vec<_> = rows.iter().map(|(key, row)| (key, row.last_ms)).collect();
+            by_recency.select_nth_unstable_by_key(max_rows, |entry| std::cmp::Reverse(entry.1));
+            by_recency[max_rows..]
+                .iter()
+                .map(|&(key, _)| key.clone())
+                .collect()
+        };
+        for key in removed {
+            rows.remove(&key);
         }
     }
 }
@@ -515,13 +522,24 @@ mod tests {
     #[test]
     fn max_rows_caps_by_recency() {
         let t = AggTable::new(Duration::from_secs(3600));
-        for i in 0..5u16 {
+        let now = now_epoch_ms();
+        for i in 0..5u64 {
             let dom = format!("ex{i}.com");
             let r = rec("10.0.0.1", 443, Some(dom.as_str()));
             t.fold(&r, 10, 0);
+            t.lock().values.get_mut(&AggKey::of(&r)).unwrap().last_ms = now.saturating_sub(5 - i);
         }
+        t.rebuild(5);
+        assert_eq!(parse(&t).len(), 5);
         t.rebuild(3);
-        assert_eq!(parse(&t).len(), 3);
+        let snapshot = parse(&t);
+        assert_eq!(snapshot.len(), 3);
+        assert_eq!(snapshot[0]["domain"], "ex4.com");
+        assert_eq!(snapshot[1]["domain"], "ex3.com");
+        assert_eq!(snapshot[2]["domain"], "ex2.com");
+        t.rebuild(0);
+        assert!(t.is_empty());
+        assert!(parse(&t).is_empty());
     }
 
     #[test]
@@ -543,6 +561,9 @@ mod tests {
             SniffedProto::RealIp,
             None,
         ));
+        t.fold(&b, 10, 0);
+        t.rebuild(5000);
+        assert_eq!(parse(&t)[0]["head"], "aabb");
         b.set_head(&[0xcc, 0xdd]);
         t.fold(&b, 10, 0);
         t.rebuild(5000);

@@ -1,9 +1,10 @@
 from pathlib import Path
 import datetime
+import os
 import tempfile
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integration'))
 import observe
@@ -27,6 +28,66 @@ class Core:
             return {'connections': self.rows}
         if path == '/rules': return {'rules': []}
         raise AssertionError(path)
+
+
+class MaintenanceConfigTests(unittest.TestCase):
+    def test_reads_and_decodes_once_then_refreshes_on_edit_and_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'maintenance.json'
+            path.write_bytes(b'{"history_retention_days":30}')
+            source = Mock(wraps=path)
+            config = observe.MaintenanceConfig(source)
+            with patch.object(observe.json, 'loads', wraps=observe.json.loads) as decode:
+                self.assertEqual(config.read(), {'history_retention_days': 30})
+                self.assertEqual(config.read(), {'history_retention_days': 30})
+                source.stat.assert_has_calls([call(), call()])
+                source.read_bytes.assert_called_once_with()
+                decode.assert_called_once()
+
+                original = path.stat()
+                path.write_bytes(b'{"history_retention_days":31}')
+                os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns + 2_000_000_000))
+                self.assertEqual(config.read(), {'history_retention_days': 31})
+
+                original = path.stat()
+                replacement = path.with_suffix('.new')
+                replacement.write_bytes(b'{"history_retention_days":32}')
+                os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+                replacement.replace(path)
+                current = path.stat()
+                self.assertEqual((current.st_mtime_ns, current.st_size), (original.st_mtime_ns, original.st_size))
+                self.assertEqual(config.read(), {'history_retention_days': 32})
+                self.assertEqual(source.read_bytes.call_count, 3)
+                self.assertEqual(decode.call_count, 3)
+
+    def test_damaged_json_is_only_read_and_decoded_once_until_it_changes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'maintenance.json'
+            path.write_bytes(b'{')
+            source = Mock(wraps=path)
+            config = observe.MaintenanceConfig(source)
+            with patch.object(observe.json, 'loads', wraps=observe.json.loads) as decode:
+                for _ in range(2):
+                    with self.assertRaises(ValueError):
+                        config.read()
+                source.read_bytes.assert_called_once_with()
+                decode.assert_called_once()
+                path.write_bytes(b'{"history_enabled":false}')
+                self.assertEqual(config.read(), {'history_enabled': False})
+                self.assertEqual(source.read_bytes.call_count, 2)
+                self.assertEqual(decode.call_count, 2)
+
+    def test_read_error_retries_even_when_metadata_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'maintenance.json'
+            path.write_bytes(b'{}')
+            source = Mock(wraps=path)
+            source.read_bytes.side_effect = [PermissionError, b'{}']
+            config = observe.MaintenanceConfig(source)
+            with self.assertRaises(PermissionError):
+                config.read()
+            self.assertEqual(config.read(), {})
+            self.assertEqual(source.read_bytes.call_count, 2)
 
 
 class ObserveTests(unittest.TestCase):
@@ -165,9 +226,54 @@ class ObserveTests(unittest.TestCase):
         class StopLoop(Exception): pass
         core, writer = Core(), Mock()
         core.boot = 'other-boot'
-        def config(path):
-            return b'{"enabled":true}' if path.name == 'api.json' else b'{"history_enabled":true}'
-        with patch.object(observe.Path, 'read_bytes', config), patch.object(observe, 'CoreClient', return_value=core), patch.object(observe, 'HistoryWriter', return_value=writer), patch.object(observe, 'ErrorReporter', return_value=Mock()), patch.object(observe.time, 'sleep', side_effect=StopLoop) as sleep:
-            with self.assertRaises(StopLoop): observe.main()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'api.json').write_bytes(b'{"enabled":true}')
+            (root / 'maintenance.json').write_bytes(b'{"history_enabled":true}')
+            with patch.object(observe, 'Path', side_effect=lambda name: root / Path(name).name), \
+                    patch.object(observe, 'CoreClient', return_value=core), \
+                    patch.object(observe, 'HistoryWriter', return_value=writer), \
+                    patch.object(observe, 'ErrorReporter', return_value=Mock()), \
+                    patch.object(observe.time, 'sleep', side_effect=StopLoop) as sleep:
+                with self.assertRaises(StopLoop): observe.main()
         sleep.assert_called_once_with(1)
         writer.store.assert_not_called()
+
+    def test_missing_or_invalid_config_stops_sampling_until_repaired(self):
+        class StopLoop(Exception): pass
+
+        for invalid in (None, b'{', b'[]'):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / 'api.json').write_bytes(b'{"enabled":true}')
+                path = root / 'maintenance.json'
+                path.write_bytes(b'{"history_enabled":true}')
+                client, report = Mock(), Mock()
+                old_writer, new_writer = Mock(), Mock()
+
+                def next_tick(_delay):
+                    if sleep.call_count == 1:
+                        if invalid is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(invalid)
+                    elif sleep.call_count == 2:
+                        old_writer.close.assert_called_once_with()
+                    elif sleep.call_count == 3:
+                        path.write_bytes(b'{"history_enabled":true,"history_retention_days":999}')
+                    else:
+                        raise StopLoop
+
+                with patch.object(observe, 'Path', side_effect=lambda name: root / Path(name).name), \
+                        patch.object(observe, 'CoreClient', return_value=client), \
+                        patch.object(observe, 'HistoryWriter', side_effect=[old_writer, new_writer]), \
+                        patch.object(observe, 'ErrorReporter', return_value=report), \
+                        patch.object(observe, 'collect_once') as collect, \
+                        patch.object(observe.time, 'sleep', side_effect=next_tick) as sleep:
+                    with self.assertRaises(StopLoop): observe.main()
+                self.assertEqual(sleep.call_args_list, [call(1)] * 4)
+                self.assertEqual(collect.call_args_list, [call(client, old_writer, 30, report),
+                                                         call(client, new_writer, 365, report)])
+                self.assertEqual([entry.args[0] for entry in report.call_args_list], ['sample', 'sample'])
+                old_writer.close.assert_called_once_with()
+                new_writer.close.assert_called_once_with()

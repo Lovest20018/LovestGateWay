@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integration'))
 import subscription_admin as admin
 from manage_common import Layout
@@ -147,6 +147,32 @@ class SubscriptionTests(unittest.TestCase):
                         self.assertEqual(value['ready'], installed or mode == 'free')
                         self.assertEqual(value['edit_kind'], 'ppsub')
                         self.assertEqual(value['ppsub_write_allowed'], allowed)
+
+    def test_node_status_reuses_saved_config_in_status_and_config_responses(self):
+        with tempfile.TemporaryDirectory() as temp:
+            layout = Layout(temp)
+            files = layout.path('etc/paopaogw/files')
+            files.mkdir(parents=True)
+            config = files / 'ppgw.ini'
+            url = 'ppsub@http://127.0.0.1/ppsub.json'
+            config.write_text(f'#paopao-gateway\nmode=suburl\nsuburl="{url}"\nsubtime=2d\n')
+            manager = admin.Admin(layout)
+            source = Mock(wraps=config)
+            providers = [{'name': 'fixture'}]
+            with patch.object(admin, 'CONFIG', source), patch.object(admin, 'FILES', files), \
+                    patch.object(admin, 'management_layout', return_value=layout), \
+                    patch.object(admin, 'config_values', return_value={'mode': 'suburl', 'suburl': url}), \
+                    patch.object(manager.core, 'request', return_value={'mode': 'suburl', 'clash_version': 'fixture'}), \
+                    patch('manage_subscription_schedule.provider_status', return_value=providers) as provider_status:
+                for read, field in ((manager.status, 'node_cache'), (manager.current_config, 'node_cache'),
+                                    (manager.node_cache, None)):
+                    with self.subTest(read=read.__name__):
+                        source.read_bytes.reset_mock()
+                        provider_status.reset_mock()
+                        response = read()
+                        self.assertEqual(response[field] if field else response, {'subscriptions': providers})
+                        source.read_bytes.assert_called_once_with()
+                        provider_status.assert_called_once_with(layout, {'ini': {'subtime': '2d', 'subcron': ''}})
 
     def test_other_outbound_modes_require_source_switch_before_editing(self):
         with tempfile.TemporaryDirectory() as temp:

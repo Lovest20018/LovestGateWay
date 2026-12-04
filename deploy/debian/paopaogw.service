@@ -9,7 +9,7 @@ Group=paopaogw-api
 Environment=PPGW_DEBIAN=1
 Environment=TZ=Asia/Shanghai
 EnvironmentFile=/etc/paopaogw/service.env
-ExecStart=/usr/bin/python3 /usr/local/lib/paopaogw/launch.py
+ExecStart=/usr/bin/python3 -B /usr/local/lib/paopaogw/launch.py
 ExecStopPost=/usr/local/lib/paopaogw/network.py stop
 Restart=on-failure
 RestartSec=5

@@ -20,3 +20,7 @@ arc-swap        = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
+
+[[bench]]
+name = "agg_table"
+harness = false

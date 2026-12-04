@@ -40,6 +40,22 @@ class DeployTests(unittest.TestCase):
         with verify_package(path, sha) as package: self.assertEqual(package.build['version'], 'test')
         with self.assertRaises(ManagementError):
             with verify_package(path, '0'*64): pass
+
+    def test_debian_python_service_commands_disable_bytecode(self):
+        units = Path(__file__).resolve().parents[1] / 'deploy/debian'
+        required = {'paopaogw.service', 'paopaogw-api.service', 'paopaogw-observe.service',
+                    'paopaogw-settings.service', 'paopaogw-subscription.service', 'paopaogw-maintenance.service',
+                    'paopaogw-core-action@.service', 'paopaogw-gateway-update@.service'}
+        python_units = set()
+        for unit in units.glob('*.service'):
+            for line in unit.read_text(encoding='utf-8').splitlines():
+                command = line.split()
+                if command[:1] == ['ExecStart=/usr/bin/python3']:
+                    python_units.add(unit.name)
+                    with self.subTest(unit=unit.name):
+                        self.assertEqual(command[1:2], ['-B'])
+        self.assertEqual(required - python_units, set())
+
     def test_manifest_and_path_link_extra_rejections(self):
         path, sha = self.package(corrupt=True)
         with self.assertRaises(ManagementError):

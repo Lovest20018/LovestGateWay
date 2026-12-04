@@ -10,6 +10,34 @@ from gateway_api import ApiError, CoreClient, metric_number, mihomo_connections,
 from history_store import HistoryWriter
 
 
+class MaintenanceConfig:
+    def __init__(self, path):
+        self.path = path
+        self.signature = None
+        self.value = None
+
+    def read(self):
+        try:
+            stat = self.path.stat()
+            # Include file identity and change time for atomic replacement and permission changes.
+            signature = (stat.st_mtime_ns, stat.st_size, stat.st_dev, stat.st_ino, stat.st_ctime_ns)
+            if signature != self.signature:
+                raw = self.path.read_bytes()
+                try:
+                    value = json.loads(raw)
+                except (ValueError, RecursionError):
+                    value = None
+                self.value = value if isinstance(value, dict) else None
+                self.signature = signature
+        except OSError:
+            self.signature = self.value = None
+            raise
+        # Keep reporting invalid configuration on the sample path without rereading it.
+        if self.value is None:
+            raise ValueError('Invalid maintenance configuration')
+        return self.value
+
+
 class ErrorReporter:
     def __init__(self, clock=time.monotonic, emit=None, recover=None):
         self.clock = clock
@@ -111,13 +139,14 @@ def collect_once(client, writer, retention_days, report):
 def main():
     api = json.loads(Path('/etc/paopaogw/api.json').read_bytes())
     if api.get('enabled') is not True: return
+    maintenance = MaintenanceConfig(Path('/etc/paopaogw/maintenance.json'))
     client = CoreClient(Path('/var/lib/paopaogw/core-token'))
     report = ErrorReporter()
     writer = None
     try:
         while True:
             try:
-                config = json.loads(Path('/etc/paopaogw/maintenance.json').read_bytes())
+                config = maintenance.read()
                 if config.get('history_enabled', False):
                     if writer is None: writer = HistoryWriter()
                     collect_once(client, writer, max(1, min(365, int(config.get('history_retention_days', 30)))), report)

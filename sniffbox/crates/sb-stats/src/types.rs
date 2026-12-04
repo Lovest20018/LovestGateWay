@@ -189,17 +189,28 @@ impl ConnRecord {
         self.head_len.store(n as u8, Ordering::Relaxed);
     }
 
-    pub fn head_bytes(&self) -> Option<Vec<u8>> {
-        let len = self.head_len.load(Ordering::Relaxed) as usize;
+    fn read_head(&self) -> Option<([u8; 8], usize)> {
+        let len = usize::from(self.head_len.load(Ordering::Relaxed));
         if len == 0 {
             return None;
         }
-        Some(self.head.load(Ordering::Relaxed).to_be_bytes()[..len].to_vec())
+        Some((self.head.load(Ordering::Relaxed).to_be_bytes(), len))
+    }
+
+    pub fn head_bytes(&self) -> Option<Vec<u8>> {
+        let (bytes, len) = self.read_head()?;
+        Some(bytes[..len].to_vec())
     }
 
     pub fn head_hex(&self) -> Option<String> {
-        self.head_bytes()
-            .map(|b| b.iter().map(|x| format!("{x:02x}")).collect())
+        const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let (bytes, len) = self.read_head()?;
+        let mut hex = String::with_capacity(len * 2);
+        for &byte in &bytes[..len] {
+            hex.push(char::from(HEX_DIGITS[usize::from(byte >> 4)]));
+            hex.push(char::from(HEX_DIGITS[usize::from(byte & 0x0f)]));
+        }
+        Some(hex)
     }
 
     pub fn with_inbound(mut self, inbound: InboundKind, transport: Transport) -> Self {

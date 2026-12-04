@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /usr/local/lib/paopaogw/maintenance.py %i
+ExecStart=/usr/bin/python3 -B /usr/local/lib/paopaogw/maintenance.py %i
 Environment=TZ=Asia/Shanghai
 EnvironmentFile=-/etc/paopaogw/service.env
 UMask=0077

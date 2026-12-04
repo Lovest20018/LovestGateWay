@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/lib/paopaogw/subscription_admin.py
+ExecStart=/usr/bin/python3 -B /usr/local/lib/paopaogw/subscription_admin.py
 Environment=TZ=Asia/Shanghai
 EnvironmentFile=-/etc/paopaogw/service.env
 Restart=on-failure
