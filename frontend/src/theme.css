@@ -202,7 +202,7 @@ input[type=checkbox]:hover{border-color:var(--brand)}
 input[type=checkbox]:checked{background:var(--brand);border-color:var(--brand)}
 input[type=checkbox]:checked:after{content:"";position:absolute;left:4.5px;top:1.5px;width:4px;height:8px;border:solid var(--ui-accent-on-solid);border-width:0 2px 2px 0;transform:rotate(45deg)}
 @media (prefers-reduced-motion:reduce) {
-	*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+	*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition:none!important}
 }
 
 .custom-tooltip{position:fixed;z-index:99999;background:#000000d9;color:#fff;padding:6px 10px;border-radius:6px;font-size:12px;pointer-events:none;white-space:pre-wrap;word-wrap:break-word;max-width:320px;transform:translate(-50%);box-shadow:0 4px 12px #00000026;line-height:1.4;font-weight:500;animation:tooltip-fade .15s ease-out both}
