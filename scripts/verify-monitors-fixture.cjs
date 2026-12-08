@@ -430,7 +430,9 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
       await page.setViewportSize({width,height:width===1440?1000:900});
       for(const [theme,label]of [['light','亮色'],['dark','暗色']]){
         if(width<761)await page.locator('#shell-menu').click();await setAppearance(page,theme);if(width<761)await page.keyboard.press('Escape');
-        if(width<761&&key==='connections')assert.ok(await activeTab.evaluate(node=>node.getBoundingClientRect().height>=40));
+        if(width<761&&key==='connections'){
+          for(const tab of [activeTab,closedTab])assert.ok(await tab.evaluate(node=>node.getBoundingClientRect().height>=44));
+        }
         if(width<761&&key==='region')assert.ok(await udp.getByRole('button',{name:'检测 UDP出口IP',exact:true}).evaluate(node=>node.getBoundingClientRect().height>=40));
         if(key==='logs'&&width<761){const menu=logs.getByRole('button',{name:'核心日志操作',exact:true});await menu.click();const bounds=await logs.locator('.monitor-action-popup:not([hidden])').evaluate(node=>({left:node.getBoundingClientRect().left,right:node.getBoundingClientRect().right,width:innerWidth}));assert.ok(bounds.left>=0&&bounds.right<=bounds.width,JSON.stringify(bounds));await capture(key,'menu-'+width+'-'+theme);await menu.click();}
         await capture(key,'source-'+width+'-'+theme);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,key+' must fit '+width+'px');
