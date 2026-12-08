@@ -197,6 +197,6 @@
   .proxies-page :is(.proxy-chain-link,.proxy-node-action,.proxy-node-footer .btn){min-width:44px}
   .proxies-page .proxy-preferences>label{min-height:44px}
 }
-.layout-feedback>:is(p,div):not(:empty){border-inline-start:3px solid currentColor;padding-inline-start:10px}
+.monitor-status,.rules-status,.rules-notice,.proxies-status,.proxies-notice{border:1px solid var(--edge);border-inline-start:3px solid var(--brand)}
 @media(max-width:760px){.page-tabs>button,.ppgw-gateway .page-tabs>button{min-height:44px}}
 }
