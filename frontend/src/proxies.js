@@ -330,6 +330,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       if(card.signature!==signature){const info=labelFor(key,prefs.optimize);
       card.display.textContent=view.policy?key:[info.flag,info.display].filter(Boolean).join(' ');card.display.title=key;
       if(resolved?.leaf){const leaf=labelFor(resolved.leaf,prefs.optimize);card.display.append(make('small',[leaf.flag,leaf.display].filter(Boolean).join(' '),'proxy-landing'));}
+      card.row.dataset.latency=latency>=500?'high':latency>=200?'medium':'low';
       card.latency.textContent=latencyText(latency);card.row.dataset.state=online;card.row.classList.toggle('selected',node.now===key);card.choice.setAttribute('aria-pressed',String(node.now===key));card.choice.title=key;
       card.choice.disabled=busy||paused||!child||node.type!=='Selector'||node.smart===true;card.choice.dataset.action=node.type==='Selector'&&!node.smart?'select':'inspect';
       // Automatic groups keep the long-press target available without a selection mutation.

@@ -84,6 +84,11 @@ class DashboardTests(unittest.TestCase):
             manifest=json.loads((output/'manifest.json').read_text())
             assets=manifest['assets']
             self.assertEqual(manifest['entry'],'index.html')
+            # Lazy route links precede core.css and must declare the same layer order.
+            for label, name in assets.items():
+                if label.endswith('.css'):
+                    self.assertEqual((output/name).read_text(encoding='utf-8').splitlines()[0],
+                                     '@layer reset, tokens, base, primitives, shell, pages;')
             html=EntryAssets(index)
             self.assertEqual(html.styles,[{'rel':'stylesheet','id':'ppgw-core-css','href':'/ui/'+assets['core.css']}])
             self.assertEqual(html.scripts,[{'type':'module','src':'/ui/'+entry}])
@@ -107,8 +112,11 @@ class DashboardTests(unittest.TestCase):
                 self.assertIn('./'+assets[label],loader)
             self.assertIn('ppgw-gateway-view',loader)
             self.assertNotIn("createElement('script')",loader)
-            for label in ['gateway_view.html', 'gateway.css']:
-                self.assertEqual((output/assets[label]).read_bytes(), (SOURCE/label).read_bytes())
+            self.assertEqual((output/assets['gateway_view.html']).read_bytes(), (SOURCE/'gateway_view.html').read_bytes())
+            order=(SOURCE/'theme.css').read_bytes().splitlines(keepends=True)[0]
+            for label,name in assets.items():
+                if label.endswith('.css') and label!='core.css':
+                    self.assertEqual((output/name).read_bytes(),order+(SOURCE/label).read_bytes())
             self.assertNotIn('legacy-bridge',shell)
             self.assertNotIn('legacy-bridge.js',assets)
             for view in ['Connections','Traffic','Distribution','Logs','Region']:

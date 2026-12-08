@@ -43,9 +43,11 @@ function chart(label,series,format,gapMs=3000){
   const redraw=()=>{
     const bounds=box.getBoundingClientRect(),width=Math.max(1,bounds.width),height=box.clientHeight,scale=devicePixelRatio||1;
     canvas.width=width*scale;canvas.height=height*scale;const ctx=canvas.getContext('2d');if(!ctx)return;ctx.scale(scale,scale);
-    const style=getComputedStyle(box);ctx.clearRect(0,0,width,height);ctx.strokeStyle=style.getPropertyValue('--edge');ctx.lineWidth=1;
+    const style=getComputedStyle(box);ctx.clearRect(0,0,width,height);ctx.strokeStyle=style.getPropertyValue('--chart-grid');ctx.lineWidth=1;
     const left=64,right=8,top=10,bottom=26,plotWidth=Math.max(1,width-left-right),plotHeight=Math.max(1,height-top-bottom);
+    ctx.setLineDash([3,4]);
     for(let i=0;i<4;i++){const y=top+i*plotHeight/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();}
+    ctx.setLineDash([]);
     series.forEach(([key,,color])=>{ctx.strokeStyle=style.getPropertyValue(color)||color;ctx.lineWidth=1.8;ctx.beginPath();let begun=false;
       values.forEach((value,index)=>{const v=number(value[key]);if(v===null){begun=false;return;}if(value.gaps>0||index&&value.at-values[index-1].at>gapMs)begun=false;const x=left+fraction(value,index)*plotWidth,y=top+plotHeight-Math.min(v/maximum,1)*plotHeight;if(begun)ctx.lineTo(x,y);else ctx.moveTo(x,y);begun=true;});ctx.stroke();});
   };
@@ -111,7 +113,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   page.querySelector('.overview-columns').after(page.querySelector('.overview-interfaces'));
   const fields=Object.fromEntries([...page.querySelectorAll('[data-field]')].map(node=>[node.dataset.field,node]));
   const put=(key,value)=>{fields[key].textContent=value??'—';};
-  const trafficChart=chart('流量速率',[['total','总量','--brand'],['down','下载','--down'],['up','上传','--up']],value=>formatBytes(value,true));
+  const trafficChart=chart('流量速率',[['total','总量','--ui-brand-amber'],['down','下载','--down'],['up','上传','--up']],value=>formatBytes(value,true));
   const historySection=make('section',undefined,'glass overview-history');historySection.setAttribute('aria-label','运行历史');
   const historyHeading=make('div',undefined,'overview-history-heading'),historyTitle=make('h2','运行历史'),historyControls=make('div',undefined,'overview-history-controls');
   const historyMetric=make('select'),historyRange=make('select');historyMetric.setAttribute('aria-label','历史指标');historyRange.setAttribute('aria-label','历史时间范围');
@@ -139,8 +141,8 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     if(points.every(row=>config.series.every(([key])=>number(row[key])===null)))historyChartHost.prepend(make('p',historyMetric.value==='latency'?'暂无近期默认出口检测；采集不会主动发起测速。':'当前指标尚无有效采样。','overview-history-note'));
   }
   historyMetric.onchange=renderHistory;historyRange.onchange=renderHistory;
-  const cpuSeries=[['cpu','整机','--brand'],['cpuSb','LovestGateWay','--down'],['cpuCore','出站核心','--up']],cpuChart=chart('CPU 占用',cpuSeries,percent);
-  const memorySeries=[['memOther','系统组件','--brand'],['memSb','LovestGateWay','--down'],['memCore','出站核心','--up']],memoryChart=chart('内存占用',memorySeries,formatBytes);
+  const cpuSeries=[['cpu','整机','--ui-brand-amber'],['cpuSb','LovestGateWay','--down'],['cpuCore','出站核心','--up']],cpuChart=chart('CPU 占用',cpuSeries,percent);
+  const memorySeries=[['memOther','系统组件','--ui-brand-amber'],['memSb','LovestGateWay','--down'],['memCore','出站核心','--up']],memoryChart=chart('内存占用',memorySeries,formatBytes);
   for(const [key,graphic]of [['traffic',trafficChart],['cpu',cpuChart],['memory',memoryChart]])page.querySelector('[data-chart="'+key+'"]').append(graphic.node);
   page.querySelector('.overview-traffic h2').prepend(icon('swap'));
   page.querySelector('.overview-interfaces-heading').prepend(icon('radio'));
@@ -178,7 +180,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('cpu-model',text(c.model));put('cores',number(c.cores)!==null?c.cores+' 核':'');put('cpu-usage',percent(c.usage));put('frequency',number(c.freq)!==null?c.freq+' MHz':'');fields.frequency.title=[['最低',c.freq_min],['最高',c.freq_max]].filter(([,v])=>number(v)!==null).map(([label,v])=>label+' '+v+' MHz').join(' · ');
     put('temperature',number(c.temp)!==null?c.temp.toFixed(1)+' °C':'');fields.temperature.title=text(c.temp_sensor);
     const processes=[['LovestGateWay','sniffbox','--down'],[coreName,m.ovpn_rss!=null?'ovpn':'clash','--up'],['Cloudflared','cloudflared','--err']].filter(([,key])=>key==='cloudflared'?cloudflaredSeen:number(m[key+'_rss'])!==null);
-    legend(page.querySelector('[data-cpu-legend]'),[['整机','--brand'],...processes.map(([label,,color])=>[label,color])]);legend(page.querySelector('[data-memory-legend]'),[['系统组件','--brand'],...processes.map(([label,,color])=>[label,color])]);
+    legend(page.querySelector('[data-cpu-legend]'),[['整机','--ui-brand-amber'],...processes.map(([label,,color])=>[label,color])]);legend(page.querySelector('[data-memory-legend]'),[['系统组件','--ui-brand-amber'],...processes.map(([label,,color])=>[label,color])]);
     const cores=page.querySelector('[data-cores]');cores.replaceChildren(...list(c.per_core).map((value,index)=>{const cell=make('span',percent(value),'overview-core');cell.title='核 '+index+'：'+percent(value)+(number(c.freq_per_core?.[index])!==null?' · '+c.freq_per_core[index]+' MHz':'');cell.style.setProperty('--usage',(number(value)===null?0:Math.min(100,value))+'%');return cell;}));
     const used=number(m.total)!==null&&number(m.available)!==null?Math.max(0,m.total-m.available):null;
     put('memory-used',formatBytes(used));put('memory-free',formatBytes(m.available));put('memory-total',formatBytes(m.total));

@@ -289,6 +289,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
     const changed=hasChanges()||settings.editorOptionsChanged();
     const dirtyText=state.loaded?(changed?'有未保存的修改':'没有未保存的修改'):'';
     commitbar.hidden=!state.loaded;
+    dirtyState.dataset.changed=String(changed);
     if(dirtyState.textContent!==dirtyText)dirtyState.textContent=dirtyText;
     refreshNodes.disabled=state.stopped||state.loading||state.active||state.settingsBusy||!state.loaded||!state.writeAllowed;
     apply.disabled = state.stopped || state.loading || state.active || state.settingsBusy || !state.loaded || !state.writeAllowed || !changed;

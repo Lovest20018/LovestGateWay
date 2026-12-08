@@ -20,10 +20,10 @@
 .rules-page td input[type=checkbox]:disabled,.rules-page tr.off td,.rules-table-card.global tbody{opacity:.55}
 .rules-page tr.matched{background:var(--brand-soft)}
 .rule-type,.rule-protocol,.rules-page .rule-target{display:inline-block;border-radius:999px;background:var(--row-hover);color:var(--text-2);font:inherit;font-size:11px;padding:3px 8px}
-.rule-type[data-family=domain]{background:color-mix(in srgb,var(--down) 15%,transparent);color:var(--down-text)}
+.rule-type[data-family=domain]{background:var(--ui-accent-soft);color:var(--down-text)}
 .rule-type[data-family=geo]{background:var(--lock-soft);color:var(--lock-text)}
-.rule-type[data-family=set],.rules-page .rule-target[data-kind=DIRECT]{background:color-mix(in srgb,var(--up) 15%,transparent);color:var(--up-text)}
-.rules-page .rule-target:is([data-kind=REJECT],[data-kind=REJECT-DROP]){background:color-mix(in srgb,var(--err) 15%,transparent);color:var(--err-text)}
+.rule-type[data-family=set],.rules-page .rule-target[data-kind=DIRECT]{background:var(--ui-good-soft);color:var(--up-text)}
+.rules-page .rule-target:is([data-kind=REJECT],[data-kind=REJECT-DROP]){background:var(--ui-error-soft);color:var(--err-text)}
 .rules-page .rule-target{border:1px solid var(--edge);color:var(--text);background:var(--panel);cursor:pointer;overflow-wrap:anywhere}
 .rule-target:enabled::after{content:' ▾';color:var(--brand-text)}
 .rule-target:enabled:hover{border-color:var(--brand)}

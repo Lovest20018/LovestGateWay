@@ -31,8 +31,12 @@ export async function build(output=join(here,'dist')) {
   await copyFile(join(src,'lovestgateway.svg'),join(output,'lovestgateway.svg'));
   const core=await Promise.all(['theme.css','shell.css','page-layout.css'].map(name=>textFile(join(src,name))));
   await emit('core.css',core.join('\n'));
+  // Route links precede core.css so its page-layout rules win within the pages layer.
+  // Establish the same cascade order even when a route sheet is first in the document.
+  const layerOrder=core[0].split('\n',1)[0];
   for(const name of ['gateway.css','gateway_view.html','editor.css','diagnostics.css','overview.css','proxies.css','rules.css','monitor.css']) {
-    await emit(name,await textFile(join(src,name)));
+    const source=await textFile(join(src,name));
+    await emit(name,name.endsWith('.css')?layerOrder+'\n'+source:source);
   }
   // Emit dependencies before their importers so each import uses the emitted content hash.
   for(const name of [

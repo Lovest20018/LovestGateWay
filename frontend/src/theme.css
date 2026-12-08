@@ -12,7 +12,7 @@
 }
 
 @layer tokens {
-:root, :root[data-theme='light'] {
+:root, :root[data-theme=light] {
   color-scheme: light;
   --ui-bg: #F6F8FB;
   --ui-surface: #FFFFFF;
@@ -47,7 +47,7 @@
   --ui-shadow-lg: 0 16px 40px -8px rgba(15,23,42,.12);
   --ui-card-highlight: inset 0 0 transparent;
 }
-:root[data-theme='dark'], :root[data-theme='custom'] {
+:root[data-theme=dark], :root[data-theme=custom] {
   color-scheme: dark;
   --ui-bg: #090D16;
   --ui-surface: #111827;
@@ -262,6 +262,6 @@ details>summary::before{content:'›';display:inline-block;margin-inline-end:.4e
 details[open]>summary::before{transform:rotate(90deg)}
 @media(forced-colors:active){
   input[type=checkbox]{appearance:auto!important}
-  input[type=checkbox]::after{display:none!important}
+  input[type=checkbox]::before,input[type=checkbox]::after{display:none!important}
 }
 }

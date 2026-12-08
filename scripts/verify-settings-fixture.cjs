@@ -447,11 +447,11 @@ async function main() {
     await setAppearance(page,'dark');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     assert.equal(await page.locator('.ppgw-gateway').evaluate(node => getComputedStyle(node).color === getComputedStyle(document.body).color), true);
-    await themeSettled('rgb(249, 131, 42)');
+    await themeSettled('rgb(96, 165, 250)');
     await page.screenshot({path: path.join(root, 'dist/settings-unified-dark.png'), fullPage: true});
     await setAppearance(page,'light');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-    await themeSettled('rgb(249, 131, 42)');
+    await themeSettled('rgb(29, 78, 216)');
     await page.screenshot({path: path.join(root, 'dist/settings-unified-light.png'), fullPage: true});
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => document.querySelector('#shell-nav').getBoundingClientRect().right <= 0);
