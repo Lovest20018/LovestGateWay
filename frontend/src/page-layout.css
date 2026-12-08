@@ -1,3 +1,4 @@
+@layer pages {
 /* Shared content hierarchy. Page behavior and theme colors stay with their owners. */
 .application-dialog{box-sizing:border-box;width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;padding:20px;border:1px solid var(--edge);border-radius:14px;background:var(--panel-solid);color:var(--text);box-shadow:var(--shadow-pop)}
 .application-dialog::backdrop{background:#091221a6}
@@ -177,4 +178,5 @@
   .rules-page .rule-target{min-height:44px}
   .proxies-page :is(.proxy-chain-link,.proxy-node-action,.proxy-node-footer .btn){min-width:44px}
   .proxies-page .proxy-preferences>label{min-height:44px}
+}
 }

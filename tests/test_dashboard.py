@@ -16,7 +16,7 @@ import prepare_dashboard as dashboard
 
 SOURCE = ROOT / 'frontend/src'
 UPSTREAM = Path('FILES/etc/config/clash/clash-dashboard/ui')
-SHARED = ('TwemojiCountryFlags.woff2', 'lovestgateway.svg', 'paopaogateway.svg')
+SHARED = ('TwemojiCountryFlags.woff2', 'paopaogateway.svg')
 MANAGEMENT = ('gateway.js', 'gateway-copy.js', 'gateway-view.js', 'editor.js', 'ppsub-panel.js',
               'gateway.css', 'editor.css', 'gateway_view.html')
 STATIC_IMPORT = re.compile(
@@ -53,6 +53,7 @@ class DashboardTests(unittest.TestCase):
             output = project/'ui'
             with patch.object(dashboard, 'ROOT', project):
                 self.assertTrue((output/dashboard.prepare_dashboard(output)).is_file())
+            self.assertEqual((output/'lovestgateway.svg').read_bytes(), (SOURCE/'lovestgateway.svg').read_bytes())
             for name in SHARED:
                 self.assertEqual((output/name).read_bytes(), (ROOT/UPSTREAM/name).read_bytes())
 

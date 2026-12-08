@@ -27,7 +27,8 @@ export async function build(output=join(here,'dist')) {
     await writeFile(join(output,name),raw); assets[label]=name; return name;
   }
   // All active routes are maintained source modules. Keep only shared upstream assets.
-  for(const name of ['TwemojiCountryFlags.woff2','lovestgateway.svg','paopaogateway.svg']) await copyFile(join(original,name),join(output,name));
+  for(const name of ['TwemojiCountryFlags.woff2','paopaogateway.svg']) await copyFile(join(original,name),join(output,name));
+  await copyFile(join(src,'lovestgateway.svg'),join(output,'lovestgateway.svg'));
   const core=await Promise.all(['theme.css','shell.css','page-layout.css'].map(name=>textFile(join(src,name))));
   await emit('core.css',core.join('\n'));
   for(const name of ['gateway.css','gateway_view.html','editor.css','diagnostics.css','overview.css','proxies.css','rules.css','monitor.css']) {

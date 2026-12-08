@@ -1,14 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 192" role="img" aria-labelledby="title desc">
-  <title id="title">LovestGateWay</title>
-  <desc id="desc">A geometric open gateway and a routed arrow, paired with the Lovest wordmark.</desc>
-  <style>.wordmark{fill:#172536}@media(prefers-color-scheme:dark){.wordmark{fill:#f4f7fb}}</style>
-  <g stroke="#d8e2ef" stroke-width="2.5" stroke-linejoin="round">
-    <path d="M28 54 96 14l68 40-68 40Z" fill="#29394f"/>
-    <path d="m28 54 68 40v78l-68-40Z" fill="#172536"/>
-    <path d="m96 94 68-40v78l-68 40Z" fill="#0c1522"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 68" width="288" height="68" role="img" aria-labelledby="title">
+  <title id="title">LovestGateWay · Debian FakeIP Gateway</title>
+  <style>
+    text { font-family: system-ui, sans-serif }
+    .name { fill: #0F172A } .gateway { fill: #EA580C } .tag { fill: #526075 }
+    @media (prefers-color-scheme: dark) {
+      .name { fill: #F1F5F9 } .gateway { fill: #FB923C } .tag { fill: #94A3B8 }
+    }
+  </style>
+  <g transform="translate(6 10)">
+  <rect x="1" y="1" width="46" height="46" rx="12" fill="#EA580C"/>
+  <path d="M14 12v19a3 3 0 0 0 3 3h18" fill="none" stroke="#FFF" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23 25 34 14m-8 0h8v8" fill="none" stroke="#FEF08A" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <path d="m110 102 40-24v50l-40 24Zm10 7v25l20-12V97Z" fill="#f9832a" fill-rule="evenodd"/>
-  <path d="m48 119 32 19 52-30m-12 0h12v12" fill="none" stroke="#f4f7fb" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="210" y="111" class="wordmark" font-family="Segoe UI,Inter,Arial,sans-serif" font-size="83" font-weight="650" letter-spacing="-3">Lovest</text>
-  <text x="216" y="148" fill="#e57421" font-family="Segoe UI,Inter,Arial,sans-serif" font-size="18" font-weight="600" letter-spacing="6.6">GATEWAY</text>
+  <text class="name" x="65" y="36" font-size="28" font-weight="700">Lovest<tspan class="gateway">GateWay</tspan></text>
+  <text class="tag" x="66" y="53" font-size="10" font-weight="600" letter-spacing="1.7">DEBIAN FAKEIP GATEWAY</text>
 </svg>

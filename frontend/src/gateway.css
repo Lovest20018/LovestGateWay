@@ -1,3 +1,4 @@
+@layer pages {
 /* Settings live inside the dashboard shell and inherit all theme tokens. */
 .ppgw-workspace {max-width:1240px;width:100%;margin:0 auto;min-width:0}
 .ppgw-workspace [hidden] {display:none!important}
@@ -212,3 +213,4 @@
 .ppgw-gateway .proxy-auth-clear .subtext {margin:0}
 .ppgw-gateway .proxy-client-scope {margin-top:20px;padding-top:18px;border-top:1px solid var(--edge)}
 @media(max-width:639.5px){.ppgw-gateway .proxy-connection-grid{grid-template-columns:minmax(0,1fr);gap:12px}.ppgw-gateway .proxy-connection-grid>div{display:flex;justify-content:space-between;gap:12px}.ppgw-gateway .proxy-connection-grid dt{flex:none;margin:0}.ppgw-gateway .proxy-connection-grid dd{text-align:right}}
+}
