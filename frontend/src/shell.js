@@ -171,7 +171,60 @@ function shell(){
   app.append(backdrop,nav,el('div',{class:'shell-main'},[el('header',{class:'shell-bar'},[menu,el('img',{src:'/ui/lovestgateway.svg',width:'26',height:'26',alt:''}),el('strong',{id:'shell-page-title'})]),el('p',{id:'shell-status',role:'status',hidden:''}),el('p',{id:'shell-loading',role:'status',hidden:''}),main]));
   syncSidebar();setNavigation(false,false);show();scheduleRuntime();
 }
-function login(reauth=false,notice=''){if(reauth&&document.getElementById('reauth-panel'))return;let panel;const password=el('input',{type:'password',autocomplete:'current-password',required:'',placeholder:'管理密码','aria-label':'管理密码'}),status=el('p',{role:'status',text:notice}),submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'}),form=el('form',{class:'shell-login glass'},[el('img',{src:'/ui/lovestgateway.svg',width:'54',height:'54',alt:''}),el('h1',{text:'LovestGateWay'}),el('label',{},[el('span',{text:'管理密码'}),password]),submit,status]);form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;status.textContent='正在验证…';try{await loginSession(password.value);password.value='';if(!await runtime())throw Error('登录后读取网关状态失败，请重试。');authenticated=true;if(reauth){panel.remove();document.getElementById('shell-status').hidden=true;await runtime();scheduleRuntime();diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();gateway?.resumeAfterLogin();}else shell();password.value='';}catch(error){status.textContent=error.name==='TimeoutError'?'连接超时，请重试。':error.message;}finally{submit.disabled=false;}};if(reauth){panel=el('section',{id:'reauth-panel','aria-label':'重新登录',class:'shell-reauth'},[form,button('返回编辑',()=>{panel.remove();expired();})]);const region=document.getElementById('shell-status');region.hidden=false;region.replaceChildren(panel);}else app.replaceChildren(form);password.focus();}
+function login(reauth=false,notice=''){
+  if(reauth&&document.getElementById('reauth-panel'))return;
+  let panel;
+  const password=el('input',{id:'shell-password',class:'input',type:'password',autocomplete:'current-password',required:''});
+  const toggle=button('',()=>{
+    const reveal=password.type==='password';
+    password.type=reveal?'text':'password';
+    toggle.setAttribute('aria-label',reveal?'隐藏密码':'显示密码');
+    toggle.replaceChildren(icon(reveal?'eye-off':'eye'));
+  });
+  toggle.className='shell-password-toggle';
+  toggle.setAttribute('aria-label','显示密码');
+  toggle.append(icon('eye'));
+  const status=el('p',{class:'shell-login-status',role:'status',text:notice});
+  const submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'});
+  const form=el('form',{class:'shell-login glass'},[
+    el('span',{class:'shell-lock'},[icon('lock')]),
+    el('h1',{text:reauth?'重新登录':'登录管理控制台'}),
+    el('p',{class:'shell-login-hint',text:reauth?'验证管理密码后可继续编辑当前草稿。':'使用管理密码访问 LovestGateWay。'}),
+    el('label',{for:'shell-password',text:'管理密码'}),
+    el('div',{class:'shell-password-field'},[password,toggle]),submit,status,
+  ]);
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    submit.disabled=true;
+    status.textContent='正在验证…';
+    try{
+      await loginSession(password.value);
+      password.value='';
+      if(!await runtime())throw Error('登录后读取网关状态失败，请重试。');
+      authenticated=true;
+      if(reauth){
+        panel.remove();
+        document.getElementById('shell-status').hidden=true;
+        await runtime();
+        scheduleRuntime();
+        diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();
+        gateway?.resumeAfterLogin();
+      }else shell();
+    }catch(error){
+      status.textContent=error.name==='TimeoutError'?'连接超时，请重试。':error.message;
+    }finally{submit.disabled=false;}
+  };
+  if(reauth){
+    panel=el('section',{id:'reauth-panel','aria-label':'重新登录',class:'shell-reauth'},[form,button('返回编辑',()=>{panel.remove();expired();})]);
+    const region=document.getElementById('shell-status');
+    region.hidden=false;
+    region.replaceChildren(panel);
+  }else{
+    const brand=el('header',{class:'shell-login-brand'},[el('img',{src:'/ui/lovestgateway.svg',width:'32',height:'32',alt:''}),el('strong',{text:'LovestGateWay'})]);
+    app.replaceChildren(el('main',{class:'shell-login-screen'},[brand,form]));
+  }
+  password.focus();
+}
 function finishTraversal(){
   const move=pendingTraversal;
   if(!move.restored||move.accepted===null||move.replaying)return;

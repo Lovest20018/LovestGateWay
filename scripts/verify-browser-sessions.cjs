@@ -24,7 +24,15 @@ const output=path.resolve(process.argv[2]),origin='http://127.0.0.1:18948',passw
       }
       try{return await route.fulfill({body:await fs.readFile(path.join(output,target==='/ui/'?'index.html':path.basename(target))),contentType:target.endsWith('.js')?'application/javascript':target.endsWith('.css')?'text/css':target.endsWith('.svg')?'image/svg+xml':'text/html'});}catch{return route.fulfill({status:404,body:''});}
     });
-    await page.goto(origin+'/ui/#/connections');await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('#connections-page').waitFor();
+    await page.goto(origin+'/ui/#/connections');
+    const field=page.getByLabel('管理密码',{exact:true});
+    await field.fill(password);
+    await page.getByRole('button',{name:'显示密码'}).click();
+    assert.equal(await field.getAttribute('type'),'text');
+    await page.getByRole('button',{name:'隐藏密码'}).click();
+    assert.equal(await field.getAttribute('type'),'password');
+    assert.equal(await field.inputValue(),password);
+    await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('#connections-page').waitFor();
     const cookies=await context.cookies();const cookie=cookies.find(row=>row.name==='ppgw_session');assert.ok(cookie?.httpOnly);assert.equal(cookie.sameSite,'Strict');
     assert.equal(await page.evaluate(()=>document.cookie.includes('ppgw_session')),false);
     const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(stored.preference,'retained');assert.equal(stored.secret,'');assert.deepEqual(stored.clashAPIConfigs,[{name:'one',secret:''},{name:'two',secret:''}]);

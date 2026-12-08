@@ -1,5 +1,8 @@
 // Established dashboard icon paths, shared by the maintained navigation.
 const paths={
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  'eye-off': '<path d="m3 3 18 18M10 5.2q1-.2 2-.2c6.5 0 10 7 10 7a21 21 0 0 1-3 3.8M6 6.7A21 21 0 0 0 2 12s3.5 7 10 7a12 12 0 0 0 4.3-.9"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   "monitor": "<rect x=\"2\" y=\"3\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M8 21h8M12 17v4\"/>",
   "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4\"/>",
   "moon": "<path d=\"M20.9 13.1A8.5 8.5 0 1 1 10.9 3.1a7 7 0 0 0 10 10z\"/>",
