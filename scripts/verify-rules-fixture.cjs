@@ -96,6 +96,21 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
     await search.fill('fixture-200');assert.equal(await rules.locator('tbody tr').count(),1);assert.equal(await rules.locator('tbody tr').first().getAttribute('data-index'),String(7007+200*7));
     await search.fill('missing');await rules.getByText('没有匹配的规则。',{exact:true}).waitFor();await search.fill('');await rules.getByLabel('每页规则数',{exact:true}).selectOption('20');assert.equal(await rules.locator('tbody tr').count(),20);await rules.getByLabel('每页规则数',{exact:true}).selectOption('auto');
     const toggle=row(7007).getByRole('checkbox'),beforeToggle=writes().length;holdToggle=true;await toggle.click();await page.waitForFunction(()=>document.querySelector('[data-action=mode]').disabled);await toggle.evaluate(node=>{node.checked=false;node.dispatchEvent(new Event('change'));});await page.waitForTimeout(80);assert.equal(writes().length,beforeToggle+1);assert.deepEqual(writes().at(-1).body,{'7007':true});assert.equal(await toggle.isChecked(),true,'pending changes must not claim success');holdToggle=false;releaseToggle();await status.filter({hasText:'临时停用规则完成'}).waitFor();assert.equal(await toggle.isChecked(),false);
+    for(const [theme,accent,onThumb,offThumb] of [
+      ['dark','rgb(96, 165, 250)','rgb(9, 13, 22)','rgb(203, 213, 225)'],
+      ['light','rgb(29, 78, 216)','rgb(255, 255, 255)','rgb(51, 65, 85)'],
+    ]){
+      await setAppearance(page,theme);
+      const on=rules.locator('tbody input[type=checkbox]:checked').first();
+      const thumbColor=input=>getComputedStyle(input,'::before').backgroundColor;
+      assert.equal(await toggle.evaluate(thumbColor),offThumb);
+      assert.equal(await on.evaluate(thumbColor),onThumb);
+      assert.deepEqual(await status.evaluate(node=>{
+        const style=getComputedStyle(node);
+        return [style.borderInlineStartWidth,style.borderInlineStartColor];
+      }),['3px',accent]);
+      await page.screenshot({path:path.join(evidence,'rules-switches-'+theme+'.png'),animations:'disabled'});
+    }
     failToggle=true;await toggle.click();await status.filter({hasText:'HTTP 503'}).waitFor();assert.equal(await toggle.isChecked(),false);assert.equal(data.rules[0].extra.disabled,true);failToggle=false;await toggle.click();await status.filter({hasText:'临时启用规则完成'}).waitFor();
     const modes=rules.getByRole('radiogroup',{name:'核心运行模式'}),modeStart=writes().length;
     assert.deepEqual(await modes.getByRole('radio').allTextContents(),['规则','全局']);
