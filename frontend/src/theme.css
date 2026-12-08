@@ -255,7 +255,7 @@ table th.actions,table col.actions{width:70px}
 :root[data-theme=light] .hl-comma:after{color:#08c;text-shadow:none}
 thead .frow th{padding:4px 10px 10px}
 th.w-min,td.w-min{width:1%;white-space:nowrap}
-button:disabled,.btn:disabled{background:var(--ui-surface-soft);color:var(--ui-muted);border:1px dashed var(--ui-border-input);cursor:not-allowed;transform:none}
+.btn:disabled{background:var(--ui-surface-soft);color:var(--ui-muted);border:1px dashed var(--ui-border-input);cursor:not-allowed;transform:none}
 details>summary{list-style:none;cursor:pointer}
 details>summary::-webkit-details-marker{display:none}
 details>summary::before{content:'›';display:inline-block;margin-inline-end:.4em;transition:transform var(--t-fast)}

@@ -102,7 +102,7 @@
 .ppgw-workspace[data-page="subscriptions"] > .ppgw-gateway {display:flex;flex-direction:column;gap:16px}
 .ppgw-subscription-editor .phead {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0}
 .ppgw-subscription-editor .phead .btn {min-height:36px;font-size:12px;padding:7px 13px;border-radius:9px}
-.ppgw-subscription-editor .phead .btn:not([data-ppsub-apply]) {background:var(--panel);border-color:var(--edge);box-shadow:none;color:var(--text-2)}
+.ppgw-subscription-editor .phead .btn:not([data-ppsub-apply]):not(:disabled) {background:var(--panel);border-color:var(--edge);box-shadow:none;color:var(--text-2)}
 .ppgw-editor-status {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;color:var(--text-2);font-size:12px;line-height:1.7;min-width:0}
 .ppgw-editor-status > span {min-width:0;overflow-wrap:anywhere}
 .ppgw-read-note {font-size:12px;color:var(--text-2)}

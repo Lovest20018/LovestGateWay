@@ -15,7 +15,8 @@
 
 .ppgw-workspace.page{padding:0;max-width:none;margin:0}
 .ppgw-workspace>.ppgw-gateway{max-width:none;margin:0}
-.mode-control{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:10px;background:var(--panel)}.mode-control .btn{border:0;background:transparent;box-shadow:none;padding:6px 10px}.mode-control .btn[aria-checked=true]{background:var(--brand-soft);color:var(--brand-text)}
+.mode-control{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--edge);border-radius:10px;background:var(--panel)}.mode-control .btn{padding:6px 10px}
+.mode-control .btn:enabled{border:0;background:transparent;box-shadow:none}.mode-control .btn[aria-checked=true]:enabled{background:var(--brand-soft);color:var(--brand-text)}
 
 /* Shared content hierarchy. Page behavior and theme colors stay with their owners. */
 .application-dialog{box-sizing:border-box;width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;padding:20px;border:1px solid var(--edge);border-radius:14px;background:var(--panel-solid);color:var(--text);box-shadow:var(--ui-card-highlight),var(--shadow-pop)}
@@ -65,7 +66,8 @@
 .layout-disclosure>summary{padding:10px 14px;font-weight:600}
 .layout-disclosure>summary::marker{color:var(--text-2)}
 .layout-disclosure-body{padding:2px 14px 14px;min-width:0}
-.layout-page .monitor-danger{margin-left:auto;color:var(--err-text);background:transparent;box-shadow:none}
+.layout-page .monitor-danger{margin-left:auto}
+.layout-page .monitor-danger:enabled{color:var(--err-text);background:transparent;box-shadow:none}
 .layout-page .monitor-head h1{margin:0}
 .layout-page .monitor-head h2{font-size:14px}
 .layout-page .monitor-head h3{font-size:13px}

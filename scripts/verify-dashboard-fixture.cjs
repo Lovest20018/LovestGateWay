@@ -24,7 +24,7 @@ const native = {
 
 async function exercise(browser) {
   const kind = 'ppsub';
-  const context = await browser.newContext({viewport: {width: 1440, height: 960}, reducedMotion: 'reduce'});
+  const context = await browser.newContext({viewport: {width: 1440, height: 960}, colorScheme:'light', reducedMotion: 'reduce'});
   try {
     const page = await context.newPage(), errors = [];
     page.setDefaultTimeout(15000);
@@ -100,6 +100,13 @@ async function exercise(browser) {
     }
     assert.equal(await apply.isDisabled(), true);
     assert.equal(await page.locator('.ppgw-subscription-editor input').first().isDisabled(), true);
+    const refreshNodes=page.getByRole('button',{name:'更新全部订阅',exact:true});
+    assert.ok(await refreshNodes.isDisabled());
+    const disabledStyle=await refreshNodes.evaluate(button=>{
+      const style=getComputedStyle(button);
+      return [style.backgroundColor,style.borderTopStyle,style.borderTopColor,style.opacity];
+    });
+    assert.deepEqual(disabledStyle,['rgb(241, 245, 249)','dashed','rgb(100, 116, 139)','1']);
     releaseInitialRead();
     const reload = page.getByRole('button', {name: '重新读取', exact: true});
     await page.getByText('读取当前配置失败，请点击“重新读取”后再保存。', {exact: true}).waitFor();

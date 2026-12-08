@@ -13,12 +13,14 @@
 .source-editor .item {padding:12px 14px;margin:0 0 10px;border:1px solid var(--edge);border-radius:12px;background:var(--row-hover);box-shadow:none;min-width:0}
 .source-editor .editor-item-tools {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .source-editor .editor-item-tools strong {flex:1;min-width:100px;font-size:12px;overflow-wrap:anywhere}
-.source-editor .editor-item-tools .btn {padding:3px 8px;min-height:26px;font-size:11px;border-radius:7px;background:transparent;box-shadow:none}
-.source-editor .editor-item-tools .btn:nth-of-type(3) {color:var(--err-text);border-color:color-mix(in srgb,var(--err) 30%,transparent)}
-.source-editor .editor-item-tools .editor-copy {color:var(--down-text);border-color:color-mix(in srgb,var(--down) 30%,transparent)}
+.source-editor .editor-item-tools .btn{padding:3px 8px;min-height:26px;font-size:11px;border-radius:7px}
+.source-editor .editor-item-tools .btn:enabled{background:transparent;box-shadow:none}
+.source-editor .editor-item-tools .btn:nth-of-type(3):enabled {color:var(--err-text);border-color:color-mix(in srgb,var(--err) 30%,transparent)}
+.source-editor .editor-item-tools .editor-copy:enabled {color:var(--down-text);border-color:color-mix(in srgb,var(--down) 30%,transparent)}
 .source-editor .editor-empty {margin:0 0 10px;color:var(--text-2);font-size:12px}
 .source-editor .editor-section-footer {display:flex;justify-content:center;padding-top:2px}
-.source-editor .editor-add {padding:7px 14px;min-height:34px;font-size:12px;color:var(--brand-text);background:var(--brand-soft);border:1px solid var(--edge)}
+.source-editor .editor-add{padding:7px 14px;min-height:34px;font-size:12px}
+.source-editor .editor-add:enabled{color:var(--brand-text);background:var(--brand-soft);border:1px solid var(--edge)}
 .source-editor .editor-grid,.source-editor .item>.row.editor-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}
 .source-editor .subs .item>.row.editor-grid {grid-template-columns:minmax(180px,240px) minmax(0,1fr)}
 .source-editor .editor-field {display:flex;flex-direction:column;gap:5px;min-width:0;margin:0;font-size:12px}
@@ -45,7 +47,8 @@
 .source-editor .editor-token {display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:2px 8px 2px 10px;min-height:25px;border:1px solid var(--edge-strong);border-radius:20px;background:var(--brand-soft);font-size:12px;color:var(--brand-text)}
 .source-editor .editor-token>span {min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .source-editor .editor-token button {border:0;background:none;padding:0 2px;color:var(--text-2);font:inherit;font-size:15px;cursor:pointer;line-height:1}
-.source-editor .editor-token-row>.btn {padding:2px 10px;min-height:26px;border:1px dashed var(--edge-strong);border-radius:20px;box-shadow:none;background:transparent;font-size:11px;color:var(--text-2)}
+.source-editor .editor-token-row>.btn{padding:2px 10px;min-height:26px;border-radius:20px;font-size:11px}
+.source-editor .editor-token-row>.btn:enabled{border:1px dashed var(--edge-strong);box-shadow:none;background:transparent;color:var(--text-2)}
 .source-editor .editor-token-entry {display:flex;align-items:center;gap:5px;max-width:100%;min-width:0}
 .source-editor .editor-token-entry input {width:210px;max-width:100%;min-height:28px;padding:3px 8px;font-size:12px}
 .source-editor .editor-token-entry .btn {padding:3px 9px;min-height:28px;font-size:11px}

@@ -29,7 +29,7 @@
 .rule-target:enabled::after{content:' ▾';color:var(--brand-text)}
 .rule-target:enabled:hover{border-color:var(--brand)}
 .rules-page .rule-target:disabled{cursor:default}
-.rules-page .layout-actions .btn[aria-expanded=true]{background:var(--brand-soft);color:var(--brand-text);border-color:var(--brand)}
+.rules-page .layout-actions .btn[aria-expanded=true]:enabled{background:var(--brand-soft);color:var(--brand-text);border-color:var(--brand)}
 .rule-data-tools .rules-provider-actions{padding:0 0 12px}
 .rule-data-tools .rule-provider-list{padding:0}
 .rule-chain{display:block;margin-top:3px;font:11px 'Twemoji Country Flags',system-ui,sans-serif;color:var(--text-2);overflow-wrap:anywhere}
