@@ -2,7 +2,7 @@
 .monitor-page{padding:28px 30px;min-width:0;max-width:1900px;margin:auto}
 .monitor-page h1{font-size:25px;margin:0 10px 0 0}.monitor-page h2{font-size:18px;margin:0}.monitor-page h3{font-size:15px;margin:0}
 .monitor-head,.monitor-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px}.monitor-head h1,.monitor-head h2{margin-right:auto}
-.monitor-page input,.monitor-page select{min-width:0;max-width:100%;border:1px solid var(--edge);background:var(--panel);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit}.monitor-page input[type=search]{width:200px}.monitor-page input[type=checkbox]{width:16px;height:16px;accent-color:var(--brand)}
+.monitor-page input:not([type=checkbox]),.monitor-page select{min-width:0;max-width:100%;border:1px solid var(--ui-border-input);background:var(--panel);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit}.monitor-page input[type=search]{width:200px}
 .monitor-page .btn{font-size:13px;padding:8px 12px}.monitor-page button:is([aria-pressed=true],[aria-selected=true]){background:var(--brand-soft);color:var(--brand-text);border-color:var(--brand)}
 .monitor-field{display:inline-flex;align-items:center;gap:7px;font-size:13px}.monitor-columns{margin:16px 0;padding:12px;border:1px solid var(--edge);border-radius:10px}.monitor-columns summary{cursor:pointer}.monitor-columns label{margin:12px 14px 0 0}.monitor-head>input[type=search]{min-width:140px;flex:0 1 200px}.monitor-tabs{display:flex;gap:4px;flex-shrink:0}
 .monitor-status{padding:12px 14px;background:var(--brand-soft);border-radius:10px;overflow-wrap:anywhere}.monitor-hint,.monitor-progress{font-size:13px;color:var(--text-2);line-height:1.7;overflow-wrap:anywhere}
@@ -39,7 +39,7 @@
 .client-remark-options-body>.btn{justify-self:start;color:var(--err-text);max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .client-remarks-dialog .client-remark-address-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .client-remarks-dialog .monitor-field{display:grid;gap:5px;min-width:0;color:var(--text-2)}
-.client-remarks-dialog :is(input,select){box-sizing:border-box;width:100%;min-width:0;padding:8px;border:1px solid var(--edge-strong);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}
+.client-remarks-dialog :is(input:not([type=checkbox]),select){box-sizing:border-box;width:100%;min-width:0;padding:8px;border:1px solid var(--ui-border-input);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}
 .client-remarks-dialog input[aria-invalid=true]{border-color:var(--err)}
 .client-remarks-dialog .client-remark-ip{display:block;min-width:0;color:var(--text-2);overflow-wrap:anywhere}
 .client-remark-addresses{display:flex;flex-wrap:wrap;gap:6px;min-width:0}

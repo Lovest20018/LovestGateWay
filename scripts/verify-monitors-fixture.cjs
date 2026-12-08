@@ -138,6 +138,20 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.equal(await conn.locator('tbody td[data-column=actions]').first().textContent(),'已关闭');
   await closedTab.press('ArrowLeft');assert.equal(await activeTab.getAttribute('aria-selected'),'true');
   await conn.getByText('列设置',{exact:true}).click();await conn.getByLabel('入站',{exact:true}).check();assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('conns_cols')).future),true);
+  for(const [theme,background,tick] of [
+    ['dark','rgb(96, 165, 250)','rgb(9, 13, 22)'],
+    ['light','rgb(29, 78, 216)','rgb(255, 255, 255)'],
+  ]){
+    await setAppearance(page,theme);
+    const checked=conn.locator('.monitor-columns input[type=checkbox]:checked').first();
+    assert.ok(await checked.isVisible());
+    const appearance=await checked.evaluate(input=>{
+      const style=getComputedStyle(input),mark=getComputedStyle(input,'::after');
+      return [style.backgroundColor,style.width,style.height,style.padding,mark.borderRightColor,mark.borderRightWidth,mark.content];
+    });
+    assert.deepEqual(appearance,[background,'17px','17px','0px',tick,'2px','""'],theme+' checked column control');
+  }
+  checks.push('column checkboxes: square checked control and contrasting checkmark in both themes');
   await conn.getByRole('button',{name:'关闭全部',exact:true}).click();await conn.getByRole('button',{name:'取消',exact:true}).click();assert.equal(writes().length,0);await conn.getByRole('button',{name:'关闭连接 connection-1',exact:true}).click();await page.waitForTimeout(250);assert.equal(writes().at(-1).target,'/connections/connection-1');checks.push('connections: bounded rows, filters, history, preferences, explicit close, cancelled close-all');
   const beforeIdle=connections;connections=null;await conn.getByRole('tab',{name:'活动（0）',exact:true}).waitFor();assert.equal(await conn.getByText('连接状态响应无效，请稍后重试。',{exact:true}).count(),0);connections=beforeIdle;checks.push('connections: native null idle list, keyboard tabs and closed rows with plain status');
   await hidden(true);const reads=requests.filter(row=>row.target==='/connections').length;await page.waitForTimeout(1200);assert.equal(requests.filter(row=>row.target==='/connections').length,reads);await hidden(false);
