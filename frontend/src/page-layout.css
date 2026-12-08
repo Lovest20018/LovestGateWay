@@ -200,5 +200,5 @@
   .proxies-page .proxy-preferences>label{min-height:44px}
 }
 .monitor-status,.rules-status,.rules-notice,.proxies-status,.proxies-notice{border:1px solid var(--edge);border-inline-start:3px solid var(--brand)}
-@media(max-width:760px){.page-tabs>button,.ppgw-gateway .page-tabs>button{min-height:44px}}
+@media(max-width:760px){.page-tabs>button,.ppgw-gateway .page-tabs>button,.layout-page .monitor-tabs>.btn{min-height:44px}}
 }

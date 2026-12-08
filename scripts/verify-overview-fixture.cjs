@@ -109,16 +109,34 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     await page.waitForFunction(()=>Number(document.querySelector('[data-chart=cpu] .overview-chart')?.dataset.samples)>0);const retainedSamples=Number(await overview.locator('[data-chart=cpu] .overview-chart').getAttribute('data-samples'));
     await page.goForward();await page.waitForURL('**/#/proxies');await page.locator('#proxies-page').getByRole('heading',{name:'代理',exact:true}).waitFor();
     await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();assert.ok(Number(await overview.locator('[data-chart=cpu] .overview-chart').getAttribute('data-samples'))>=retainedSamples,'returning with the same session retains recent samples');
-    for(const width of [375,320]){
+    for(const width of [390,375,320]){
       await page.setViewportSize({width,height:900});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
       await capture('overview-source-mobile-'+width+'.png');
+      const geometry=await overview.locator('.overview-stat strong[data-field^=rate-]').evaluateAll(nodes=>{
+        const labels=['999.9 MB/s','810.0 MB/s','189.9 MB/s'];
+        const saved=nodes.map(node=>node.textContent);
+        try{
+          nodes.forEach((node,i)=>{node.textContent=labels[i];});
+          const boxes=nodes.map(node=>{
+            const range=document.createRange();
+            range.selectNodeContents(node);
+            const {left,right}=range.getBoundingClientRect();
+            return {left,right};
+          });
+          return {boxes,overflow:document.documentElement.scrollWidth>innerWidth};
+        }finally{nodes.forEach((node,i)=>{node.textContent=saved[i];});}
+      });
+      assert.equal(geometry.boxes.length,3);
+      assert.ok(geometry.boxes.every((box,i)=>box.left>=0&&box.right<=width&&(!i||geometry.boxes[i-1].right<=box.left)),JSON.stringify({width,...geometry}));
+      assert.equal(geometry.overflow,false);
+
     }
     hold=true;for(let i=0;i<100&&!releaseHeld;i++)await page.waitForTimeout(50);assert.equal(typeof releaseHeld,'function');
     await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=connections]').click();
     await page.locator('#overview-page').waitFor({state:'detached'});hold=false;releaseHeld();await page.waitForTimeout(100);assert.equal(await page.locator('#overview-page').count(),0);assert.deepEqual(errors,[]);
     delete fixture.cpu.cloudflared;delete fixture.memory.cloudflared_rss;expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?without-cloudflared#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
-    const report={syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[375,320],backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
+    const report={syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'overview-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));await context.close();
   }finally{await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});
