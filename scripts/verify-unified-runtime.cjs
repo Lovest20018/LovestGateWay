@@ -71,7 +71,11 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     await page.evaluate(()=>{window.documentIdentity='same-document';});
     const pages=[];
     assert.equal(await page.locator('#shell-nav [data-route]>.shell-icon').count(),11);
-    const brandLogo=page.locator('#shell-nav .shell-brand img');assert.equal(await brandLogo.getAttribute('src'),'/ui/lovestgateway.svg');await page.waitForFunction(()=>document.querySelector('.shell-brand img')?.naturalWidth>0);
+    const manifest=JSON.parse(await fs.readFile(path.join(output,'manifest.json'),'utf8'));
+    const brandLogo=page.locator('#shell-nav .shell-brand img'),logoSrc=await brandLogo.getAttribute('src');
+    assert.equal(logoSrc,'/ui/'+manifest.assets['lovestgateway.svg']);
+    assert.match(logoSrc,/^\/ui\/lovestgateway\.[a-f0-9]{12}\.svg$/);
+    await page.waitForFunction(()=>document.querySelector('.shell-brand img')?.naturalWidth>0);
     for(const key of ['proxies','rules','connections','traffic','distribution','logs','region']){
       await page.locator('#shell-nav [data-route="'+key+'"]').click();
       await page.waitForURL('**/#/'+key);

@@ -51,9 +51,34 @@ class DashboardTests(unittest.TestCase):
             for name in SHARED:
                 shutil.copyfile(ROOT/UPSTREAM/name, project/UPSTREAM/name)
             output = project/'ui'
+            logo_source = project/'frontend/src/lovestgateway.svg'
+            original = logo_source.read_bytes()
+            previous = None
             with patch.object(dashboard, 'ROOT', project):
-                self.assertTrue((output/dashboard.prepare_dashboard(output)).is_file())
-            self.assertEqual((output/'lovestgateway.svg').read_bytes(), (SOURCE/'lovestgateway.svg').read_bytes())
+                for contents in (original, original + b'\n'):
+                    logo_source.write_bytes(contents)
+                    entry = dashboard.prepare_dashboard(output)
+                    manifest = json.loads((output/'manifest.json').read_bytes())
+                    logo = manifest['assets']['lovestgateway.svg']
+                    digest = hashlib.sha256(contents).hexdigest()[:12]
+                    self.assertEqual(logo, f'lovestgateway.{digest}.svg')
+                    for name in (logo, 'lovestgateway.svg'):
+                        self.assertEqual((output/name).read_bytes(), contents)
+                    self.assertEqual(manifest['precompressed'][logo], logo+'.gz')
+                    self.assertEqual(gzip.decompress((output/(logo+'.gz')).read_bytes()), contents)
+                    index = (output/'index.html').read_text(encoding='utf-8')
+                    shell = (output/entry).read_text(encoding='utf-8')
+                    self.assertIn(f'href="/ui/{logo}"', index)
+                    self.assertIn(f"'./{logo}'", shell)
+                    self.assertNotIn('/ui/lovestgateway.svg', index + shell)
+                    if previous:
+                        old_logo, old_entry = previous
+                        self.assertNotEqual(logo, old_logo)
+                        self.assertNotEqual(entry, old_entry)
+                        self.assertNotIn(old_logo, index + shell)
+                        for name in (old_logo, old_logo+'.gz'):
+                            self.assertFalse((output/name).exists())
+                    previous = logo, entry
             for name in SHARED:
                 self.assertEqual((output/name).read_bytes(), (ROOT/UPSTREAM/name).read_bytes())
 

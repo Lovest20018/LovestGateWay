@@ -11,7 +11,7 @@ export async function build(output=join(here,'dist')) {
   // Delete only prior manifest-owned basenames; never recursively remove a caller's path.
   let previous={};
   try { previous=JSON.parse(await readFile(join(output,'manifest.json'),'utf8'))||{}; }catch{}
-  const owned=Object.values(previous.assets||{}).filter(name=>typeof name==='string'&&/^[a-z_-]+\.[a-f0-9]{12}\.(js|css|html)$/.test(name));
+  const owned=Object.values(previous.assets||{}).filter(name=>typeof name==='string'&&/^[a-z_-]+\.[a-f0-9]{12}\.(js|css|html|svg)$/.test(name));
   // Older manifests owned the retired bundle through precompressed, not assets.
   for(const [name,compressed] of Object.entries(previous.precompressed||{})){
     if(/^bundle\.[A-Za-z0-9_-]+\.js$/.test(name)&&compressed===name+'.gz')owned.push(name);
@@ -29,6 +29,7 @@ export async function build(output=join(here,'dist')) {
   // All active routes are maintained source modules. Keep only shared upstream assets.
   for(const name of ['TwemojiCountryFlags.woff2','paopaogateway.svg']) await copyFile(join(original,name),join(output,name));
   await copyFile(join(src,'lovestgateway.svg'),join(output,'lovestgateway.svg'));
+  await emit('lovestgateway.svg',await readFile(join(src,'lovestgateway.svg')));
   const core=await Promise.all(['theme.css','shell.css','page-layout.css'].map(name=>textFile(join(src,name))));
   await emit('core.css',core.join('\n'));
   // Route links precede core.css so its page-layout rules win within the pages layer.

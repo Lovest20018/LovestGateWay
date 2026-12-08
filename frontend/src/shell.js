@@ -13,6 +13,7 @@ const monitorMount={connections:'mountConnections',traffic:'mountTraffic',distri
 const routeStyles={overview:'./overview.css',proxies:'./proxies.css',rules:'./rules.css',diagnostics:'./diagnostics.css'};
 const routeAssets=createRouteAssetLoader(document);
 let monitor=null,monitorHost=null,monitorRoute='';
+const brandLogoUrl=new URL('./lovestgateway.svg',import.meta.url).pathname;
 const app=document.getElementById('app'),routes=[['overview','概览'],['proxies','代理'],['rules','规则'],['connections','连接'],['traffic','流量'],['distribution','分布'],['logs','日志'],['region','区域'],['subscriptions','订阅'],['settings','设置'],['diagnostics','诊断']];
 const navigationGroups=[['网络',['overview','proxies','rules']],['观测',['connections','traffic','distribution','logs','region']],['管理',['subscriptions','settings','diagnostics']]];
 let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null,route='',timer=null,authenticated=false,runtimePaused=false,routeSequence=0;
@@ -149,7 +150,7 @@ function shell(){
   app.replaceChildren();
   const nav=el('nav',{id:'shell-nav','aria-label':'主导航'});
   const brand=el('a',{href:'#/overview',class:'shell-brand','aria-label':'LovestGateWay 概览',title:'LovestGateWay',onclick:e=>{e.preventDefault();navigate('#/overview');}});
-  brand.append(el('img',{src:'/ui/lovestgateway.svg',width:'30',height:'30',alt:''}),el('span',{class:'shell-wordmark'},[el('span',{text:'Lovest'}),el('b',{text:'GateWay'})]));
+  brand.append(el('img',{src:brandLogoUrl,width:'30',height:'30',alt:''}),el('span',{class:'shell-wordmark'},[el('span',{text:'Lovest'}),el('b',{text:'GateWay'})]));
   const collapse=button('',()=>{localStorage.setItem('ppgw-nav-collapsed',String(!app.classList.contains('shell-sidebar-collapsed')));syncSidebar();});
   collapse.id='shell-collapse';collapse.setAttribute('aria-controls','shell-nav-links');collapse.append(icon('panel-left'));
   nav.append(el('div',{class:'shell-nav-head'},[brand,collapse]));
@@ -168,7 +169,7 @@ function shell(){
   nav.append(links,el('div',{class:'shell-nav-footer'},[themeControl(),logout]));
   const menu=button('',()=>setNavigation(!nav.classList.contains('open')));menu.append(icon('menu'));menu.id='shell-menu';menu.setAttribute('aria-label','打开导航');menu.setAttribute('aria-expanded','false');menu.setAttribute('aria-controls','shell-nav');
   const main=el('main',{id:'shell-content'}),backdrop=button('',()=>setNavigation(false));backdrop.id='shell-backdrop';backdrop.hidden=true;backdrop.setAttribute('aria-label','关闭导航');
-  app.append(backdrop,nav,el('div',{class:'shell-main'},[el('header',{class:'shell-bar'},[menu,el('img',{src:'/ui/lovestgateway.svg',width:'26',height:'26',alt:''}),el('strong',{id:'shell-page-title'})]),el('p',{id:'shell-status',role:'status',hidden:''}),el('p',{id:'shell-loading',role:'status',hidden:''}),main]));
+  app.append(backdrop,nav,el('div',{class:'shell-main'},[el('header',{class:'shell-bar'},[menu,el('img',{src:brandLogoUrl,width:'26',height:'26',alt:''}),el('strong',{id:'shell-page-title'})]),el('p',{id:'shell-status',role:'status',hidden:''}),el('p',{id:'shell-loading',role:'status',hidden:''}),main]));
   syncSidebar();setNavigation(false,false);show();scheduleRuntime();
 }
 function login(reauth=false,notice=''){
@@ -220,7 +221,7 @@ function login(reauth=false,notice=''){
     region.hidden=false;
     region.replaceChildren(panel);
   }else{
-    const brand=el('header',{class:'shell-login-brand'},[el('img',{src:'/ui/lovestgateway.svg',width:'32',height:'32',alt:''}),el('strong',{text:'LovestGateWay'})]);
+    const brand=el('header',{class:'shell-login-brand'},[el('img',{src:brandLogoUrl,width:'32',height:'32',alt:''}),el('strong',{text:'LovestGateWay'})]);
     app.replaceChildren(el('main',{class:'shell-login-screen'},[brand,form]));
   }
   password.focus();
