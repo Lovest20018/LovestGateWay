@@ -36,7 +36,8 @@
 .client-remark-options{min-width:0;border-block:1px solid var(--edge)}
 .client-remark-options summary{padding:10px 0;color:var(--text-2);cursor:pointer;overflow-wrap:anywhere}
 .client-remark-options-body{display:grid;gap:10px;padding:2px 0 12px}
-.client-remark-options-body>.btn{justify-self:start;color:var(--err-text);max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.client-remark-options-body>.btn{justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.client-remark-options-body>.btn:enabled{color:var(--err-text)}
 .client-remarks-dialog .client-remark-address-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
 .client-remarks-dialog .monitor-field{display:grid;gap:5px;min-width:0;color:var(--text-2)}
 .client-remarks-dialog :is(input:not([type=checkbox]),select){box-sizing:border-box;width:100%;min-width:0;padding:8px;border:1px solid var(--ui-border-input);border-radius:7px;background:var(--panel);color:var(--text);font:inherit}

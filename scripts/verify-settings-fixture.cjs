@@ -266,7 +266,12 @@ async function main() {
     assert.deepEqual(submitted.at(-1).payload.patch.ini,{openport:true,openport_auth:'fixture-user:fixture:password!'});
     assert.equal(await proxyUser.inputValue(),'fixture-user','the saved username remains visible');assert.equal(await proxyPassword.inputValue(),'');
     assert.match(await proxyStatus.innerText(),/已保存代理账号.*留空/);
-    assert.equal(await page.getByRole('button',{name:'清除已保存的代理账号',exact:true}).isDisabled(),true);
+    const clearSaved=page.getByRole('button',{name:'清除已保存的代理账号',exact:true});
+    assert.equal(await clearSaved.isDisabled(),true);
+    assert.deepEqual(await clearSaved.evaluate(node=>{
+      const style=getComputedStyle(node);
+      return [style.borderTopStyle,style.backgroundColor,style.color];
+    }),['dashed','rgb(241, 245, 249)','rgb(82, 96, 117)']);
     assert.doesNotMatch(await page.evaluate(()=>JSON.stringify({localStorage,sessionStorage})),/fixture-user|fixture:password!|changed-password/);
     await proxySection.screenshot({path:path.join(root,'dist/proxy-settings-desktop.png')});
     await page.setViewportSize({width:320,height:740});

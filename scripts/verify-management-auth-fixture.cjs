@@ -10,7 +10,7 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
   await fs.mkdir(evidence,{recursive:true});
   const browser=await launchFixtureBrowser();
   try{
-    const context=await browser.newContext({viewport:{width:1440,height:1000}}),page=await context.newPage();
+    const context=await browser.newContext({colorScheme:'light',viewport:{width:1440,height:1000}}),page=await context.newPage();
     await context.tracing.start({screenshots:true,snapshots:true});
     page.setDefaultTimeout(12000);
     const errors=[],writes=[],jobReads=[];let denied='',job=null,jobState='running',configReads=0,editorReads=0,subscriptionOperation=null;
@@ -189,6 +189,9 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
     const submitted=writes.filter(row=>row.target.endsWith('/settings/apply')).length;
     await page.locator('#apply').click();
     const panel=page.locator('#reauth-panel');await panel.getByText('管理密码已更新，请使用新密码重新登录。',{exact:true}).waitFor();
+    const notice=panel.locator('.shell-login-status');
+    assert.equal(await notice.getAttribute('data-tone'),'info');
+    assert.equal(await notice.evaluate(node=>getComputedStyle(node).borderLeftColor),'rgb(29, 78, 216)');
     assert.equal(await page.evaluate(secret=>JSON.stringify([localStorage,sessionStorage]).includes(secret),replacement),false);
     await panel.getByLabel('管理密码',{exact:true}).fill(replacement);await panel.getByRole('button',{name:'登录',exact:true}).click();
     await panel.waitFor({state:'detached'});await page.waitForFunction(()=>!sessionStorage.getItem('lovestgateway-job'));

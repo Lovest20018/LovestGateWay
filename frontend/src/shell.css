@@ -37,7 +37,8 @@ html,body,#app{min-height:100%;margin:0}
 .shell-password-field input{width:100%;min-height:44px;padding-right:48px}
 .shell-password-toggle{position:absolute;right:1px;top:1px;bottom:1px;width:44px;border:0;background:transparent;color:var(--text-2);cursor:pointer}
 .shell-login .btn-brand{min-height:44px;justify-content:center}
-.shell-login-status{margin:0;padding:8px 12px;color:var(--ui-error);background:var(--ui-error-soft);border-left:3px solid currentColor}
+.shell-login-status{margin:0;padding:8px 12px;color:var(--text);background:var(--brand-soft);border-left:3px solid var(--brand)}
+.shell-login-status[data-tone=error]{color:var(--ui-error);background:var(--ui-error-soft);border-left-color:currentColor}
 .shell-login-status:empty{display:none}
 #shell-status{padding:10px 24px;color:var(--err-text)}
 @media(min-width:760.01px){

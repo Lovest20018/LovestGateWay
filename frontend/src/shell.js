@@ -185,7 +185,7 @@ function login(reauth=false,notice=''){
   toggle.className='shell-password-toggle';
   toggle.setAttribute('aria-label','显示密码');
   toggle.append(icon('eye'));
-  const status=el('p',{class:'shell-login-status',role:'status',text:notice});
+  const status=el('p',{class:'shell-login-status',role:'status','data-tone':'info',text:notice});
   const submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'});
   const form=el('form',{class:'shell-login glass'},[
     el('span',{class:'shell-lock'},[icon('lock')]),
@@ -197,6 +197,7 @@ function login(reauth=false,notice=''){
   form.onsubmit=async event=>{
     event.preventDefault();
     submit.disabled=true;
+    status.dataset.tone='info';
     status.textContent='正在验证…';
     try{
       await loginSession(password.value);
@@ -212,6 +213,7 @@ function login(reauth=false,notice=''){
         gateway?.resumeAfterLogin();
       }else shell();
     }catch(error){
+      status.dataset.tone='error';
       status.textContent=error.name==='TimeoutError'?'连接超时，请重试。':error.message;
     }finally{submit.disabled=false;}
   };
