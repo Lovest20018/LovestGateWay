@@ -1,6 +1,6 @@
 # LovestGateWay
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.11/lovestgateway.svg" width="320" height="96" alt="LovestGateWay">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/lovestgateway.svg" width="320" height="96" alt="LovestGateWay">
 
 [![正式版](https://img.shields.io/github/v/release/Lovest20018/LovestGateWay)](https://github.com/Lovest20018/LovestGateWay/releases/latest)
 [![Debian CI](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml/badge.svg)](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml)
@@ -43,26 +43,26 @@
 
 LovestSub 合并订阅的有效 `hosts`，网关的基础 DNS 和 `paopaogateway.dns` 仍由 `base.yaml` 决定。节点使用 `hosts` 域名别名时会展开到目标域名并保留原 TLS SNI。 [完整差异与上游评审记录](docs/project-differences-and-web-settings.md)
 
-## v0.2.13
+## v0.2.14
 
-- 运行历史 SQLite 采集改用 WAL 模式、批量查重与按需清理，补齐客户端与时间索引。
-- 精简面板首屏资源，合并公共基础样式并按路由按需加载设置、订阅与页面样式。
-- 区分设置与订阅服务不可用提示，统一 Debian 后台运行参数并优化连接聚合淘汰效率。
+- 更换新版 LovestGateWay 品牌标识，前端图标改为内容哈希加载并保留兼容路径，升级后自动刷新新图标。
+- 全面刷新 Web 管理面板与全屏登录页视觉体系，统一钴蓝主色、实体高对比表面、表单边框与按钮禁用态样式，支持密码显隐切换。
+- 优化多系列图表配色、亮色文本对比度、窄屏速率排布与移动端触控高度，并刷新演示界面截图。
 
-升级沿用已有配置、订阅、设备备注与运行历史。 [v0.2.13 发布说明](docs/releases/0.2.13.md)
+升级沿用已有配置、订阅、设备备注与运行历史。 [v0.2.14 发布说明](docs/releases/0.2.14.md)
 
 ## 界面预览
 
-以下为 v0.2.11 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
+以下为 v0.2.14 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
 
-![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.11/docs/images/overview.png)
+![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/overview.png)
 
 <details>
 <summary>查看代理页面与暗色手机界面</summary>
 
-![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.11/docs/images/proxies.png)
+![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/proxies.png)
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.11/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
 
 </details>
 
