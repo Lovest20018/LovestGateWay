@@ -139,6 +139,8 @@ pub struct ConnRecord {
     pub head: AtomicU64,
     pub head_len: AtomicU8,
 
+    // Set exactly once at registration, before any counters can be folded.
+    pub(crate) device_id: std::sync::OnceLock<Option<u32>>,
     pub agg_counted: AtomicBool,
 
     pub socks_src_port: AtomicU16,
@@ -173,9 +175,14 @@ impl ConnRecord {
             kind: RecordKind::Normal,
             head: AtomicU64::new(0),
             head_len: AtomicU8::new(0),
+            device_id: Default::default(),
             agg_counted: AtomicBool::new(false),
             socks_src_port: AtomicU16::new(0),
         }
+    }
+
+    pub fn device_id(&self) -> Option<u32> {
+        self.device_id.get().copied().flatten()
     }
 
     pub fn set_head(&self, bytes: &[u8]) {

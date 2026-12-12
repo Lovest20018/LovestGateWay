@@ -430,6 +430,9 @@ impl sb_web::TrafficSource for WebTraffic {
         }
         self.shared.agg.snapshot_json()
     }
+    fn device_activity(&self) -> std::collections::HashMap<u32, (u64, u64)> {
+        self.shared.agg.device_activity()
+    }
     fn totals(&self) -> (u64, u64) {
         let _traffic = self.shared.lock_traffic();
         self.shared.traffic.totals()
@@ -1175,6 +1178,7 @@ fn conn_json(r: &ConnRecord) -> serde_json::Value {
     };
     serde_json::json!({
         "id": r.id.0.to_string(),
+        "client_device_id": r.device_id(),
         "metadata": {
             "network": r.transport.as_str(),
             "type": conn_type,

@@ -224,6 +224,13 @@ async fn client_remarks(
 
     if req.method == "GET" {
         let body = match query_param(&req.path, "view").as_deref() {
+            Some("activity") => {
+                let totals = cfg.traffic.as_ref().map(|source| source.device_activity()).unwrap_or_default();
+                let activity: std::collections::BTreeMap<_, _> = totals.into_iter()
+                    .map(|(id, (bytes, last_seen))| (id, serde_json::json!({"bytes": bytes, "last_seen": last_seen})))
+                    .collect();
+                serde_json::to_vec(&serde_json::json!({"activity": activity}))?
+            }
             Some("devices") => serde_json::to_vec(&cfg.client_remarks.device_snapshot())?,
             Some("neighbor") => {
                 let Some(ip) = query_param(&req.path, "ip").and_then(|value| normalize_ip(&value)) else {
@@ -276,7 +283,7 @@ async fn client_remarks(
         Ok(Ok(body)) => {
             return respond::send(stream, 200, "OK", REMARKS_HEADERS, &body, ka).await;
         }
-        Ok(Err(UpdateError::Invalid(code @ ("IP_ALREADY_ASSIGNED" | "MAC_ALREADY_ASSIGNED" | "NEIGHBOR_CHANGED" | "MAC_BINDING_CHANGED")))) => {
+        Ok(Err(UpdateError::Invalid(code @ ("IP_ALREADY_ASSIGNED" | "IP_MAC_CONFLICT" | "MAC_ALREADY_ASSIGNED" | "NEIGHBOR_CHANGED" | "MAC_BINDING_CHANGED")))) => {
             return remarks_error(stream, 409, "Conflict", code, ka).await;
         }
         Ok(Err(UpdateError::Invalid("REMARKS_STORAGE_UNREADABLE"))) => {

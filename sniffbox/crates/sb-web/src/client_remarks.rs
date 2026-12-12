@@ -3,7 +3,7 @@
 use crate::client_neighbors::{ClientNeighbors, MacBinding, NeighborSuggestion};
 use arc_swap::ArcSwap;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, Write};
 use std::net::IpAddr;
@@ -60,12 +60,21 @@ pub(crate) struct NeighborPreview {
 struct State {
     last_id: u32,
     devices: Devices,
+    // Runtime observations never become configured IPs. Only explicit changes reach disk.
+    observations: BTreeMap<String, MacBinding>,
+    live: BTreeMap<String, u32>,
+    conflicts: BTreeMap<String, u32>,
+    effective: HashMap<IpAddr, u32>,
 }
 
 #[derive(Serialize)]
 pub(crate) struct DeviceSnapshot {
     devices: Devices,
     remarks: Remarks,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    live: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    conflicts: BTreeMap<String, u32>,
 }
 
 #[derive(Serialize)]
@@ -139,11 +148,13 @@ impl ClientRemarksStore {
         if let Err(error) = &loaded {
             tracing::warn!(%error, "device remarks could not be read; writes disabled");
         }
+        let mut state = loaded.unwrap_or_default();
+        state.resolve();
         Self {
             path: Some(path),
             write_blocked,
             writes: Mutex::new(()),
-            state: ArcSwap::from_pointee(loaded.unwrap_or_default()),
+            state: ArcSwap::from_pointee(state),
         }
     }
 
@@ -154,6 +165,22 @@ impl ClientRemarksStore {
             writes: Mutex::new(()),
             state: ArcSwap::from_pointee(State::default()),
         }
+    }
+
+    pub fn device_id(&self, address: IpAddr) -> Option<u32> {
+        self.state.load().effective.get(&address.to_canonical()).copied()
+    }
+
+    pub(crate) fn observe(&self, observations: BTreeMap<String, MacBinding>) {
+        let _write = self.writes.lock().unwrap();
+        let state = self.state.load_full();
+        if observations == state.observations {
+            return;
+        }
+        let mut next = (*state).clone();
+        next.observations = observations;
+        next.resolve();
+        self.state.store(Arc::new(next));
     }
 
     pub(crate) fn snapshot(&self) -> Remarks {
@@ -215,6 +242,7 @@ impl ClientRemarksStore {
                 },
             );
         }
+        next.resolve();
         let remarks = next.remarks();
         self.commit(next)?;
         Ok(UpdatedRemark {
@@ -313,6 +341,16 @@ impl ClientRemarksStore {
                 None => next.allocate_id()?,
             };
             for ip in &device.ips {
+                // Never accept a manual transfer that would immediately be hidden by
+                // a different confirmed identity. Unrelated edits remain possible.
+                if next.owner(ip) != Some(id)
+                    && let Some(binding) = next.observations.get(ip)
+                    && !device.macs.contains(binding)
+                    && (next.mac_owner(binding).is_some()
+                        || device.macs.iter().any(|mac| mac.interface == binding.interface))
+                {
+                    return Err(UpdateError::Invalid("IP_MAC_CONFLICT"));
+                }
                 if let Some(owner) = next.owner(ip)
                     && owner != id
                 {
@@ -326,6 +364,7 @@ impl ClientRemarksStore {
             next.devices.insert(id, device);
             id
         };
+        next.resolve();
         let snapshot = next.snapshot();
         self.commit(next)?;
         Ok(UpdatedDevice {
@@ -379,21 +418,57 @@ impl State {
         Ok(self.last_id)
     }
 
+    fn resolve(&mut self) {
+        let mut known = BTreeMap::new();
+        let mut saved = BTreeMap::new();
+        for (&id, device) in &self.devices {
+            for binding in &device.macs {
+                known.insert(binding, id);
+            }
+            for ip in &device.ips {
+                saved.insert(ip.as_str(), id);
+            }
+        }
+        self.live.clear();
+        self.effective.clear();
+        // Once a lease is contradicted, an aging neighbor must not revive the old label.
+        self.conflicts.retain(|ip, id| saved.get(ip.as_str()) == Some(id));
+        for (ip, binding) in &self.observations {
+            let matched = known.get(binding).copied();
+            if let Some(&id) = saved.get(ip.as_str()) {
+                let device = &self.devices[&id];
+                let same_lan = device.macs.iter().any(|b| b.interface == binding.interface);
+                if matched.is_some_and(|owner| owner != id) || same_lan && matched != Some(id) {
+                    self.conflicts.insert(ip.clone(), id);
+                } else if matched == Some(id) {
+                    self.conflicts.remove(ip);
+                }
+            }
+            if let Some(id) = matched {
+                self.live.insert(ip.clone(), id);
+            }
+        }
+        for (ip, id) in saved {
+            if !self.conflicts.contains_key(ip) {
+                self.effective.insert(ip.parse().expect("normalized IP"), id);
+            }
+        }
+        for (ip, &id) in &self.live {
+            self.effective.insert(ip.parse().expect("neighbor IP"), id);
+        }
+    }
+
     fn remarks(&self) -> Remarks {
-        self.devices
-            .values()
-            .flat_map(|device| {
-                device
-                    .ips
-                    .iter()
-                    .map(|ip| (ip.clone(), device.remark.clone()))
-            })
+        self.effective.iter()
+            .map(|(ip, id)| (ip.to_string(), self.devices[id].remark.clone()))
             .collect()
     }
 
     fn snapshot(&self) -> DeviceSnapshot {
         DeviceSnapshot {
             devices: self.devices.clone(),
+            live: self.live.clone(),
+            conflicts: self.conflicts.clone(),
             remarks: self.remarks(),
         }
     }
@@ -432,6 +507,7 @@ fn load_state(document: serde_json::Value) -> io::Result<State> {
             return Ok(State {
                 last_id: devices.len() as u32,
                 devices,
+                ..State::default()
             });
         }
         Some(VERSION) => {}
@@ -501,7 +577,7 @@ fn load_state(document: serde_json::Value) -> io::Result<State> {
         .transpose()?
         .unwrap_or(0)
         .max(devices.last_key_value().map_or(0, |(id, _)| *id));
-    Ok(State { last_id, devices })
+    Ok(State { last_id, devices, ..State::default() })
 }
 
 fn load_remarks(document: &serde_json::Value) -> Remarks {
@@ -757,6 +833,48 @@ mod tests {
             .update_device(Some(saved.device_id), vec![], "", &BTreeMap::new(), None)
             .unwrap();
         assert_eq!(reloaded.device_snapshot().devices.len(), 1);
+    }
+
+    #[test]
+    fn confirmed_devices_follow_fresh_leases_without_persisting_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("devices.json");
+        let store = ClientRemarksStore::load(path.clone());
+        let ip = "192.0.2.19";
+        let next = "2001:db8::42";
+        let binding = MacBinding { interface: "lan0".into(), mac: "02:00:00:00:00:01".into() };
+        let other = MacBinding { interface: "lan0".into(), mac: "02:00:00:00:00:02".into() };
+        let source = ClientNeighbors::fixture(ip.parse().unwrap(), [2, 0, 0, 0, 0, 1], 2);
+        let saved = store.update_device(None, vec![ip.into()], "Phone", &BTreeMap::new(),
+            Some(MacEdit::Confirm { ip, binding: binding.clone(), neighbors: Some(&source) })).unwrap();
+        let id = saved.device_id;
+        assert_eq!(saved.snapshot.remarks[ip], "Phone");
+        let raw = fs::read(&path).unwrap();
+        store.observe(BTreeMap::from([(ip.into(), other.clone()), (next.into(), binding.clone())]));
+        let view = store.device_snapshot();
+        assert_eq!(view.live[next], id);
+        assert!(matches!(
+            store.update_device(None, vec![next.into()], "Wrong", &BTreeMap::new(), None),
+            Err(UpdateError::Invalid("IP_MAC_CONFLICT"))
+        ));
+        assert_eq!(view.conflicts[ip], id);
+        assert!(!view.remarks.contains_key(ip));
+        assert_eq!(store.device_id(next.parse().unwrap()), Some(id));
+        assert_eq!(store.device_id(ip.parse().unwrap()), None);
+        assert_eq!(fs::read(&path).unwrap(), raw);
+        store.observe(BTreeMap::new());
+        assert!(store.snapshot().is_empty());
+        store.observe(BTreeMap::from([(ip.into(), binding.clone())]));
+        assert_eq!(store.snapshot()[ip], "Phone");
+        let tablet = ClientNeighbors::fixture(next.parse().unwrap(), [2, 0, 0, 0, 0, 2], 2);
+        let second = store.update_device(None, vec![next.into()], "Tablet", &BTreeMap::new(),
+            Some(MacEdit::Confirm { ip: next, binding: other.clone(), neighbors: Some(&tablet) })).unwrap();
+        store.observe(BTreeMap::from([(ip.into(), other), (next.into(), binding)]));
+        assert_eq!(store.snapshot()[ip], "Tablet");
+        assert_eq!(store.snapshot()[next], "Phone");
+        assert_eq!(store.device_id("::ffff:192.0.2.19".parse().unwrap()), Some(second.device_id));
+        assert_eq!(store.device_snapshot().devices[&id].ips, BTreeSet::from([ip.into()]));
+        assert_eq!(ClientRemarksStore::load(path).snapshot()[ip], "Phone");
     }
 
     #[test]

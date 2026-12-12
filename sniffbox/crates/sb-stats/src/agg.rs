@@ -13,6 +13,7 @@ use std::time::Duration;
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AggKey {
     client: IpAddr,
+    device_id: Option<u32>,
     transport: Transport,
     domain: String,
 }
@@ -21,6 +22,7 @@ impl AggKey {
     fn of(rec: &ConnRecord) -> Self {
         Self {
             client: rec.src.0,
+            device_id: rec.device_id(),
             transport: rec.transport,
             domain: rec.display_domain(),
         }
@@ -142,6 +144,23 @@ impl AggTable {
         prune_rows(&mut rows.values, self.window, max_rows);
     }
 
+    /// A manager request only needs totals for the current reporting window.
+    pub fn device_activity(&self) -> HashMap<u32, (u64, u64)> {
+        let mut totals = HashMap::<u32, (u64, u64)>::new();
+        let now = now_epoch_ms();
+        let window = self.window.as_millis() as u64;
+        for (key, row) in &self.lock().values {
+            if let Some(id) = key.device_id
+                && now.saturating_sub(row.last_ms) < window
+            {
+                let summary = totals.entry(id).or_default();
+                summary.0 = summary.0.saturating_add(row.up).saturating_add(row.down);
+                summary.1 = summary.1.max(row.last_ms);
+            }
+        }
+        totals
+    }
+
     pub fn snapshot_json(&self) -> Arc<String> {
         self.json.load_full()
     }
@@ -205,8 +224,9 @@ struct RowOut<'a> {
 impl Serialize for RowOut<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let (k, r) = (self.k, self.r);
-        let mut m = s.serialize_map(Some(12))?;
+        let mut m = s.serialize_map(Some(13))?;
         m.serialize_entry("client", &DisplayStr(&k.client))?;
+        m.serialize_entry("client_device_id", &k.device_id)?;
         m.serialize_entry("conns", &r.conns)?;
         m.serialize_entry("domain", &k.domain)?;
         m.serialize_entry("down", &r.down)?;
@@ -263,6 +283,28 @@ mod tests {
     }
 
     #[test]
+    fn reused_address_does_not_reassign_old_bytes() {
+        let table = AggTable::new(Duration::from_secs(60));
+        let first = rec("192.0.2.1", 443, Some("fixture.test"));
+        let second = rec("192.0.2.1", 443, Some("fixture.test"));
+        first.device_id.set(Some(1)).unwrap();
+        second.device_id.set(Some(2)).unwrap();
+        table.fold(&first, 10, 0);
+        table.fold(&second, 20, 0);
+        table.fold(&first, 5, 0);
+        table.rebuild(10);
+        let rows = parse(&table);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(table.device_activity()[&1].0, 15);
+        assert_eq!(table.device_activity()[&2].0, 20);
+        for (id, up) in [(1, 15), (2, 20)] {
+            let row = rows.iter().find(|r| r["client_device_id"] == id).unwrap();
+            assert_eq!(row["up"], up);
+            assert_eq!(row["conns"], 1);
+        }
+    }
+
+    #[test]
     fn an_older_rebuild_cannot_replace_a_newer_snapshot_or_undo_clear() {
         let table = AggTable::new(Duration::from_secs(60));
         let record = rec("192.0.2.1", 443, Some("fixture.test"));
@@ -293,6 +335,7 @@ mod tests {
         }
         serde_json::json!({
             "client": k.client.to_string(),
+            "client_device_id": k.device_id,
             "transport": k.transport.as_str(),
             "dport": r.dports.iter().collect::<Vec<_>>(),
             "domain": k.domain,
@@ -334,6 +377,7 @@ mod tests {
     fn key(client: &str, transport: Transport, domain: &str) -> AggKey {
         AggKey {
             client: client.parse().unwrap(),
+            device_id: None,
             transport,
             domain: domain.to_string(),
         }

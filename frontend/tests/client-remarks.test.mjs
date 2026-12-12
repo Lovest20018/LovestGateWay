@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeClientIp,splitHostPort,remarkFor,formatClient,formatSourceDisplay,formatSourceTitle,clientSearchText,
+  deviceFilterOptions,recordName,canEditRecord,normalizeClientIp,splitHostPort,remarkFor,formatClient,formatSourceDisplay,formatSourceTitle,clientSearchText,
   clientFilterOptions,matchingRemarkDevices,groupClientAddresses,logSourceIp,replaceLogSourceIp,replaceLogAnsiSegments,getClientDeviceIndex,getClientRemarks,loadClientRemarks,
   saveClientRemark,saveDeviceRemark,clearClientRemarksCache,subscribeClientRemarks,
 } from '../src/client-remarks.js';
-import {connectionRow,filterConnections} from '../src/connection-model.js';
+import {connectionRow,connectionTracker,filterConnections} from '../src/connection-model.js';
 import {trafficSnapshot,aggregateTraffic,distributions,filterTraffic,sortTraffic} from '../src/traffic-model.js';
 import {ansiSegments,logBuffer,logEvent} from '../src/log-model.js';
 
@@ -162,4 +162,63 @@ test('device saves publish membership changes even when the IP labels stay the s
   await saveDeviceRemark({device:index[ipv4],ips:[ipv4,'[2001:DB8::2]','::ffff:192.0.2.1'],remark,transferFrom:{[ipv6]:2}});
   assert.equal(getClientDeviceIndex()[ipv4],getClientDeviceIndex()[ipv6]);
   assert.deepEqual(events,[remarks]);
+});
+
+test('live MAC recognition overrides conflicting manual leases without copying temporary addresses to disk',async t=>{
+  clearClientRemarksCache();t.after(clearClientRemarksCache);
+  const old='192.0.2.41',rotated='2001:db8::41',binding={interface:'lan0',mac:'02:00:00:00:00:01'};
+  const devices={1:{ips:[old],remark:'手机',macs:[binding]},2:{ips:['192.0.2.52'],remark:'电视'}};
+  let view={devices,conflicts:{[old]:1},live:{[rotated]:1}};
+  t.mock.method(globalThis,'fetch',async()=>Response.json(view));
+  await loadClientRemarks();
+  assert.equal(getClientRemarks()[old],undefined);
+  assert.equal(getClientRemarks()[rotated],'手机');
+  assert.deepEqual(getClientDeviceIndex()[rotated].ips,[old]);
+  view.live[old]=2;
+  await loadClientRemarks({force:true});
+  assert.equal(getClientRemarks()[old],'电视');
+  assert.equal(getClientDeviceIndex()[old].id,2);
+  view.live={};await loadClientRemarks({force:true});
+  assert.equal(getClientRemarks()[old],undefined);
+  assert.equal(getClientRemarks()[rotated],undefined);
+});
+
+test('reused IP keeps separate historical owners, unknown rows, filters and log identities',async t=>{
+  clearClientRemarksCache();t.after(clearClientRemarksCache);
+  const client='192.0.2.42',v6='2001:db8::42',domain='example.com';
+  const devices={1:{ips:[v6],remark:'手机'},2:{ips:[client],remark:'平板'}};
+  t.mock.method(globalThis,'fetch',async()=>Response.json({devices}));
+  await loadClientRemarks();
+  const index=getClientDeviceIndex(),labels=getClientRemarks();
+  const tracker=connectionTracker();
+  tracker.update({connections:[{id:'1',metadata:{sourceIP:client},client_device_id:1}]});
+  const closed=tracker.update({connections:[]}).closed;
+  assert.equal(filterConnections(closed,{query:'手机',remarks:labels}).length,1);
+  assert.equal(filterConnections(closed,{query:'平板',remarks:labels}).length,0);
+  const rows=trafficSnapshot([
+    {client,domain,down:100,client_device_id:1},
+    {client:v6,domain,down:200,client_device_id:1},
+    {client,domain,down:30,client_device_id:2},
+    {client,domain,down:4,client_device_id:null},
+  ]);
+  const grouped=aggregateTraffic(rows,'client',index);
+  assert.deepEqual(grouped.map(r=>[recordName(r.client,r),r.total]),[['手机',300],['平板',30],['',4]]);
+  assert.deepEqual(grouped[0].clients,[client,v6]);
+  assert.equal(aggregateTraffic(rows,'domain',index)[0].members.length,3);
+  assert.deepEqual(distributions(rows,'client',index).map(r=>r.total),[300,30,4]);
+  assert.deepEqual(filterTraffic(rows,{remarks:labels,query:'手机'}),rows.slice(0,2));
+  assert.equal(filterTraffic(rows,{remarks:labels,filters:{client}}).length,3);
+  const choice=deviceFilterOptions(rows,row=>row.client).find(([v])=>v.includes('手机'))[0];
+  assert.deepEqual(filterTraffic(rows,{remarks:labels,filters:{client:choice}}),rows.slice(0,2));
+  assert.equal(canEditRecord(client,rows[0]),false);
+  assert.equal(canEditRecord(client,rows[2]),true);
+  const msg=client+':8080 --> example.com',buffer=logBuffer();
+  buffer.append(rows.slice(0,1).concat(rows.slice(2)).map(r=>logEvent({msg,client_device_id:r.client_device_id})));
+  assert.equal(buffer.filter({remarks:labels,query:'平板'}).length,1);
+  assert.equal(buffer.filter({remarks:labels,query:'手机'}).length,1);
+  assert.equal(replaceLogSourceIp(msg,labels,buffer.rows[0]),'手机 --> example.com');
+  assert.equal(replaceLogSourceIp(msg,labels,buffer.rows[2]),msg);
+  delete devices[1];await loadClientRemarks({force:true});
+  assert.equal(recordName(client,rows[0]),'');
+  assert.equal(replaceLogSourceIp(msg,getClientRemarks(),buffer.rows[0]),msg);
 });

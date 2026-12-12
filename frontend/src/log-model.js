@@ -1,5 +1,5 @@
 import {text,number} from './monitor-model.js';
-import {replaceLogSourceIp} from './client-remarks.js';
+import {recordedIdentity,replaceLogSourceIp} from './client-remarks.js';
 export const levels={trace:0,debug:1,info:2,warn:3,warning:3,error:4,fatal:4};
 export const sourceName=value=>value==='clash'?'ClashCore':value==='sniffbox'?'LovestGateWay':value;
 export const stripAnsi=value=>value.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g,'').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g,'').replace(/\r/g,'');
@@ -17,7 +17,7 @@ export function ansiSegments(raw) {
 export function logEvent(value,at=Date.now()) {
   let row;try{row=typeof value==='string'?JSON.parse(value):value;}catch{return null;}
   if(!row||typeof row!=='object'||typeof row.msg!=='string')return null;
-  const level=text(row.level).toLowerCase();return {ts:number(row.ts)||at,source:text(row.source)||'?',level:Object.hasOwn(levels,level)?level:'info',raw:row.msg,text:stripAnsi(row.msg)};
+  const level=text(row.level).toLowerCase();return {...recordedIdentity(row),ts:number(row.ts)||at,source:text(row.source)||'?',level:Object.hasOwn(levels,level)?level:'info',raw:row.msg,text:stripAnsi(row.msg)};
 }
 export function logReplay() {
   let epoch=null,sequence=0;
@@ -61,7 +61,7 @@ export function logBuffer(limit=2000) {
         if((levels[row.level]??2)<minimum)return false;
         if(!term)return true;
         const source=sourceName(row.source||'');
-        return `${row.text} ${source}`.toLowerCase().includes(term)||Boolean(remarks&&`${replaceLogSourceIp(row.text,remarks)} ${source}`.toLowerCase().includes(term));
+        return `${row.text} ${source}`.toLowerCase().includes(term)||Boolean(remarks&&`${replaceLogSourceIp(row.text,remarks,row)} ${source}`.toLowerCase().includes(term));
       });
     }
   };

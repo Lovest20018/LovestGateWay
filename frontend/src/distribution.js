@@ -1,7 +1,7 @@
 import {monitorClient} from './monitor-client.js';
 import {bytes,date,duration,rateWindow,sortRows} from './monitor-model.js';
 import {trafficSnapshot,distributions,nodeSnapshot} from './traffic-model.js';
-import {formatClient,getClientDeviceIndex,getClientRemarks,mountRemarkTools} from './client-remarks.js';
+import {recordName,canEditRecord,getClientDeviceIndex,getClientRemarks,mountRemarkTools} from './client-remarks.js';
 import {nodeLabel} from './proxy-model.js';
 import {el,button,input,select,page,table,pager,confirmation,metrics,sparkline,streamState} from './monitor-view.js';
 
@@ -34,8 +34,8 @@ export function mountDistribution(host,{initialInfo,onUnauthorized=()=>{}}={}) {
         const item=el('li'),bar=el('span',undefined,'monitor-bar');bar.style.width=(row[state.metric]/max*100)+'%';
         item.append(el('span',String((selection.page-1)*state.size+index+1)));
         if(state.kind==='client'){
-          const label=el('strong',formatClient(row.label,remarks)),clientLabel=el('span',undefined,'monitor-ranking-client'),edit=remarkTools.control();
-          label.title=row.clients.join(' · ');edit.update(row.label);clientLabel.append(label,edit.node);item.append(clientLabel);
+          const label=el('strong',recordName(row.label,row,remarks)||row.label),clientLabel=el('span',undefined,'monitor-ranking-client'),edit=remarkTools.control();
+          label.title=row.clients.join(' · ');edit.update(canEditRecord(row.label,row)?row.label:'');clientLabel.append(label,edit.node);item.append(clientLabel);
         }else item.append(el('strong',row.label||'未知'));
         item.append(el('span',state.metric==='duration'?duration(row.duration):state.metric==='conns'?String(row.conns):bytes(row[state.metric])),bar);return item;
       }));if(!selection.rows.length)state.body.append(el('li','暂无采集数据。'));

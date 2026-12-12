@@ -77,7 +77,11 @@ struct Neighbor {
 
 impl ClientNeighbors {
     /// Observe the selected Debian LAN without probing clients or changing the network.
-    pub fn start(interface: String, shutdown: watch::Receiver<bool>) -> Option<Arc<Self>> {
+    pub fn start(
+        interface: String,
+        shutdown: watch::Receiver<bool>,
+        remarks: Arc<crate::client_remarks::ClientRemarksStore>,
+    ) -> Option<Arc<Self>> {
         if !valid_interface(&interface) {
             return None;
         }
@@ -86,7 +90,7 @@ impl ClientNeighbors {
             snapshot: ArcSwapOption::empty(),
         });
         let reader = Arc::clone(&source);
-        tokio::task::spawn_blocking(move || reader.run(shutdown));
+        tokio::task::spawn_blocking(move || reader.run(shutdown, &remarks));
         Some(source)
     }
 
@@ -108,7 +112,7 @@ impl ClientNeighbors {
         })
     }
 
-    fn run(&self, shutdown: watch::Receiver<bool>) {
+    fn run(&self, shutdown: watch::Receiver<bool>, remarks: &crate::client_remarks::ClientRemarksStore) {
         const GROUPS: u32 = 1 | 4 | 0x40 | 0x400;
         let mut events = RouteSocket::open(GROUPS).ok();
         let mut last = None::<Instant>;
@@ -121,12 +125,22 @@ impl ClientNeighbors {
                 let observed = Instant::now();
                 match read_neighbors(&self.interface, &mut buffer) {
                     Ok(entries) => {
+                        let elapsed = observed.elapsed();
+                        let confirmed = entries.iter()
+                            .filter(|(_, entry)| elapsed <= MAX_SNAPSHOT_AGE && entry.freshness(elapsed).1)
+                            .map(|(ip, entry)| (ip.to_string(), MacBinding {
+                                interface: self.interface.clone(),
+                                mac: format_mac(entry.mac),
+                            }))
+                            .collect();
                         self.snapshot
                             .store(Some(Arc::new(Snapshot { observed, entries })));
+                        remarks.observe(confirmed);
                         healthy = true;
                     }
                     Err(error) => {
                         self.snapshot.store(None);
+                        remarks.observe(Default::default());
                         if healthy {
                             tracing::warn!(interface = %self.interface, %error, "client neighbor observation unavailable");
                         }

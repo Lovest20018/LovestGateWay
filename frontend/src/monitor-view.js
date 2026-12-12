@@ -84,12 +84,16 @@ export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id
             const control=column.action?button('',()=>column.action(view.row),'monitor-cell-button'):accessory?el('span'):cell;
             if(accessory){const contents=el('span',undefined,'monitor-cell-contents');contents.append(control,accessory.node);cell.append(contents);}
             else if(control!==cell)cell.append(control);
-            view.cells.push({cell,control,accessory});tr.append(cell);
+            const secondary=column.secondary?el('small',undefined,'monitor-source-endpoint'):null;
+            if(secondary)cell.append(secondary);
+            view.cells.push({cell,control,accessory,secondary});tr.append(cell);
           }
           views.set(identity,view);
         }
         view.row=row;
-        definitions.forEach((column,index)=>{const {cell,control,accessory}=view.cells[index],value=String(column.value(row)??'—');if(control.textContent!==value)control.textContent=value;const title=column.title?.(row)||value;if(control.title!==title)control.title=title;if(accessory&&cell.title!==title)cell.title=title;if(column.action){control.disabled=!!column.disabled?.(row);control.setAttribute('aria-label',column.accessible?.(row)||value);}accessory?.update(row);cell.dataset.column=column.key;});
+        definitions.forEach((column,index)=>{const {cell,control,accessory,secondary}=view.cells[index];
+          if(secondary){const detail=column.secondary(row);secondary.hidden=!detail;if(secondary.textContent!==detail)secondary.textContent=detail;}
+          const value=String(column.value(row)??'—');if(control.textContent!==value)control.textContent=value;const title=column.title?.(row)||value;if(control.title!==title)control.title=title;if(accessory&&cell.title!==title)cell.title=title;if(column.action){control.disabled=!!column.disabled?.(row);control.setAttribute('aria-label',column.accessible?.(row)||value);}accessory?.update(row);cell.dataset.column=column.key;});
         nodes.push(view.tr);const detail=expansion?.(row);if(detail){const tr=el('tr',undefined,'monitor-expanded'),cell=el('td');cell.colSpan=definitions.length;cell.append(detail);tr.append(cell);nodes.push(tr);}
       }
       if(!nodes.length){const tr=el('tr',undefined,'monitor-empty'),cell=el('td',empty);cell.colSpan=definitions.length;tr.append(cell);nodes.push(tr);}

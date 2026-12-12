@@ -22,6 +22,7 @@ impl LogSource {
 #[derive(Debug, Clone)]
 pub struct LogEvent {
     pub seq: u64,
+    pub client_device_id: Option<u32>,
     pub ts_ms: u64,
     pub source: LogSource,
     pub level: String,
@@ -32,6 +33,7 @@ impl LogEvent {
     pub fn new(source: LogSource, level: impl Into<String>, msg: impl Into<String>) -> Self {
         Self {
             seq: 0,
+            client_device_id: None,
             ts_ms: now_ms(),
             source,
             level: level.into(),
@@ -46,6 +48,7 @@ impl LogEvent {
             "level": self.level,
             "ts": self.ts_ms,
             "msg": self.msg,
+            "client_device_id": self.client_device_id,
         })
         .to_string()
     }
@@ -55,7 +58,46 @@ pub type LogTx = Arc<LogHub>;
 
 const MAX_MESSAGE_BYTES: usize = 4096;
 
+// Parse only the source before the first arrow, never a destination in a chain.
+fn log_client(message: &str) -> Option<std::net::IpAddr> {
+    if !message.contains("->") {
+        return None;
+    }
+    let plain: String;
+    let line = if message.contains('\x1b') {
+        let mut chars = message.chars().peekable();
+        let mut text = String::with_capacity(message.len());
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.next_if_eq(&'[').is_some() {
+                for code in chars.by_ref() {
+                    if ('@'..='~').contains(&code) { break; }
+                }
+            } else {
+                text.push(c);
+            }
+        }
+        plain = text;
+        &plain
+    } else { message };
+    let mut previous = "";
+    let mut first = true;
+    for word in line.split_ascii_whitespace() {
+        if word == "->" || word == "-->" {
+            if let Ok(peer) = previous.parse::<std::net::SocketAddr>() {
+                return Some(peer.ip());
+            }
+            return if first && word == "->" { previous.parse().ok() } else { None };
+        }
+        if word != "UDP" {
+            first = previous.is_empty();
+            previous = word;
+        }
+    }
+    None
+}
+
 pub struct LogHub {
+    remarks: std::sync::OnceLock<Arc<crate::client_remarks::ClientRemarksStore>>,
     sender: broadcast::Sender<Arc<LogEvent>>,
     history: Mutex<History>,
     epoch: u64,
@@ -82,11 +124,16 @@ impl LogHub {
         let (sender, _) = broadcast::channel(broadcast_capacity.max(1));
         Arc::new(Self {
             sender,
+            remarks: Default::default(),
             history: Mutex::new(History::default()),
             epoch: now_ms(),
             max_events,
             max_bytes,
         })
+    }
+
+    pub fn set_client_remarks(&self, store: Arc<crate::client_remarks::ClientRemarksStore>) {
+        let _ = self.remarks.set(store);
     }
 
     pub fn epoch(&self) -> u64 {
@@ -114,6 +161,9 @@ impl LogHub {
             }
             event.msg.truncate(end);
             event.msg.push('…');
+        }
+        if let Some(store) = self.remarks.get() {
+            event.client_device_id = log_client(&event.msg).and_then(|ip| store.device_id(ip));
         }
         let mut history = self
             .history
@@ -203,9 +253,26 @@ mod tests {
     }
 
     #[test]
+    fn replay_keeps_original_device_after_transfer() {
+        let hub = LogHub::new(8, 10, 4096);
+        let store = Arc::new(crate::client_remarks::ClientRemarksStore::in_memory());
+        store.update("192.0.2.9", "Phone").unwrap();
+        hub.set_client_remarks(store.clone());
+        hub.emit(LogSource::Sniffbox, "info", "\x1b[33m192.0.2.9\x1b[0m UDP -> target");
+        store.update("192.0.2.9", "").unwrap();
+        hub.emit(LogSource::Clash, "info", "[TCP] 192.0.2.9:80 --> 192.0.2.8");
+        let events = hub.replay(0).events;
+        assert_eq!(events[0].client_device_id, Some(1));
+        assert_eq!(events[1].client_device_id, None);
+        assert_eq!(log_client("[TCP] [2001:db8::1]:52 --> dest"), Some("2001:db8::1".parse().unwrap()));
+        assert_eq!(log_client("dest -> 192.0.2.9:80 --> dest"), None);
+    }
+
+    #[test]
     fn json_shape_and_escaping() {
         let ev = LogEvent {
             seq: 7,
+            client_device_id: None,
             ts_ms: 1700000000000,
             source: LogSource::Clash,
             level: "info".into(),

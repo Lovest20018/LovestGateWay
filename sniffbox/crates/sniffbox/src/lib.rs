@@ -614,10 +614,19 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             });
             wp
         });
+        let client_remarks = Arc::new(sb_web::client_remarks::ClientRemarksStore::load(
+            sb_web::client_remarks::state_path(),
+        ));
+        let lookup = client_remarks.clone();
+        shared.conn_table.set_device_lookup(move |ip| lookup.device_id(ip));
+        let log_tx = logging::log_sender();
+        if let Some(hub) = &log_tx {
+            hub.set_client_remarks(client_remarks.clone());
+        }
         let client_neighbors = (std::env::var("PPGW_DEBIAN").as_deref() == Ok("1"))
             .then(|| std::env::var("PPGW_INTERFACE").ok())
             .flatten()
-            .and_then(|interface| sb_web::client_neighbors::ClientNeighbors::start(interface, shutdown_rx.clone()));
+            .and_then(|interface| sb_web::client_neighbors::ClientNeighbors::start(interface, shutdown_rx.clone(), client_remarks.clone()));
         let web_cfg = Arc::new(sb_web::ServerConfig {
             listen: cfg.web.listen,
             token: shared.web_token(),
@@ -630,10 +639,8 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             screen_dev: cfg.web.screen_dev.clone(),
 
             screen_history: sb_web::ScreenHistory::new(5000),
-            log_tx: logging::log_sender(),
-            client_remarks: Arc::new(sb_web::client_remarks::ClientRemarksStore::load(
-                sb_web::client_remarks::state_path(),
-            )),
+            log_tx,
+            client_remarks,
             client_neighbors,
             traffic: Some(Arc::new(runtime::WebTraffic {
                 shared: Arc::clone(&shared),

@@ -55,7 +55,10 @@ impl Default for ConnIdGen {
     }
 }
 
+type DeviceLookup = Box<dyn Fn(std::net::IpAddr) -> Option<u32> + Send + Sync>;
+
 pub struct ConnTable {
+    device_lookup: std::sync::OnceLock<DeviceLookup>,
     inner: DashMap<ConnId, Arc<ConnRecord>>,
     started: Instant,
 
@@ -65,6 +68,7 @@ pub struct ConnTable {
 impl ConnTable {
     pub fn new() -> Self {
         Self {
+            device_lookup: Default::default(),
             inner: DashMap::new(),
             started: Instant::now(),
             started_epoch_ms: now_epoch_ms(),
@@ -91,7 +95,12 @@ impl ConnTable {
         self.inner.is_empty()
     }
 
+    pub fn set_device_lookup(&self, lookup: impl Fn(std::net::IpAddr) -> Option<u32> + Send + Sync + 'static) {
+        let _ = self.device_lookup.set(Box::new(lookup));
+    }
+
     pub fn insert(&self, rec: Arc<ConnRecord>) -> ConnId {
+        rec.device_id.get_or_init(|| self.device_lookup.get().and_then(|lookup| lookup(rec.src.0)));
         let id = rec.id;
         rec.last_seen_ms.store(self.now_ms(), Ordering::Relaxed);
         self.inner.insert(id, rec);
@@ -191,6 +200,21 @@ mod tests {
             SniffedProto::Tls,
             Some("example.com".into()),
         ))
+    }
+
+    #[test]
+    fn device_is_captured_at_insertion_once() {
+        let table = ConnTable::new();
+        let owner = Arc::new(AtomicU64::new(5));
+        let current = owner.clone();
+        table.set_device_lookup(move |_| Some(current.load(Ordering::Relaxed) as u32));
+        let first = rec(1);
+        let second = rec(2);
+        table.insert(first.clone());
+        owner.store(7, Ordering::Relaxed);
+        table.insert(second.clone());
+        assert_eq!(first.device_id.get(), Some(&Some(5)));
+        assert_eq!(second.device_id.get(), Some(&Some(7)));
     }
 
     #[test]

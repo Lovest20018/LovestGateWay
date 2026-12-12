@@ -1,7 +1,7 @@
 import {monitorClient} from './monitor-client.js';
 import {bytes,date,duration,number} from './monitor-model.js';
 import {connectionTracker,connectionValues,filterConnections} from './connection-model.js';
-import {clientFilterOptions,formatSourceDisplay,formatSourceTitle,getClientRemarks,mountRemarkTools} from './client-remarks.js';
+import {deviceFilterOptions,recordLabels,canEditRecord,recordName,formatSourceDisplay,formatSourceTitle,getClientRemarks,mountRemarkTools} from './client-remarks.js';
 import {el,button,input,page,table,pager,field,confirmation,metrics,copy} from './monitor-view.js';
 
 export function mountConnections(host,{onUnauthorized=()=>{}}={}) {
@@ -35,10 +35,11 @@ export function mountConnections(host,{onUnauthorized=()=>{}}={}) {
     return [...Object.keys(columns).filter(key=>columns[key]).map(key=>{
       const copyValue=async row=>ui.message(await copy(connectionValues[key](row))?'已复制。':'复制失败，请选择文字复制。');
       if(key==='source')return {key,label:labels[key],filter:true,action:copyValue,
-        value:({metadata})=>formatSourceDisplay(metadata.sourceIP||'?',metadata.sourcePort,getClientRemarks()),
-        title:({metadata})=>formatSourceTitle(metadata.sourceIP||'?',metadata.sourcePort,getClientRemarks()),
-        filterOptions:()=>clientFilterOptions(data[tab].map(row=>row.metadata.sourceIP),getClientRemarks()),
-        accessory:()=>remarkTools.control(row=>row.metadata.sourceIP,row=>row.closedAt==null),
+        value:row=>formatSourceDisplay(row.metadata.sourceIP||'?',row.metadata.sourcePort,recordLabels(row.metadata.sourceIP,row)),
+        secondary:row=>recordName(row.metadata.sourceIP,row)?connectionValues.source(row):'',
+        title:row=>formatSourceTitle(row.metadata.sourceIP||'?',row.metadata.sourcePort,recordLabels(row.metadata.sourceIP,row)),
+        filterOptions:()=>deviceFilterOptions(data[tab],row=>row.metadata.sourceIP),
+        accessory:()=>remarkTools.control(row=>canEditRecord(row.metadata.sourceIP,row)?row.metadata.sourceIP:'',row=>row.closedAt==null),
       };
       const filter=['host','chains','rule','inbound'].includes(key);
       return {key,label:labels[key],filter,numeric:['dl','ul','dlSpeed','ulSpeed','active'].includes(key),value:row=>key==='dl'||key==='ul'?bytes(connectionValues[key](row)):key.endsWith('Speed')?bytes(connectionValues[key](row))+(connectionValues[key](row)==null?'':'/s'):key==='active'?duration(Date.now()-(row.closedAt??row.lastActive)):connectionValues[key](row)||'—',title:row=>key==='active'?date(row.closedAt??row.lastActive):String(connectionValues[key](row)??'—'),action:filter?copyValue:undefined};

@@ -6,5 +6,9 @@ pub trait TrafficSource: Send + Sync {
 
     fn totals(&self) -> (u64, u64);
 
+    fn device_activity(&self) -> std::collections::HashMap<u32, (u64, u64)> {
+        Default::default()
+    }
+
     fn clear(&self);
 }

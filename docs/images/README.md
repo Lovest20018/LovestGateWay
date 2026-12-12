@@ -5,7 +5,7 @@ README 使用真实前端源码和完全虚构的演示数据生成截图，不�
 - `overview.png` 展示 v0.2.14 的亮色桌面概览与近 24 小时运行历史。
 - `proxies.png`：桌面代理页面，亮色。
 - `mobile-dark.png`：390px 手机代理页面，暗色。
-- `device-remarks.png` 展示 v0.2.14 设备备注列表，取自 `scripts/verify-monitors-fixture.cjs` 生成的 `connections-remarks-list-desktop.png`。
+- `device-remarks.png` 展示设备管理中的自动识别、MAC 与近期活动，取自 `scripts/verify-monitors-fixture.cjs` 生成的 `connections-device-manager-desktop.png`。
 
 ## 更新截图
 
@@ -20,7 +20,7 @@ node scripts/capture-doc-screenshots.cjs dist/docs-ui docs/images
 
 ```sh
 node scripts/verify-monitors-fixture.cjs dist/docs-ui dist/monitor-docs
-cp dist/monitor-docs/connections-remarks-list-desktop.png docs/images/device-remarks.png
+cp dist/monitor-docs/connections-device-manager-desktop.png docs/images/device-remarks.png
 ```
 
 渲染脚本拦截所有请求，只返回脚本内演示数据和本地构建文件；遇到未定义接口、外部地址或页面错误会失败。公开前逐张检查图片内容，避免用真实部署截图替换演示数据。

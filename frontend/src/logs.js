@@ -41,7 +41,7 @@ export function mountLogs(host,{onUnauthorized=()=>{}}={}) {
     const line=el('div',undefined,'monitor-log-line');line.dataset.level=row.level;
     if(name==='core')line.append(el('span','['+date(row.ts)+'] ['+sourceName(row.source)+'] ['+row.level+'] ','monitor-log-prefix'));
     const segments=ansiSegments(row.raw);
-    for(const segment of name==='core'?replaceLogAnsiSegments(segments,getClientRemarks()):segments){
+    for(const segment of name==='core'?replaceLogAnsiSegments(segments,getClientRemarks(),row):segments){
       const span=el('span',segment.text);
       if(segment.title)span.title=segment.title;
       if(segment.fg)span.style.color=segment.fg;
