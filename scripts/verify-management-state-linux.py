@@ -55,12 +55,14 @@ def main():
         args.report.write_text(json.dumps(report, indent=2) + '\n')
         print('PASS ' + name, flush=True)
 
+    from gateway_api import ApiError
+
     def request(path, body=None, timeout=10):
-        base = system.client().base_url
-        token = Path('/var/lib/paopaogw/core-token').read_text().strip()
-        req = Request(base + path, data=None if body is None else json.dumps(body).encode(),
-                      headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json', 'Origin':base})
-        with opener.open(req, timeout=timeout) as response: return json.load(response)
+        # Use the installed service client for local management requests.
+        try:
+            return system.client().request(path, body, timeout)
+        except ApiError as error:
+            raise OSError('Gateway request failed: ' + path) from error
 
     def running():
         return {'pid': subprocess.check_output(['systemctl','show','paopaogw','--property=MainPID','--value'], text=True).strip(),
