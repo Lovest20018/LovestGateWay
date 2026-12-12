@@ -75,7 +75,7 @@ class Acceptance:
             code = str(error).split(':', 1)[0]
             allowed = {'CORE_NOT_RUNNING', 'RUNNING_CONFIG_MISMATCH', 'SERVICE_ENV_MISMATCH',
                        'SERVICE_STATE_MISMATCH', 'SOURCE_NOT_CONFIRMED', 'POLICY_NOT_CONFIRMED',
-                       'API_READINESS_TIMEOUT', 'STATE_CHANGED_DURING_CHECK'}
+                       'API_READINESS_TIMEOUT', 'DNS_NOT_READY', 'STATE_CHANGED_DURING_CHECK'}
             value['error'] = code if isinstance(error, ManagementError) and code in allowed else 'STATE_SAMPLE_UNAVAILABLE'
         write_json(self.layout, CHECK, value)
         return value

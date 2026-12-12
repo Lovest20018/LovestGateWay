@@ -519,10 +519,13 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             "clash not the router; skipping /connections poll");
     }
 
-    if let (Some(dns), Some(fakeip)) = (
-        cfg.dns.as_ref().filter(|d| d.enabled),
-        shared.fakeip.clone(),
-    ) {
+    if let Some(dns) = cfg.dns.as_ref().filter(|d| d.enabled) {
+        let fakeip = shared.fakeip.clone().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "required fakeip DNS pool unavailable",
+            )
+        })?;
         match dns_server::bind_dns(dns.listen) {
             Ok(sock) => {
                 tracing::info!(

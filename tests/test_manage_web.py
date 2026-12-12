@@ -146,6 +146,28 @@ class WebSettingsTests(unittest.TestCase):
         request['reset_source'] = True
         self.assertTrue(self.admin.preview(request)['effects']['source_reset'])
 
+    def test_http_preview_accepts_near_limit_native_and_escaped_legacy_documents(self):
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        server.admin = self.admin
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        origin = 'http://127.0.0.1:' + str(server.server_port)
+        headers = {'Origin': origin, 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + 'a' * 64}
+        opener = build_opener(ProxyHandler({}))
+        doc = {'exported_at': 'test', 'subs': [{'name': 'A', 'url': 'https://example.com/sub'}],
+               'extra': ['abcdefgh'] * 94000}
+        compact = json.dumps(doc, separators=(',', ':'))
+        self.assertLess(len(compact.encode()), 1024 * 1024)
+        for source in (doc, compact):
+            body = self.request({'ini': {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json'}})
+            body['source_ppsub'] = source
+            encoded = json.dumps(body, separators=(',', ':')).encode()
+            if isinstance(source, str): self.assertGreater(len(encoded), 1100000)
+            with opener.open(Request(origin + '/api/preview', encoded, headers), timeout=10) as response:
+                self.assertEqual(json.load(response)['action'], 'restart')
+        self.assertFalse(self.layout.path('etc/paopaogw/files/ppsub.json').exists())
+
     def test_http_requires_admin_auth_and_same_origin_and_keeps_paths_fixed(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler); server.admin = self.admin
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()

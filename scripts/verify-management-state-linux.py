@@ -26,7 +26,6 @@ def main():
     from manage_model import load_settings, settings_revision
     from manage_runtime import System
     from manage_subscription_schedule import identity
-    from subscription_admin import update_config, atomic_write
     from manage_config import ConfigManager
     layout = Layout(); system = System(layout, timeout=25)
     config = Path('/etc/paopaogw/files/ppgw.ini')
@@ -90,17 +89,16 @@ def main():
         cache = Path('/var/lib/paopaogw/subscriptions'); cache.mkdir(parents=True, exist_ok=True)
         providers = [{'name':name, 'url':f'http://127.0.0.1:{server.server_port}/{name}',
                       'update_mode':'manual'} for name in ('A','B')]
-        source = config.parent / 'ppsub.json'
-        source.write_text(json.dumps({'exported_at':'synthetic-fixture','subs':providers,
-                                    'node-groups':[{'name':'Main','subs':['all']}], 'rules':[]}))
-        source.chmod(0o600)
-        subprocess.run(['/usr/local/lib/paopaogw/bin/sniffbox','ppgw','-ppsub',str(source),'-output','/var/tmp/seed.yaml'],
-                       env=dict(os.environ, PPGW_SUB_CACHE_DIR=str(cache), PPGW_SUB_CACHE_ONLY='0', dns_burn='no'),
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=30)
-        atomic_write(config, update_config(config.read_bytes(), {'mode':'suburl', 'suburl':'ppsub@http://127.0.0.1/ppsub.json',
-                            'fast_node':'no','subtime':'manual','dns_burn':'no'}))
-        subprocess.run(['systemctl','restart','paopaogw'], check=True, timeout=45)
-        system.wait(load_settings(layout))
+        document = {'exported_at':'synthetic-fixture','subs':providers,
+                    'node-groups':[{'name':'Main','subs':['all']}], 'rules':[]}
+        assert not any((cache / (identity(p) + '.json')).exists() for p in providers)
+        result = ConfigManager(layout, system).apply(
+            {'ini': {'mode':'suburl', 'suburl':'ppsub@http://127.0.0.1/ppsub.json',
+                     'fast_node':'no', 'subtime':'manual', 'dns_burn':False}},
+            settings_revision(layout), ppsub_update=json.dumps(document).encode(), reset_source=True)
+        assert result['runtime']['status'] == 'running'
+        assert all((cache / (identity(p) + '.json')).is_file() for p in providers)
+        passed('first_import_without_seed_cache')
         initial = running(); report['initial'] = initial
         status = refresh(expected='unchanged')
         assert running() == initial

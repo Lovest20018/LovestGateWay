@@ -284,7 +284,7 @@ class Diagnostics:
             require_idle(self.layout)
             index = self._index(identifier)
             full = index.get('full', False)
-            desired = service_states(index.get('metadata', {}).get('services', services)) if full else services
+            desired = service_states(self.store.service_plan(identifier, index, services))
         else:
             if not journal or journal['phase'] in {'complete', 'rolled_back'}:
                 raise ManagementError('NOTHING_TO_RECOVER')

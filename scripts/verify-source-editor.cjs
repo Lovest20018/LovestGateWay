@@ -30,7 +30,7 @@ async function exercise(browser){
       if(target==='/sniffbox/subscription/providers')return reply({subscriptions:[]});
       if(target==='/sniffbox/subscription/config')return reply({edit_kind:'ppsub',config,base_revision:model.revision,settings_revision:model.revision,write_allowed:true,node_choices:['N1'],notice:'Synthetic source'});
       if(target==='/sniffbox/subscription/apply'){
-        const body=request.postDataJSON(),submitted=JSON.parse(body.value);
+        const body=request.postDataJSON(),submitted=body.value;
         assert.equal(body.kind,'editor');
         assert.equal(body.edit_kind,'ppsub');
         assert.equal(Object.hasOwn(body,'snapshot_id'),false);

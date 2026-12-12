@@ -11,6 +11,12 @@ import tempfile
 import threading
 
 
+# LovestSub wire format accepts objects and legacy JSON strings (up to twice
+# the compact size when escaped). Reserve space for the request envelope.
+PPSUB_MAX_BYTES = 1024 * 1024
+MANAGEMENT_BODY_BYTES = 2 * PPSUB_MAX_BYTES + 64 * 1024
+
+
 class ManagementError(ValueError):
     """A public, credential-free error code."""
 

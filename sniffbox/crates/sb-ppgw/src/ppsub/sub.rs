@@ -6,6 +6,10 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 pub fn download_subscription(sub: &SubProvider) -> SubResult {
     let directory = super::cache::directory();
+    // A refresh has an empty output directory. Old nodes are read-only fallback.
+    let fallback = std::env::var_os("PPGW_SUB_CACHE_FALLBACK")
+        .map(std::path::PathBuf::from)
+        .or_else(|| directory.clone());
     let only_saved = std::env::var("PPGW_SUB_CACHE_ONLY").as_deref() == Ok("1");
     // A selected refresh must never contact other providers, even with no cache.
     let selected = std::env::var("PPGW_SUB_REFRESH_NAMES").ok();
@@ -14,7 +18,7 @@ pub fn download_subscription(sub: &SubProvider) -> SubResult {
             .map(|names| !names.iter().any(|name| name == &sub.name)).unwrap_or(true)
     });
     if only_saved || excluded {
-        if let Some(saved) = directory.as_deref().and_then(|dir| super::cache::load(dir, sub)) {
+        if let Some(saved) = fallback.as_deref().and_then(|dir| super::cache::load(dir, sub)) {
             pp_log(&format!("[{}] manual update mode: using {} saved node(s)", sub.name, saved.proxies.len()));
             return saved;
         }
@@ -24,16 +28,38 @@ pub fn download_subscription(sub: &SubProvider) -> SubResult {
             error: "no saved subscription nodes".into() };
     }
     let result = download_fresh(sub);
-    if let Some(dir) = directory.as_deref() {
-        if result.success {
-            if let Err(error) = super::cache::save(dir, sub, &result) {
+    match directory.as_deref() {
+        Some(dir) => persist_download(sub, result, dir, fallback.as_deref()),
+        None => result,
+    }
+}
+
+pub(crate) const CACHE_WRITE_FAILED: &str = "subscription cache write failed";
+
+pub(crate) fn persist_download(
+    sub: &SubProvider,
+    mut result: SubResult,
+    dir: &std::path::Path,
+    fallback: Option<&std::path::Path>,
+) -> SubResult {
+    if result.success {
+        match super::cache::save(dir, sub, &result) {
+            Ok(()) => return result,
+            Err(error) => {
                 pp_warn(&format!("[{}] cannot persist subscription nodes: {error}", sub.name));
+                result.success = false;
+                result.proxies.clear();
+                result.hosts = SubHosts::default();
+                result.userinfo = None;
+                result.raw_yaml.clear();
+                result.error = CACHE_WRITE_FAILED.into();
             }
-        } else if let Some(mut saved) = super::cache::load(dir, sub) {
-            pp_warn(&format!("[{}] update failed; keeping {} previously saved node(s)", sub.name, saved.proxies.len()));
-            saved.error = result.error;
-            return saved;
         }
+    }
+    if let Some(mut saved) = fallback.and_then(|dir| super::cache::load(dir, sub)) {
+        pp_warn(&format!("[{}] update failed; keeping {} previously saved node(s)", sub.name, saved.proxies.len()));
+        saved.error = result.error;
+        return saved;
     }
     result
 }

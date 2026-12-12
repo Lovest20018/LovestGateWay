@@ -265,6 +265,32 @@ class SubscriptionTests(unittest.TestCase):
         _, upload = admin.validate_subscription({'kind':'ppsub', 'value':json.dumps({'exported_at':'test','subs':[{'name':'x','url':'https://example.com'}]})})
         self.assertEqual(upload[0], 'ppsub.json')
 
+    def test_ini_write_failure_restores_replaced_deleted_and_new_sources(self):
+        for upload in (None, ('custom.yaml', b'proxies: []'), ('ppsub.json', b'{"new":true}')):
+            with self.subTest(upload=upload), tempfile.TemporaryDirectory() as temp:
+                layout = Layout(temp)
+                files = layout.path('etc/paopaogw/files')
+                files.mkdir(parents=True)
+                config = files / 'ppgw.ini'
+                original = b'#paopao-gateway\nmode=free\n'
+                config.write_bytes(original)
+                (files / 'ppsub.json').write_bytes(b'old source')
+                manager = admin.Admin(layout)
+                manager.operation = {'id': 'test', 'status': 'applying'}
+                write = admin.atomic_write
+                def fail(path, raw):
+                    if path == config: raise OSError('INI write failed')
+                    write(path, raw)
+                with patch.object(admin, 'CONFIG', config), patch.object(admin, 'FILES', files), \
+                        patch.object(admin, 'STATE', layout.path('var/lib/paopaogw/admin')), \
+                        patch.object(admin, 'atomic_write', side_effect=fail), patch('subscription_admin.subprocess.run') as run:
+                    manager.worker(original, b'candidate', upload)
+                self.assertEqual(config.read_bytes(), original)
+                self.assertEqual((files / 'ppsub.json').read_bytes(), b'old source')
+                self.assertFalse((files / 'custom.yaml').exists())
+                self.assertEqual(manager.operation['status'], 'failed')
+                run.assert_not_called()
+
     def test_failed_apply_restores_all_prior_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

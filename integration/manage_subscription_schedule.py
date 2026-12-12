@@ -45,6 +45,16 @@ def write_state(layout, value):
     atomic_write(layout, STATE, (json.dumps(value, ensure_ascii=False) + '\n').encode())
 
 
+def schedule_plan(row, settings):
+    mode = row.get('update_mode', 'inherit')
+    interval = row.get('update_interval', '1d') if mode == 'auto' else settings['ini']['subtime']
+    cron = settings['ini'].get('subcron', '') if mode == 'inherit' else ''
+    if cron != '':
+        from manage_model import validate
+        cron = validate('ini', 'subcron', cron, stored=True)
+    return [mode, interval, cron]
+
+
 def due_providers(layout, settings, now=None):
     now = time.time() if now is None else now
     state = read_state(layout)
@@ -52,11 +62,8 @@ def due_providers(layout, settings, now=None):
     tracked = {}
     for row in providers(layout):
         validate_plan(row)
-        mode = row.get('update_mode', 'inherit')
-        interval = row.get('update_interval', '1d') if mode == 'auto' else settings['ini']['subtime']
-        cron = settings['ini'].get('subcron', '') if mode == 'inherit' else ''
         key = identity(row)
-        signature = [mode, interval, cron]
+        signature = schedule_plan(row, settings)
         previous = state.get(key, {})
         entry = previous if previous.get('plan') == signature else {**previous, 'plan': signature, 'enabled_at': now}
         tracked[key] = entry
@@ -67,13 +74,11 @@ def due_providers(layout, settings, now=None):
 
 
 def next_update(row, settings, entry, now):
-    mode = row.get('update_mode', 'inherit')
-    interval = row.get('update_interval', '1d') if mode == 'auto' else settings['ini']['subtime']
-    cron = settings['ini'].get('subcron', '') if mode == 'inherit' else ''
+    mode, interval, cron = schedule_plan(row, settings)
     if mode == 'manual' or interval == 'manual': return None
     base = max(entry.get('enabled_at', now), entry.get('attempted_at', 0))
-    if re.fullmatch(r'(?:[0-9]|1[0-9]|2[0-3])', str(cron)):
-        target = datetime.fromtimestamp(base).replace(hour=int(cron), minute=0, second=0, microsecond=0)
+    if cron != '':
+        target = datetime.fromtimestamp(base).replace(hour=cron, minute=0, second=0, microsecond=0)
         if target.timestamp() <= base: target += timedelta(days=1)
         return target.timestamp()
     match = re.fullmatch(r'([1-9][0-9]{0,3})([mhd])', interval)
@@ -144,7 +149,7 @@ def provider_status(layout, settings, now=None):
                        'source': row.get('source', 'unavailable'), 'fetched_at': saved.get('saved_at') if has_cache else None,
                        'update_failed': bool(entry.get('error_category') or row.get('update_failed')),
                        'attempted_at': entry.get('attempted_at'), 'succeeded_at': entry.get('succeeded_at', saved.get('saved_at') if has_cache else None),
-                       'next_update_at': next_update(provider, settings, entry, now) if entry.get('plan') == [mode, provider.get('update_interval', '1d') if mode == 'auto' else settings['ini']['subtime'], settings['ini'].get('subcron', '') if mode == 'inherit' else ''] else None,
+                       'next_update_at': next_update(provider, settings, entry, now) if entry.get('plan') == schedule_plan(provider, settings) else None,
                        'update_mode': mode, 'result': entry.get('result', 'saved' if has_cache else 'unavailable'),
                        'error_category': entry.get('error_category'), 'node_delta': entry.get('node_delta')})
     return result

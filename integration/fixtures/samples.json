@@ -158,6 +158,7 @@
         "status": "available",
         "traffic": {
           "downloadTotal": 0,
+          "resetGeneration": 1,
           "uploadTotal": 12
         },
         "trusted_dns": {
@@ -222,6 +223,7 @@
             "kind": "counter",
             "name": "download_total",
             "reset": "core_restart",
+            "reset_generation": 1,
             "sampled_at": 1700000000.0,
             "unit": "bytes",
             "value": 0
@@ -232,6 +234,7 @@
             "kind": "counter",
             "name": "upload_total",
             "reset": "core_restart",
+            "reset_generation": 1,
             "sampled_at": 1700000000.0,
             "unit": "bytes",
             "value": 12
@@ -542,6 +545,7 @@
         "status": "stale",
         "traffic": {
           "downloadTotal": 0,
+          "resetGeneration": 1,
           "uploadTotal": 12
         },
         "trusted_dns": {

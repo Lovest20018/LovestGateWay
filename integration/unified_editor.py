@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 import re
 import threading
-from manage_common import ManagementError, operation_lock, require_idle
+from manage_common import ManagementError, operation_lock, require_idle, PPSUB_MAX_BYTES
 from manage_config import ConfigManager
 from manage_model import load_settings, settings_revision, validate
 from manage_runtime import MihomoPolicyError, System
@@ -16,7 +16,7 @@ EDITOR_VALIDATION_CODES = {
     'INVALID_EDITOR_REQUEST', 'INVALID_EDITOR_CONFIG', 'INVALID_EDITOR_LIST', 'INVALID_EDITOR_GROUP',
     'INVALID_EDITOR_RULE', 'INVALID_EDITOR_ID', 'INVALID_GROUP_NAME', 'DUPLICATE_GROUP_NAME',
     'UNKNOWN_PROXY_PROVIDER', 'INVALID_TEST_INTERVAL', 'CLASH_YAML_EDITING_UNSUPPORTED',
-    'INVALID_URL', 'INVALID_PRE_PROXY',
+    'INVALID_URL', 'INVALID_PRE_PROXY', 'PPSUB_TOO_LARGE',
     'INVALID_RESTART_HOUR', 'INVALID_SS_CONFIG', 'RESERVED_PROVIDER_NAME',
 }
 
@@ -143,7 +143,9 @@ def validate_ppsub(value):
                 raise EditorIssue('UNKNOWN_RULE_PROVIDER', 'rules', index, 'fixrule', number)
 
     feature_options(value)
-    return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode()
+    raw = json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    if len(raw) > PPSUB_MAX_BYTES: raise ManagementError('PPSUB_TOO_LARGE')
+    return raw
 
 
 def candidate(admin, body, preview=None):
@@ -153,7 +155,7 @@ def candidate(admin, body, preview=None):
     allowed = {'kind', 'edit_kind', 'value', 'base_revision', 'settings_revision', 'settings_patch',
                'operation_id', 'dry_run'}
     if (set(body) - allowed or body.get('edit_kind') != 'ppsub'
-            or not isinstance(body.get('value'), str) or len(body['value'].encode()) > 1024*1024
+            or not isinstance(body.get('value'), (dict, str))
             or type(body.get('dry_run', False)) is not bool
             or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}', str(body.get('operation_id', '')))):
         raise ManagementError('INVALID_EDITOR_REQUEST')
@@ -165,7 +167,7 @@ def candidate(admin, body, preview=None):
     if settings_revision(layout) != body.get('settings_revision') or source.revision(source.CONFIG.read_bytes()) != body.get('base_revision'):
         raise ManagementError('CONFIG_REVISION_CONFLICT')
     try:
-        submitted = json.loads(body['value'])
+        submitted = json.loads(body['value']) if isinstance(body['value'], str) else body['value']
     except json.JSONDecodeError:
         raise ManagementError('INVALID_EDITOR_CONFIG') from None
     if not source.native_ppsub_source(source.config_values()):
@@ -250,7 +252,8 @@ def worker(admin, body, operation):
                              backup=result.get('backup'), outcome=(result.get('runtime') or {}).get('reason') or result['status'])
     except Exception as error:
         code = str(error).split(':', 1)[0]
-        message = {'APPLY_FAILED_ROLLED_BACK': '加载失败，已恢复此次保存前的配置和更新计划。',
+        message = {'SUBSCRIPTION_NODES_UNAVAILABLE': '无法获取可用节点，请检查订阅链接。原配置未更改。',
+                   'APPLY_FAILED_ROLLED_BACK': '加载失败，已恢复此次保存前的配置和更新计划。',
                    'ROLLBACK_UNCONFIRMED': '加载失败，原保存文件已还原，但运行恢复尚未通过验证；请检查系统服务和恢复提示。',
                    'EXTERNAL_CONFIG_CONFLICT': '检测到外部修改，请检查运行状态并通过管理脚本恢复。',
                    'CONFIG_REVISION_CONFLICT': '配置已变化，未写入，请重新读取后再保存。',

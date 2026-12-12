@@ -25,6 +25,27 @@ class RuntimeTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout='loaded')
         self.system.command = command
 
+    def test_dns_pool_geometry_and_runtime_are_required(self):
+        from manage_model import validate
+        self.assertEqual(validate('ini', 'fake_cidr', '198.18.0.0/27'), '198.18.0.0/27')
+        for prefix in range(28, 33):
+            with self.assertRaises(ManagementError):
+                validate('ini', 'fake_cidr', '198.18.0.0/' + str(prefix))
+        info = {'mode': 'free', 'integration': {'boot_id': 'a'*36, 'config_revision': 'b'*64}}
+        self.system.client = lambda: SimpleNamespace(request=lambda _: info)
+        self.system.verify_loaded = lambda _: None
+        self.system.timeout = .05
+        settings = load_settings(self.layout)
+        for cidr, mapped in [(None, None), ('198.18.0.0/27', 0), ('7.0.0.0/8', None)]:
+            info['fakeip'] = {'cidr': cidr, 'mapped': mapped}
+            with self.assertRaisesRegex(ManagementError, 'READINESS_TIMEOUT'):
+                self.system.wait(settings)
+        info['fakeip'].update(mapped=0, listen='127.0.0.1:1053')
+        with self.assertRaisesRegex(ManagementError, 'READINESS_TIMEOUT'):
+            self.system.wait(settings)
+        info['fakeip']['listen'] = '0.0.0.0:53'
+        self.assertEqual(self.system.wait(settings)['status'], 'running')
+
     def test_initial_bind_preflight_covers_the_companion_channel_and_its_conflicts(self):
         from unittest.mock import patch
         from manage_common import ManagementError

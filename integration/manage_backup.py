@@ -3,6 +3,7 @@ import json
 import os
 import re
 import stat
+import shutil
 import time
 import uuid
 from manage_common import ManagementError, atomic_write, read_bytes, write_json, digest, operation_lock
@@ -64,6 +65,29 @@ class BackupStore:
                              'uid': getattr(info, 'st_uid', 0), 'gid': getattr(info, 'st_gid', 0)}
         write_json(self.layout, f'{self.base}/{identifier}/index.json', {'files': records, 'metadata': metadata or {}, 'full': paths is None})
         return identifier
+    def finish_scheduled(self, identifier, *, keep=8, byte_limit=128 * 1024 * 1024):
+        """Under the operation lock, prune only completed scheduler-owned snapshots."""
+        write_json(self.layout, f'{self.base}/{identifier}/completed.json', {'at': time.time_ns()})
+        completed = []
+        for name in self.list():
+            directory = self.directory(name)
+            try:
+                marker = read_bytes(self.layout, f'{self.base}/{name}/completed.json')
+                if not marker: continue
+                info = json.loads(read_bytes(self.layout, f'{self.base}/{name}/index.json', limit=8*1024*1024))
+                meta = info['metadata']
+                if info.get('full') or meta.get('kind') != 'subscription' or meta.get('trigger') != 'scheduled':
+                    continue
+                size = sum(p.stat().st_size for p in directory.rglob('*') if p.is_file())
+                completed.append((int(json.loads(marker)['at']), directory, size))
+            except (OSError, KeyError, TypeError, ValueError):
+                continue
+        total = 0
+        for index, (_, directory, size) in enumerate(sorted(completed, reverse=True)):
+            total += size
+            if index >= keep or total > byte_limit:
+                shutil.rmtree(self.layout.check(directory))
+
     def index(self, identifier):
         directory = self.directory(identifier)
         try: value = json.loads(read_bytes(self.layout, f'{self.base}/{identifier}/index.json', limit=8*1024*1024))
@@ -77,6 +101,46 @@ class BackupStore:
                 raw = read_bytes(self.layout, f'{self.base}/{identifier}/data/{record["data"]}', limit=512 * 1024 * 1024)
                 if raw is None or digest(raw) != record.get('sha256'): raise ManagementError('BACKUP_CHECKSUM_MISMATCH')
         return value
+    def service_plan(self, identifier, target, before):
+        """Derive the same service choices for preview and execution before stopping."""
+        if target.get('full'):
+            return target.get('metadata', {}).get('services', before)
+        from manage_model import PATHS, SCHEMA, validate
+        desired = {unit: dict(state) for unit, state in before.items()}
+        files = target['files']
+        api, maintenance = PATHS['api'], PATHS['maintenance']
+        if api not in files and maintenance not in files: return desired
+
+        def switches(namespace, *keys):
+            path = PATHS[namespace]
+            def decode(raw):
+                data = json.loads(raw) if raw else {}
+                if not isinstance(data, dict): raise ManagementError('INVALID_BACKUP')
+                return {key: validate(namespace, key, data.get(key, SCHEMA[namespace][key][1]), stored=True)
+                        for key in keys}
+
+            if path not in files:
+                return decode(read_bytes(self.layout, path)), set()
+            record = files[path]
+            raw = read_bytes(self.layout, f'{self.base}/{identifier}/data/{record["data"]}') if record else None
+            restored = decode(raw)
+            try: current = decode(read_bytes(self.layout, path))
+            except ValueError: current = {}  # a backup can repair invalid settings
+            return restored, {key for key in keys if current.get(key) != restored[key]}
+
+        def select(unit, enabled):
+            desired[unit] = {'active': enabled, 'enabled': enabled}
+
+        options, changed = switches('api', 'enabled')
+        tasks, task_changes = switches('maintenance', 'history_enabled', 'auto_update')
+        if 'enabled' in changed:
+            select('paopaogw-api', options['enabled'])
+        if 'enabled' in changed or 'history_enabled' in task_changes:
+            select('paopaogw-observe', options['enabled'] and tasks['history_enabled'])
+        if 'auto_update' in task_changes:
+            select('paopaogw-maintenance.timer', tasks['auto_update'])
+        return desired
+
     def restore(self, identifier, expected=None):
         with operation_lock(self.layout):
             value = self.index(identifier)

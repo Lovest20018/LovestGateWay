@@ -47,7 +47,7 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
         if (target === '/sniffbox/settings/apply') {
           job = request.postDataJSON();
           Object.assign(model.settings.ini, job.payload.patch.ini);
-          if (job.payload.source_ppsub) { assert.deepEqual(JSON.parse(job.payload.source_ppsub), native); model.source.native_ppsub = true; sourceImports++; }
+          if (job.payload.source_ppsub) { assert.deepEqual(job.payload.source_ppsub, native); model.source.native_ppsub = true; sourceImports++; }
           return reply({id: job.id, status: 'queued'}, 202);
         }
         if (target.startsWith('/sniffbox/settings/jobs/')) return reply({id: job.id, status: 'succeeded', result: {runtime: {status: 'running'}}});

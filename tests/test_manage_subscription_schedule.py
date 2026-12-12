@@ -47,6 +47,19 @@ class ProviderScheduleTests(unittest.TestCase):
         self.rows[1]['update_mode'] = 'manual'; self.save()
         self.assertNotIn('ProviderB', due_providers(self.layout, self.settings, 999999))
 
+    def test_admin_and_scheduler_share_integer_daily_hours(self):
+        from datetime import datetime, timedelta
+        manager = admin.Admin(self.layout)
+        start = datetime(2026, 11, 4, 0, 1)
+        with patch.object(admin, 'management_layout', return_value=self.layout):
+            for hour in (0, 8, 23):
+                self.settings['ini'].update(subtime='1d', subcron=hour)
+                due_providers(self.layout, self.settings, start.timestamp())
+                raw = f'mode=suburl\nsuburl=ppsub@http://127.0.0.1/ppsub.json\nsubcron={hour}\n'.encode()
+                rows = manager.node_cache(raw)['subscriptions']
+                expected = start.replace(hour=hour, minute=0) + timedelta(days=int(hour == 0))
+                self.assertEqual(rows[-1]['next_update_at'], expected.timestamp())
+
     def test_inherited_interval_and_daily_hour_leave_explicit_modes_independent(self):
         self.settings['ini']['subtime'] = '2h'
         due_providers(self.layout, self.settings, 1000)

@@ -61,7 +61,7 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
         if(target==='/sniffbox/subscription/config'){editorReads++;return reply({edit_kind:'ppsub',config,base_revision:model.revision,settings_revision:model.revision,write_allowed:true,node_choices:['DIRECT']});}
         if(target==='/sniffbox/subscription/apply'){
           if(body.dry_run)return reply({action:'reload',changes:{},editor_changed:true});
-          config=JSON.parse(body.value);subscriptionOperation={status:'applying',message:'Synthetic pending'};denied='/sniffbox/subscription/status';return reply(subscriptionOperation,202);
+          config=body.value;subscriptionOperation={status:'applying',message:'Synthetic pending'};denied='/sniffbox/subscription/status';return reply(subscriptionOperation,202);
         }
         return reply({});
       }

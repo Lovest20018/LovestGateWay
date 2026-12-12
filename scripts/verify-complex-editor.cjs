@@ -56,7 +56,7 @@ async function exercise(browser, width) {
       }
       if(target==='/sniffbox/subscription/config')return reply({edit_kind:kind,config,base_revision:model.revision,settings_revision:model.revision,write_allowed:true,node_choices:nodeNames});
       if(target==='/sniffbox/subscription/apply') {
-        const body=request.postDataJSON(), submitted=JSON.parse(body.value);
+        const body=request.postDataJSON(), submitted=body.value;
         assert.equal(body.edit_kind,kind);
         const validation=python(`
 from unified_editor import validate_ppsub, editor_error_details

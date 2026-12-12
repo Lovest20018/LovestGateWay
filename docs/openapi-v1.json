@@ -720,6 +720,14 @@
                     "null"
                   ]
                 },
+                "reset_generation": {
+                  "description": "Compare counters only within the same boot_id and known reset generation.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
                 "sampled_at": {
                   "description": "UTC Unix seconds; original source time, null if unavailable",
                   "minimum": 0,
@@ -1483,6 +1491,16 @@
             "type": "string"
           },
           "traffic": {
+            "properties": {
+              "resetGeneration": {
+                "description": "Compare counters only within the same boot_id and known reset generation.",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
             "type": "object"
           },
           "trusted_dns": {
@@ -1538,7 +1556,7 @@
   "info": {
     "description": "Observer API; source semantics are documented in integration-api-v1.md",
     "title": "LovestGateWay Observer API",
-    "version": "1.2.0"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {

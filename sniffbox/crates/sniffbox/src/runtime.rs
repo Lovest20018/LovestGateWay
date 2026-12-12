@@ -608,6 +608,7 @@ pub struct InfoStatic {
     pub net_rec: bool,
     pub pplog: Option<SocketAddr>,
 
+    pub dns_listen: Option<SocketAddr>,
     pub dns_resolver: Option<SocketAddr>,
 
     pub clash_sock: std::path::PathBuf,
@@ -621,6 +622,7 @@ impl InfoStatic {
             udp_enable: cfg.inbound_proxy.udp,
             net_rec: cfg.stats.as_ref().is_some_and(|s| s.enabled),
             pplog: cfg.report.pplog,
+            dns_listen: cfg.dns.as_ref().filter(|dns| dns.enabled).map(|dns| dns.listen),
             dns_resolver: cfg.outbound.resolver.server,
             clash_sock: cfg.web.clash_sock.clone(),
         }
@@ -864,7 +866,7 @@ impl WebInfo {
                 "admin_cidr": self.shared.admin_cidr(),
                 "proxy_cidr": self.shared.proxy_cidr(),
             },
-            "fakeip": { "cidr": fakeip_cidr },
+            "fakeip": { "cidr": fakeip_cidr, "listen": self.stat.dns_listen },
             "pplog": self.stat.pplog.map(|s| s.to_string()),
         })
     }
@@ -1250,7 +1252,7 @@ fn build_fakeip(cfg: &Config) -> Option<Arc<FakeIpPool>> {
     }) {
         Ok(p) => Some(Arc::new(p)),
         Err(e) => {
-            tracing::warn!(cidr = %dns.fake_cidr, ?e, "fakeip pool init failed; dns/fakeip disabled");
+            tracing::warn!(cidr = %dns.fake_cidr, ?e, "fakeip pool init failed");
             None
         }
     }
@@ -1770,6 +1772,18 @@ mod tests {
             );
         }
         assert!(auto_max_entries(50, big) >= auto_max_entries(1, big));
+    }
+
+    #[test]
+    fn fakeip_pool_obeys_the_minimum_usable_address_count() {
+        for (prefix, usable) in [(27, true), (28, false), (32, false)] {
+            let mut c = cfg(true);
+            c.dns = Some(crate::config::DnsCfg {
+                fake_cidr: format!("198.18.0.0/{prefix}").parse().unwrap(),
+                ..Default::default()
+            });
+            assert_eq!(build_fakeip(&c).is_some(), usable);
+        }
     }
 
     #[test]

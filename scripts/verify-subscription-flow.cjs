@@ -45,7 +45,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
           assert.deepEqual(patch,{mode:'suburl',suburl:nativeUrl,fast_node:'no'});
           assert.equal(body.payload.reset_source,true);
           Object.assign(model.settings.ini,patch);
-          savedPpsub=JSON.parse(body.payload.source_ppsub);
+          savedPpsub=body.payload.source_ppsub;
           assert.deepEqual(savedPpsub,native);
           model.source.local_policy=false;model.source.native_ppsub=true;
           model.revision='b'.repeat(64);
@@ -65,7 +65,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
           assert.equal(body.base_revision,model.revision);
           if(body.dry_run)return reply({action:'restart',changes:body.settings_patch,editor_changed:true,save_target:'ppsub'});
           savedEditor=body;
-          savedPpsub=JSON.parse(body.value);Object.assign(model.settings.ini,body.settings_patch.ini||{});
+          savedPpsub=body.value;Object.assign(model.settings.ini,body.settings_patch.ini||{});
           operation={id:body.operation_id,status:'applied',message:'Combined fixture saved'};
           return reply(operation,202);
         }
@@ -167,8 +167,8 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.getByText('Combined fixture saved',{exact:true}).waitFor();
     await ready();
     assert.equal(savedEditor.settings_patch.ini.subtime,'7h');
-    assert.equal(JSON.parse(savedEditor.value).global_monitor.enable,true);
-    assert.equal(JSON.parse(savedEditor.value).subs[0].url,'https://example.com/updated-native');
+    assert.equal(savedEditor.value.global_monitor.enable,true);
+    assert.equal(savedEditor.value.subs[0].url,'https://example.com/updated-native');
     if(!await page.locator('.editor-schedule').evaluate(node=>node.open))await page.locator('.editor-schedule > summary').click();
     const manual=page.getByLabel('全局默认仅手动更新',{exact:true});
     await manual.check();
@@ -202,8 +202,8 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.getByRole('button',{name:'保存并应用',exact:true}).click();
     await page.locator('#preview-dialog').waitFor({state:'visible'});await page.locator('#apply').click();
     await page.getByText('Combined fixture saved',{exact:true}).waitFor();await ready();
-    assert.equal(JSON.parse(savedEditor.value).subs[0].update_mode,'manual');
-    assert.equal(JSON.parse(savedEditor.value).subs[1].update_interval,'1d');
+    assert.equal(savedEditor.value.subs[0].update_mode,'manual');
+    assert.equal(savedEditor.value.subs[1].update_interval,'1d');
     assert.equal(await firstMode.inputValue(),'manual');
     assert.equal(await page.getByLabel('ProviderB 更新方式',{exact:true}).inputValue(),'auto');
     await page.locator('.subs .item').nth(1).getByRole('button',{name:'上移',exact:true}).click();

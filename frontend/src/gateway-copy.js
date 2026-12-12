@@ -1,7 +1,7 @@
 // Settings field help and management operation messages.
 export const labels = {
   mode: ['网关出站模式', '订阅与本地配置使用 Mihomo；直连、SOCKS5 和 OpenVPN 是独立出站模式。'],
-  fake_cidr: ['FakeIP 网段', '网段须与现有 LAN、VPN 和其他 DNS 服务避开。'],
+  fake_cidr: ['FakeIP 网段', '请选择 /27 或更大的 IPv4 网段，并避开现有 LAN、VPN 和其他 DNS 服务。'],
   dns_ip: ['DNS 上游地址', '信任 DNS：网关本地解析使用的基础上游。'], dns_port: ['DNS 上游端口', '通常为 53；与上游 DNS 实际端口一致。'],
   clash_web_password: ['管理密码', '留空保留；至少 8 个字符。应用后需要重新登录。'],
   openport: ['允许局域网显式代理', 'HTTP / SOCKS5 共用 1080 端口；启用前请设置代理用户名和密码。'],
@@ -133,6 +133,8 @@ const errors = {
   MANAGEMENT_BUSY: '其他管理操作正在进行，请稍后重试。',
   RECOVERY_REQUIRED: '上一次事务需要恢复。请在宿主运行 sudo ppgw-admin recover --yes，再刷新页面。',
   MIHOMO_REQUIRED: '请先在“维护与 API”中安装 Mihomo。',
+  PPSUB_TOO_LARGE: 'LovestSub 配置超过 1 MiB，请精简节点组或规则。',
+  SUBSCRIPTION_NODES_UNAVAILABLE: '无法获取可用节点，请检查订阅链接。原配置未更改。',
   SUBSCRIPTION_REQUIRED: '请填写订阅链接，或在「订阅 → 配置来源」导入 LovestSub JSON。',
   ASSET_REQUIRED: '未找到所选配置文件，请先导入。',
   ASSET_EXISTS: '同名文件已存在，请选择新名称或明确允许覆盖。',
@@ -150,6 +152,7 @@ const errors = {
   RUNNING_CONFIG_MISMATCH: '保存的网关配置与运行配置不一致。',
   SERVICE_ENV_MISMATCH: '服务启动环境与保存设置不一致。',
   SERVICE_STATE_MISMATCH: '管理服务的运行状态与设置不一致。',
+  DNS_NOT_READY: 'FakeIP 地址池或 DNS 监听与保存设置不一致，请核对网段和监听地址。',
   SOURCE_NOT_CONFIRMED: '当前使用的配置资源尚未通过核对。',
   POLICY_NOT_CONFIRMED: '本地覆盖策略与已加载版本不一致。',
   STATE_CHANGED_DURING_CHECK: '核对期间运行状态或配置发生变化，请重新核对。',

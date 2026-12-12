@@ -140,6 +140,28 @@ class UnifiedEditorTests(unittest.TestCase):
         self.assertEqual(load_settings(self.layout)['ini']['suburl'], self.native_url)
         self.assertEqual(json.loads(self.local.read_bytes()), json.loads(body['value']))
 
+    def test_import_and_editor_share_compact_utf8_size_limit_with_legacy_strings(self):
+        from manage_common import PPSUB_MAX_BYTES, MANAGEMENT_BODY_BYTES
+        from manage_web import source_options
+        doc = deepcopy(self.saved)
+        doc['padding'] = '机场'
+        room = PPSUB_MAX_BYTES - len(editor.validate_ppsub(doc))
+        doc['padding'] += '"' * (room // 2) + 'x' * (room % 2)
+        raw = editor.validate_ppsub(doc)
+        self.assertEqual(len(raw), PPSUB_MAX_BYTES)
+        self.assertGreater(len(json.dumps(doc, indent=2).encode()), PPSUB_MAX_BYTES)
+        for value in (doc, raw.decode()):
+            body = {'base_revision': settings_revision(self.layout), 'source_ppsub': value,
+                    'patch': {'ini': {'mode': 'suburl', 'suburl': self.native_url}}}
+            self.assertLess(len(json.dumps(body).encode()), MANAGEMENT_BODY_BYTES)
+            self.assertEqual(source_options(body)['ppsub_update'], raw)
+            self.assertEqual(SettingsAdmin(self.layout, self.system).preview(body)['action'], 'restart')
+            request = {**self.request(), 'value': value, 'dry_run': True}
+            self.assertTrue(editor.handle(self.admin, request)['editor_changed'])
+        doc['padding'] += 'x'
+        with self.assertRaisesRegex(ManagementError, 'PPSUB_TOO_LARGE'):
+            editor.validate_ppsub(doc)
+
     def test_ppsub_source_import_requires_reset_and_clears_legacy_override(self):
         self.ini.write_bytes(self.original.replace(self.native_url.encode(), b'https://example.com/legacy'))
         self.local.unlink()

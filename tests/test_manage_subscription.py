@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integration'))
-from manage_common import Layout, ManagementError
+from manage_common import Layout, ManagementError, digest
+from manage_subscription_schedule import identity
+from manage_backup import BackupStore
 from manage_model import load_settings, validate
 from manage_subscription import refresh_nodes, payload_content, compare_runtime_candidate
 
@@ -36,7 +38,8 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         self.layout = Layout(self.temp.name)
         self.cache = self.layout.path('var/lib/paopaogw/subscriptions')
         self.cache.mkdir(parents=True)
-        self.filename = 'a' * 64 + '.json'
+        self.provider = {'name': 'Airport', 'url': 'https://example.com/a'}
+        self.filename = identity(self.provider) + '.json'
         self.original = b'{"raw_yaml":"previous valid nodes"}\n'
         (self.cache / self.filename).write_bytes(self.original)
         source=self.layout.path('etc/paopaogw/files/ppsub.json'); source.parent.mkdir(parents=True)
@@ -57,14 +60,21 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         if self.readiness_fails_once and self.waits == 1:
             raise RuntimeError('synthetic readiness failure')
 
+    def stage_fresh(self, stage, payload, at=2):
+        data = {'version': 1, 'name': self.provider['name'], 'url_sha256': digest(self.provider['url'].encode()),
+                'raw_yaml': payload, 'saved_at': at}
+        (stage / self.filename).write_bytes(json.dumps(data).encode())
+        self.rows[0]['payload_sha256'] = digest(payload.encode())
+        (stage / 'status.json').write_text(json.dumps({'subscriptions': self.rows}))
+
     def execute(self, command, **kwargs):
         if '-ppsub' in command:
             stage = Path(kwargs['env']['PPGW_SUB_CACHE_DIR'])
             self.assertEqual(kwargs['env']['PPGW_SUB_CACHE_ONLY'], '0')
-            self.assertEqual((stage / self.filename).read_bytes(), self.original)
+            self.assertEqual(list(stage.iterdir()), [])
+            self.assertEqual(Path(kwargs['env']['PPGW_SUB_CACHE_FALLBACK']), self.cache)
             self.assertEqual((self.cache / self.filename).read_bytes(), self.original)
-            (stage / self.filename).write_bytes(b'{"raw_yaml":"new valid nodes"}\n')
-            (stage / 'status.json').write_text(json.dumps({'subscriptions': self.rows}))
+            self.stage_fresh(stage, 'new valid nodes')
             Path(command[command.index('-output') + 1]).write_text('proxies: []\n')
         elif '-input' in command:
             self.assertIn('/tmp/clash_base.yaml', command)
@@ -74,6 +84,115 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         elif '-f' in command:
             self.assertIn('geodata-mode: true', Path(command[command.index('-f') + 1]).read_text())
         return SimpleNamespace(returncode=0)
+
+    def test_cache_write_failure_is_not_a_successful_refresh(self):
+        self.rows[0].update(source='cache', update_failed=True, cache_write_failed=True)
+        with patch('manage_subscription.subprocess.run', side_effect=self.execute):
+            with self.assertRaisesRegex(ManagementError, 'SUBSCRIPTION_CACHE_WRITE_FAILED'):
+                refresh_nodes(self.layout, self.system)
+        self.assertEqual((self.cache / self.filename).read_bytes(), self.original)
+        self.assertEqual(self.waits, 0)
+
+    def test_partial_download_publishes_only_the_fresh_provider(self):
+        other = {'name': 'Other', 'url': 'https://example.com/other'}
+        old = self.cache / (identity(other) + '.json')
+        old.write_bytes(b'prior nodes')
+        self.layout.path('etc/paopaogw/files/ppsub.json').write_text(json.dumps({'subs': [self.provider, other]}))
+        self.rows.append({'name': 'Other', 'nodes': 2, 'source': 'cache', 'update_failed': True})
+        with patch('manage_subscription.subprocess.run', side_effect=self.execute):
+            rows = refresh_nodes(self.layout, self.system)
+        self.assertEqual(rows[0]['result'], 'updated')
+        self.assertTrue(rows[1]['update_failed'])
+        self.assertEqual(old.read_bytes(), b'prior nodes')
+        store = BackupStore(self.layout)
+        self.assertNotIn(old.relative_to(self.layout.root).as_posix(), store.index(store.list()[0])['files'])
+
+    def test_incomplete_writes_cannot_reuse_old_status_or_report_success(self):
+        (self.cache / 'status.json').write_text(json.dumps({'subscriptions': self.rows}))
+        for failure in ('missing_status', 'missing_file', 'wrong_provider', 'stale_payload'):
+            def execute(command, **kwargs):
+                result = self.execute(command, **kwargs)
+                if '-ppsub' in command:
+                    stage = Path(kwargs['env']['PPGW_SUB_CACHE_DIR'])
+                    if failure == 'missing_status': (stage / 'status.json').unlink()
+                    elif failure == 'missing_file': (stage / self.filename).unlink()
+                    else:
+                        value = json.loads((stage / self.filename).read_bytes())
+                        value['name' if failure == 'wrong_provider' else 'raw_yaml'] = 'stale'
+                        (stage / self.filename).write_text(json.dumps(value))
+                return result
+            with self.subTest(failure=failure), patch('manage_subscription.subprocess.run', side_effect=execute):
+                with self.assertRaises((ManagementError, OSError)):
+                    refresh_nodes(self.layout, self.system)
+                self.assertEqual((self.cache / self.filename).read_bytes(), self.original)
+                self.assertEqual(self.waits, 0)
+
+    def test_scheduled_backups_exclude_other_providers_and_prune_only_completed_jobs(self):
+        store = BackupStore(self.layout)
+        other = self.cache / ('b'*64 + '.json')
+        other.write_bytes(b'not selected')
+        manual = store.create([], {'kind': 'subscription', 'trigger': 'manual'})
+        pending = store.create([], {'kind': 'subscription', 'trigger': 'scheduled'})
+        with patch('manage_subscription.subprocess.run', side_effect=self.execute):
+            refresh_nodes(self.layout, self.system, trigger='scheduled')
+            self.original = (self.cache / self.filename).read_bytes()
+            refresh_nodes(self.layout, self.system, trigger='scheduled')
+        snapshots = set(store.list()) - {manual, pending}
+        self.assertEqual(len(snapshots), 1)
+        current = snapshots.pop()
+        self.assertEqual(set(store.index(current)['files']), {
+            'var/lib/paopaogw/subscriptions/' + name for name in (self.filename, 'status.json')})
+        another = store.create([], {'kind': 'subscription', 'trigger': 'scheduled'})
+        store.finish_scheduled(another, keep=1)
+        self.assertEqual(set(store.list()), {manual, pending, another})
+        store.finish_scheduled(another, byte_limit=1)
+        self.assertEqual(set(store.list()), {manual, pending})
+
+    def test_first_import_and_replacing_all_urls_seed_cache_only_on_commit(self):
+        from unittest.mock import PropertyMock
+        from manage_config import ConfigManager
+        from manage_model import settings_revision
+        from test_manage_config import FakeSystem
+        from subprocess import CalledProcessError
+        system = FakeSystem()
+        system.command = self.command
+        system.wait = lambda settings: {'status': 'running'}
+        system.verify_services = lambda states: None
+        manager = ConfigManager(self.layout, system)
+        source = self.layout.path('etc/paopaogw/files/ppsub.json')
+        source.unlink()
+        (self.cache / self.filename).unlink()
+        patch_data = {'ini': {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json'}}
+        def generate(layout, pid, path, output, env, timeout):
+            self.assertEqual(json.loads(path.read_bytes())['subs'], [self.provider])
+            self.assertEqual(json.loads(env['PPGW_SUB_REFRESH_NAMES']), ['Airport'])
+            self.stage_fresh(Path(env['PPGW_SUB_CACHE_DIR']), 'first nodes')
+        with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), \
+                patch.object(Layout, 'require_root'), patch('manage_subscription.generate_ppsub') as fetch:
+            for url in ('https://example.com/a', 'https://example.com/b'):
+                self.provider['url'] = url
+                self.filename = identity(self.provider) + '.json'
+                raw = json.dumps({'subs': [self.provider]}).encode()
+                base = settings_revision(self.layout)
+                fetch.reset_mock()
+                manager.apply(patch_data, base, dry_run=True, ppsub_update=raw)
+                fetch.assert_not_called()
+                fetch.side_effect = CalledProcessError(1, 'fixture')
+                with self.assertRaisesRegex(ManagementError, 'SUBSCRIPTION_NODES_UNAVAILABLE'):
+                    manager.apply(patch_data, base, ppsub_update=raw)
+                self.assertEqual(settings_revision(self.layout), base)
+                self.assertFalse((self.cache / self.filename).exists())
+                fetch.side_effect = generate
+                system.fail = True
+                with self.assertRaisesRegex(ManagementError, 'APPLY_FAILED_ROLLED_BACK'):
+                    manager.apply(patch_data, base, ppsub_update=raw)
+                self.assertEqual(settings_revision(self.layout), base)
+                self.assertFalse((self.cache / self.filename).exists())
+                system.fail = False
+                manager.apply(patch_data, base, ppsub_update=raw)
+                self.assertEqual(source.read_bytes(), raw)
+                self.assertTrue((self.cache / self.filename).is_file())
+                self.assertEqual(fetch.call_count, 3)
 
     def test_process_exit_at_both_publication_boundaries_restores_multiple_providers(self):
         import subprocess
@@ -254,7 +373,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
             result = self.execute(command, **kwargs)
             if '-ppsub' in command:
                 stage = Path(kwargs['env']['PPGW_SUB_CACHE_DIR'])
-                (stage / self.filename).write_bytes(b'{"raw_yaml":"same payload", "saved_at": 2}\n')
+                self.stage_fresh(stage, 'same payload')
             return result
         with patch('manage_subscription.subprocess.run', side_effect=execute):
             rows = refresh_nodes(self.layout, self.system)

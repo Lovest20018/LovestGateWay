@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'integration'))
-from manage_common import Layout, atomic_write
+from manage_common import Layout, atomic_write, digest
 from manage_subscription import refresh_nodes
 from manage_subscription_schedule import providers, identity
 
@@ -19,10 +19,15 @@ provider_paths = {f'var/lib/paopaogw/subscriptions/{identity(row)}.json' for row
 def run(command, **kwargs):
     if '-ppsub' in command:
         stage = Path(kwargs['env']['PPGW_SUB_CACHE_DIR'])
+        results = []
         for row in rows:
-            (stage / (identity(row) + '.json')).write_text(json.dumps({'raw_yaml': 'new ' + row['name']}))
-        (stage / 'status.json').write_text(json.dumps({'subscriptions': [
-            {'name': row['name'], 'source': 'fresh', 'nodes': 1} for row in rows]}))
+            payload = 'new ' + row['name']
+            (stage / (identity(row) + '.json')).write_text(json.dumps({
+                'raw_yaml': payload, 'version': 1, 'saved_at': 123, 'name': row['name'],
+                'url_sha256': digest(row['url'].encode())}))
+            results.append({'name': row['name'], 'source': 'fresh', 'nodes': 1,
+                            'payload_sha256': digest(payload.encode())})
+        (stage / 'status.json').write_text(json.dumps({'subscriptions': results}))
     elif '-input' in command:
         Path(command[command.index('-output') + 1]).write_text('proxies: []\n')
     return SimpleNamespace(returncode=0)

@@ -1,6 +1,14 @@
 /* Debian persistence for the existing PPsub editor; no separate form or login. */
 import {sessionContext} from './auth.js';
 
+export function checkedPpsub(config) {
+  if (!config || Array.isArray(config) || typeof config !== 'object') throw Error('请选择 LovestSub JSON 对象。');
+  if (new TextEncoder().encode(JSON.stringify(config)).length > 1024 * 1024) {
+    throw Error('LovestSub 配置压缩空白后超过 1 MiB，请精简节点组或规则。');
+  }
+  return config;
+}
+
 const loginRequired = '登录已失效，请重新登录；任务与未保存的修改仍保留。';
 
 const editorErrors = {
@@ -11,6 +19,7 @@ const editorErrors = {
   RECOVERY_REQUIRED: '网关有待恢复的配置，请先检查诊断页面。',
   INVALID_EDITOR_REQUEST: '编辑请求有误，请重新读取配置后再试。',
   INVALID_EDITOR_CONFIG: '编辑内容格式无效，请检查配置结构。',
+  PPSUB_TOO_LARGE: 'LovestSub 配置超过 1 MiB，请精简节点组或规则。',
   INVALID_PPSUB: 'LovestSub 配置应包含订阅和正确的列表结构。',
   INVALID_PPSUB_ROW: '此条配置必须是对象。',
   INVALID_PPSUB_NAME: '名称不能为空或包含无效字符。',
@@ -377,7 +386,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
       if (!config.subs?.length||config.subs.some(item=>!item.name?.trim()||!item.url?.trim())) throw Error('请先填写订阅提供商的名称和订阅链接。');
       if(config.subs.some(row=>row.update_mode==='auto'&&!/^[1-9][0-9]{0,3}[mhd]$/.test(row.update_interval||'')))throw Error('机场自动更新间隔请填写 30m、6h、1d 等有效值。');
       const settingsPatch=settings.editorPatch(state.settingsRevision)||{};
-      const body={kind:'editor',edit_kind:'ppsub',value:JSON.stringify(config),settings_patch:settingsPatch,
+      const body={kind:'editor',edit_kind:'ppsub',value:checkedPpsub(config),settings_patch:settingsPatch,
         settings_revision:state.settingsRevision,base_revision:state.revision,
         operation_id:'editor_'+Date.now()+'_'+Math.random().toString(36).slice(2)};
       state.loading=true;syncEditing();updateApply();show('正在预览统一保存的变更…');

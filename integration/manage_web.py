@@ -11,7 +11,7 @@ import secrets
 import tempfile
 import threading
 import time
-from manage_common import Layout, ManagementError, read_bytes, write_json, operation_lock
+from manage_common import Layout, ManagementError, read_bytes, write_json, operation_lock, MANAGEMENT_BODY_BYTES
 from manage_config import ConfigManager
 from manage_model import SCHEMA, SECRET_KEYS, load_settings, settings_revision, RevisionSample
 from manage_runtime import System
@@ -34,7 +34,7 @@ def envelope(body):
             or not isinstance(body.get('patch'), dict) or not re.fullmatch(r'[0-9a-f]{64}', str(body.get('base_revision', '')))
             or any(type(body[key]) is not bool for key in ('reset_source', 'restart') if key in body)):
         raise ManagementError('INVALID_CONFIG_REQUEST')
-    if 'source_ppsub' in body and (not isinstance(body['source_ppsub'], str) or len(body['source_ppsub'].encode()) > 1024*1024):
+    if 'source_ppsub' in body and not isinstance(body['source_ppsub'], (dict, str)):
         raise ManagementError('INVALID_CONFIG_REQUEST')
     return body['patch'], body['base_revision'], body.get('reset_source', False), body.get('restart', False)
 
@@ -44,7 +44,8 @@ def source_options(body):
     if body.get('patch', {}).get('ini', {}).get('suburl') != 'ppsub@http://127.0.0.1/ppsub.json':
         raise ManagementError('INVALID_CONFIG_REQUEST')
     from unified_editor import validate_ppsub
-    return {'ppsub_update': validate_ppsub(json.loads(body['source_ppsub']))}
+    source = body['source_ppsub']
+    return {'ppsub_update': validate_ppsub(json.loads(source) if isinstance(source, str) else source)}
 
 
 class SettingsAdmin:
@@ -335,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
             if (self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding')
                     or len(self.headers.get_all('Content-Length', [])) != 1): raise ManagementError('INVALID_REQUEST')
             length = int(self.headers['Content-Length'])
-            if not 0 < length <= 1100000: raise ManagementError('INVALID_REQUEST')
+            if not 0 < length <= MANAGEMENT_BODY_BYTES: raise ManagementError('INVALID_REQUEST')
             raw = self.rfile.read(length)
             if len(raw) != length: raise ManagementError('INVALID_REQUEST')
             # Consume the bounded body before rejecting: closing a socket with

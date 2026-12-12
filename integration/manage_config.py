@@ -1,6 +1,6 @@
 """Durable configuration transactions, safe preview, and conditional recovery."""
 import json
-from manage_common import ManagementError, operation_lock, atomic_write, read_bytes, write_json, digest
+from manage_common import ManagementError, operation_lock, atomic_write, read_bytes, write_json, digest, PPSUB_MAX_BYTES
 from manage_model import load_settings, public_settings, render_updates, settings_revision
 from manage_backup import BackupStore
 from manage_runtime import System, native_schedule_only
@@ -61,7 +61,7 @@ class ConfigManager:
                         self.system._mihomo_update = mihomo_update
                     return 'mihomo_reload'
             return 'restart'
-        if ppsub_update is not None and (not isinstance(ppsub_update, bytes) or len(ppsub_update) > 1024*1024):
+        if ppsub_update is not None and (not isinstance(ppsub_update, bytes) or len(ppsub_update) > PPSUB_MAX_BYTES):
             raise ManagementError('INVALID_PPSUB_UPDATE')
         def transaction_plan():
             updates, changes, action = self.plan(patch, reset_source)
@@ -106,6 +106,12 @@ class ConfigManager:
                 from mihomo_reload import NATIVE_RUNTIME
                 updates.pop(NATIVE_RUNTIME, None)
                 action = 'restart'
+            if (ppsub_update is not None and action == 'restart' and self.layout.live
+                    and before.get('paopaogw', {}).get('active')):
+                from manage_subscription import initial_nodes
+                updates.update(initial_nodes(self.layout, self.system, settings['ini'], ppsub_update))
+                if settings_revision(self.layout) != base_revision:
+                    raise ManagementError('CONFIG_REVISION_CONFLICT')
             backup = self.backups.create(updates, {'services': before, 'kind': 'config'})
             original = self.backups.index(backup)['files']
             journal = {'kind': 'config', 'phase': 'prepared', 'backup': backup, 'services': before,

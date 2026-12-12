@@ -5,7 +5,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-pub(crate) const MAX_BODY: usize = 1_100_000;
+// Match manage_common.MANAGEMENT_BODY_BYTES, including escaped legacy JSON.
+pub(crate) const MAX_BODY: usize = 2 * 1024 * 1024 + 64 * 1024;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 
 pub(crate) fn origin_allowed(req: &http::ReqHead) -> bool {

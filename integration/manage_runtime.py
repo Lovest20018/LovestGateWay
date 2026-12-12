@@ -1,6 +1,7 @@
 """Bounded systemd operations and authenticated local readiness checks."""
 import copy
 import importlib.util
+import ipaddress
 from pathlib import Path
 import json
 import re
@@ -228,13 +229,54 @@ class System:
             value = values.get(key, SCHEMA['ini'][key][1])
             if value == '' and SCHEMA['ini'][key][1] != '': value = SCHEMA['ini'][key][1]
             if validate('ini', key, value, stored=True) != expected: raise ValueError()
+    @staticmethod
+    def verify_dns(settings, info):
+        # Production exposes the web endpoint only after both DNS sockets bind.
+        pool = info.get('fakeip') or {}
+        expected = ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False)
+        if (pool.get('cidr') != str(expected) or type(pool.get('mapped')) is not int
+                or pool['mapped'] < 0):
+            raise ManagementError('DNS_NOT_READY')
+        # A rollback may restore a core predating the listener field.
+        if 'listen' in pool:
+            def address(value):
+                host, port = value.rsplit(':', 1)
+                return ipaddress.ip_address(host.strip('[]')), int(port)
+            if not pool['listen'] or address(pool['listen']) != address(settings['service']['PPGW_DNS_LISTEN']):
+                raise ManagementError('DNS_NOT_READY')
+
+    def verify_mihomo(self, settings, pid=None):
+        import yaml
+        if pid is None:
+            pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+            if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
+                raise ManagementError('CORE_NOT_RUNNING')
+        from manage_common import read_bytes
+        from clash_policy import protected_revision
+        from clash_ppsub import source_identity
+        status = json.loads(read_bytes(self.layout, 'var/lib/paopaogw/admin/policy-status.json', b'{}'))
+        if status.get('status') != 'loaded' or status.get('source_identity') != source_identity(settings['ini']):
+            raise ManagementError('SOURCE_NOT_CONFIRMED')
+        key = read_bytes(self.layout, 'etc/paopaogw/revision-key', b'').strip()
+        if not key: raise ManagementError('SOURCE_NOT_CONFIRMED')
+        policy = read_bytes(self.layout, 'etc/paopaogw/files/clash-policy.json')
+        if protected_revision(json.loads(policy) if policy else None, key) != status.get('policy_revision'):
+            raise ManagementError('POLICY_NOT_CONFIRMED')
+        # Copying the submitted JSON does not prove the generated YAML was accepted.
+        target = Path('/proc') / pid / 'root/tmp/clash.yaml'
+        if not 0 < target.stat().st_size <= 2 * 1024 * 1024:
+            raise ManagementError('SOURCE_NOT_CONFIRMED')
+        if protected_revision(yaml.safe_load(target.read_bytes()), key) != status.get('effective_revision'):
+            raise ManagementError('SOURCE_NOT_CONFIRMED')
+
     def verify_current(self, settings):
         """One bounded read-only check; no network subscription fetch or service action."""
         states = self.status()
         if not states.get('paopaogw', {}).get('active'): raise ManagementError('CORE_NOT_RUNNING')
         try: self.verify_loaded(settings)
         except (ValueError, OSError): raise ManagementError('RUNNING_CONFIG_MISMATCH') from None
-        checks = ['core_ini']
+        self.verify_dns(settings, self.client().request('/sniffbox/info'))
+        checks = ['core_ini', 'dns']
         pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
         raw = (Path('/proc') / pid / 'environ').read_bytes()
@@ -246,16 +288,7 @@ class System:
         checks.append('service_environment')
         if settings['ini']['mode'] in {'yaml', 'suburl'}:
             from manage_common import read_bytes
-            from clash_policy import protected_revision
-            from clash_ppsub import source_identity
-            status = json.loads(read_bytes(self.layout, 'var/lib/paopaogw/admin/policy-status.json', b'{}'))
-            if status.get('status') != 'loaded' or status.get('source_identity') != source_identity(settings['ini']):
-                raise ManagementError('SOURCE_NOT_CONFIRMED')
-            key = read_bytes(self.layout, 'etc/paopaogw/revision-key', b'').strip()
-            if not key: raise ManagementError('SOURCE_NOT_CONFIRMED')
-            policy = read_bytes(self.layout, 'etc/paopaogw/files/clash-policy.json')
-            if protected_revision(json.loads(policy) if policy else None, key) != status.get('policy_revision'):
-                raise ManagementError('POLICY_NOT_CONFIRMED')
+            self.verify_mihomo(settings, pid)
             native = read_bytes(self.layout, 'etc/paopaogw/files/ppsub.json')
             if settings['ini']['mode'] == 'suburl' and native:
                 loaded = read_bytes(self.layout, 'var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json', b'{}')
@@ -308,8 +341,10 @@ class System:
                     elif actual['config_revision'] == previous.get('config_revision'): raise ValueError()
                 if action == 'restart' and previous.get('boot_id') and actual.get('boot_id') == previous.get('boot_id'): raise ValueError()
                 self.verify_loaded(settings)
+                self.verify_dns(settings, info)
                 if settings['ini']['mode'] in {'yaml', 'suburl'}:
                     if not info.get('clash_version'): raise ValueError()
+                    self.verify_mihomo(settings)
                     client.request('/proxies')
                     if self.command('systemctl', 'is-active', '--quiet', 'paopaogw-subscription', check=False).returncode == 0:
                         client.request('/sniffbox/subscription/config')

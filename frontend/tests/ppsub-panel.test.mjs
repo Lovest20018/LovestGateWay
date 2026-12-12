@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {setSessionContext} from '../src/auth.js';
-import {knownEditorError, mountPpsubPanel} from '../src/ppsub-panel.js';
+import {checkedPpsub, knownEditorError, mountPpsubPanel} from '../src/ppsub-panel.js';
+
+test('LovestSub uses compact UTF-8 bytes at the exact 1 MiB boundary', () => {
+  const config = {name:'机场', rules:''};
+  config.rules = 'x'.repeat(1024 * 1024 - Buffer.byteLength(JSON.stringify(config)));
+  assert.equal(checkedPpsub(config), config);
+  config.rules += 'x';
+  assert.throws(() => checkedPpsub(config), /1 MiB/);
+});
 
 test('subscription errors localize group and rule positions and allow only Mihomo details', () => {
   const missingTarget = '找不到此行指定的目标代理组。请创建该组或改用已有目标。';
@@ -95,6 +103,7 @@ test('the mounted subscription controller synchronizes settings and rechecks the
   panel.setSettingsBusy(false);
   assert.equal(apply.disabled, false);
   await apply.onclick();
+  assert.equal(typeof requests.at(-1).body.value, 'object');
   assert.equal(requests.at(-1).body.dry_run, true);
   assert.deepEqual(requests.at(-1).body.settings_patch, {ini:{subtime:'6h'}});
   schedule = '1d';

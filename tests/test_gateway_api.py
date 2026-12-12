@@ -201,6 +201,19 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(self.request(target)['data']['items'], [])
                 self.assertEqual(self.request('/api/v1/history?client=192.0.2.2')['data']['items'][0]['id'], 'one')
 
+    def test_counter_reset_generation_survives_same_boot_and_missing_core_field(self):
+        for total, generation, expected in ((1000, 0, 0), (20, 1, 1), (1500, 2, 2),
+                                             (1510, None, None), (1520, True, None), (1530, -1, None)):
+            self.core.info['traffic'].update(downloadTotal=total, resetGeneration=generation)
+            runtime = self.request('/api/v1/runtime')['data']
+            self.assertEqual(runtime['traffic']['resetGeneration'], expected)
+            metrics = self.request('/api/v1/metrics')['data']['metrics']
+            counters = [item for item in metrics if item['kind'] == 'counter']
+            self.assertEqual([(item['boot_id'], item['reset_generation']) for item in counters],
+                             [(BOOT, expected), (BOOT, expected)])
+            self.assertEqual(counters[0]['value'], total)
+            self.assertFalse(any('reset_generation' in item for item in metrics if item['kind'] == 'gauge'))
+
     def test_unknown_timestamp(self):
         for value in (None, float('nan'), time.time() + 100, True, 'today'):
             self.core.info['timestamp'] = value

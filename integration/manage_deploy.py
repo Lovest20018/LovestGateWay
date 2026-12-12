@@ -93,13 +93,16 @@ class Deployer:
         from manage_model import render_updates
         with tempfile.TemporaryDirectory(prefix='ppgw-install-plan-') as temporary:
             stage = Layout(temporary)
+            baseline = {}
             existing = self.layout.path('etc/paopaogw')
             if existing.exists():
                 for source in existing.rglob('*'):
                     self.layout.check(source)
                     if source.is_file():
                         relative = source.relative_to(self.layout.root).as_posix()
-                        atomic_write(stage, relative, source.read_bytes())
+                        raw = source.read_bytes()
+                        baseline[relative] = digest(raw)
+                        atomic_write(stage, relative, raw)
             result = subprocess.run([os.sys.executable, '-B', str(package.path / 'install.py'), '--root', str(stage.root)], capture_output=True, timeout=120)
             if result.returncode: raise ManagementError('INSTALLER_PREFLIGHT_FAILED')
             if fresh:
@@ -126,7 +129,7 @@ class Deployer:
             if self.layout.live:
                 self.system.preflight(load_settings(stage))
                 if fresh and startup != 'disabled': self.system.preflight_listeners(load_settings(stage))
-            yield candidates
+            yield candidates, baseline
     def deploy(self, archive, sha256, interface=None, startup=None, web_listen=None, dns_listen=None, initial_password=None):
         with verify_package(archive, sha256) as package, operation_lock(self.layout):
             current = read_bytes(self.layout, JOURNAL)
@@ -143,10 +146,10 @@ class Deployer:
                 if len(initial_password) < 8: raise ManagementError('DASHBOARD_PASSWORD_TOO_SHORT')
             startup = startup or ('auto' if fresh else 'preserve')
             if hasattr(self.system, 'install_preflight'): self.system.install_preflight()
-            with self.candidate(package, fresh, interface, web_listen, dns_listen, startup, initial_password) as candidates:
-                return self._apply(package, candidates, fresh, startup)
+            with self.candidate(package, fresh, interface, web_listen, dns_listen, startup, initial_password) as (candidates, baseline):
+                return self._apply(package, candidates, fresh, startup, baseline)
 
-    def _apply(self, package, candidates, fresh, startup=None):
+    def _apply(self, package, candidates, fresh, startup=None, baseline=None):
             from manage_common import atomic_write
             before = self.system.status()
             had_settings_service = self.layout.path('etc/systemd/system/paopaogw-settings.service').exists()
@@ -159,6 +162,14 @@ class Deployer:
                 self.system.stop_all()
                 backup = self.store.create(paths, {'services': before, 'kind': 'deploy'})
                 original = self.store.index(backup)['files']
+                if baseline is not None:
+                    # The stop-time snapshot is a rollback point, not permission
+                    # to overwrite edits made since preflight copied the inputs.
+                    for path in set(baseline) | set(candidates):
+                        if not path.startswith('etc/paopaogw/'): continue
+                        record = original.get(path)
+                        if (record and record['sha256']) != baseline.get(path):
+                            raise ManagementError('EXTERNAL_CONFIG_CONFLICT')
                 # Runtime logs/SQLite are expected to change when services resume; snapshots restore them.
                 # External-edit protection applies to persistent configuration and installed program files.
                 expected = {path: [None if record is None else record['sha256']] for path,record in original.items() if not path.startswith('var/lib/')}
@@ -204,8 +215,9 @@ class Deployer:
                 journal['phase'] = 'complete'; write_json(self.layout, JOURNAL, journal)
                 return {'status': 'installed' if fresh else 'upgraded', 'backup': backup, 'version': package.build['version'],
                         'startup': startup, 'services': desired, 'runtime_verified': bool(self.layout.live and desired.get('paopaogw', {}).get('active'))}
-            except Exception:
+            except Exception as error:
                 self.recover()
+                if str(error) == 'EXTERNAL_CONFIG_CONFLICT': raise
                 raise ManagementError('DEPLOY_FAILED_ROLLED_BACK') from None
     def recover(self):
         with operation_lock(self.layout):

@@ -80,6 +80,19 @@ class DeployTests(unittest.TestCase):
         self.assertFalse(layout.path('usr/local/lib/paopaogw/build.json').exists())
         self.assertIn('restore', system.calls)
 
+    def test_external_edit_during_stop_cancels_upgrade_before_install(self):
+        layout = Layout(self.base / 'root')
+        system = FakeSystem()
+        path = 'etc/paopaogw/files/ppgw.ini'
+        atomic_write(layout, path, b'max_rec=4000\n')
+        system.stop_all = lambda: atomic_write(layout, path, b'max_rec=4567\n')
+        installer = Mock()
+        with self.assertRaisesRegex(ManagementError, 'EXTERNAL_CONFIG_CONFLICT'):
+            Deployer(layout, system, installer).deploy(*self.package())
+        self.assertEqual(layout.path(path).read_bytes(), b'max_rec=4567\n')
+        installer.assert_not_called()
+        self.assertIn('restore', system.calls)
+
     def test_failed_upgrade_preserves_external_edits_and_reports_conflict(self):
         layout = Layout(self.base / 'root'); system = FakeSystem()
         system.stop_all = lambda: None; system.wait = lambda *args: None

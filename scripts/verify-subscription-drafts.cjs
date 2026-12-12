@@ -53,7 +53,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
           assert.equal(body.edit_kind,'ppsub');
           if(body.dry_run)return reply({action:'restart',changes:body.settings_patch,editor_changed:true,save_target:'ppsub',change_summary:changeSummary,application:previewPlan,source_details:sourceDetails()});
           savedEditor=body;
-          savedPpsub=JSON.parse(body.value);model.settings.ini.subtime=body.settings_patch.ini.subtime;
+          savedPpsub=body.value;model.settings.ini.subtime=body.settings_patch.ini.subtime;
           model.revision=(BigInt('0x'+model.revision)+1n).toString(16).padStart(64,'0');operation={id:body.operation_id,status:'applied',message:'Combined fixture saved'};
           return reply(operation,202);
         }
@@ -130,7 +130,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.locator('#preview-dialog').waitFor({state:'visible'});await page.locator('#apply').click();
     await page.getByText('Combined fixture saved',{exact:true}).waitFor();await ready();
     assert.equal(savedEditor.settings_patch.ini.subtime,'9h');
-    assert.equal(JSON.parse(savedEditor.value).global_monitor.enable,true);
+    assert.equal(savedEditor.value.global_monitor.enable,true);
     await settings();await page.locator('#setting-ini-max_rec').waitFor({state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#setting-ini-max_rec').disabled);
     await page.locator('#setting-ini-max_rec').fill('7777');await page.locator('#setting-ini-max_rec').press('Tab');
@@ -159,7 +159,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.getByText('已选择 LovestSub 文件，等待预览确认。',{exact:true}).waitFor();
     await page.getByRole('button',{name:'预览来源切换',exact:true}).click();
     await page.locator('#preview-dialog').waitFor({state:'visible'});
-    assert.deepEqual(JSON.parse(requests.at(-1).body.source_ppsub),sourceDraft);
+    assert.deepEqual(requests.at(-1).body.source_ppsub,sourceDraft);
     await page.locator('#cancel-preview').click();
     await page.getByRole('button',{name:'取消切换',exact:true}).click();
     await settings();

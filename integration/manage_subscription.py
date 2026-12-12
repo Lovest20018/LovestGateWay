@@ -3,7 +3,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -113,6 +112,85 @@ def payload_content(raw):
     return text
 
 
+CACHE = 'var/lib/paopaogw/subscriptions'
+MAX_CACHE_BYTES = 32 * 1024 * 1024
+
+
+def fetch_candidate(layout, pid, work, source, ini, configured, selected):
+    """Read fallback nodes separately. Only files from this run can be published."""
+    from manage_subscription_schedule import identity
+    stage = work / 'cache'
+    stage.mkdir(mode=0o700)
+    output = work / 'candidate.yaml'
+    env = dict(os.environ, PPGW_SUB_CACHE_DIR=str(stage), PPGW_SUB_CACHE_ONLY='0',
+               PPGW_SUB_CACHE_FALLBACK=str(layout.path(CACHE)),
+               PPGW_SUB_REFRESH_NAMES=json.dumps(selected, ensure_ascii=False),
+               ppgw_retry_dir=str(work / 'retry'), dns_burn='yes' if ini['dns_burn'] else 'no',
+               dns_ip=ini['dns_ip'], dns_port=str(ini['dns_port']), ex_dns=ini['ex_dns'])
+    generate_ppsub(layout, pid, source, output, env, 240)
+    status = json.loads((stage / 'status.json').read_bytes())
+    rows = status['subscriptions']
+    if [row['name'] for row in rows] != [provider['name'] for provider in configured]:
+        raise ManagementError('SUBSCRIPTION_CACHE_INVALID')
+    fresh = {}
+    for provider, row in zip(configured, rows):
+        checksum = row.pop('payload_sha256', None)
+        if row.get('cache_write_failed') and provider['name'] in selected:
+            raise ManagementError('SUBSCRIPTION_CACHE_WRITE_FAILED')
+        if row['source'] != 'fresh': continue
+        filename = identity(provider) + '.json'
+        target = stage / filename
+        if (provider['name'] not in selected or row.get('update_failed') or row.get('nodes', 0) <= 0
+                or not target.is_file() or target.stat().st_size > MAX_CACHE_BYTES):
+            raise ManagementError('SUBSCRIPTION_CACHE_INVALID')
+        raw = target.read_bytes()
+        value = json.loads(raw)
+        if (value.get('version') != 1 or value.get('name') != provider['name']
+                or value.get('url_sha256') != digest(provider['url'].encode())
+                or type(value.get('saved_at')) is not int or value['saved_at'] <= 0
+                or not value.get('raw_yaml') or digest(value['raw_yaml'].encode()) != checksum):
+            raise ManagementError('SUBSCRIPTION_CACHE_INVALID')
+        fresh[filename] = raw
+    return output, status, fresh
+
+
+def initial_nodes(layout, system, ini, raw):
+    """Bootstrap an otherwise unusable source only on explicit save, never on preview or boot."""
+    from manage_subscription_schedule import identity, saved_projection
+    configured = json.loads(raw)['subs']
+    missing = []
+    for provider in configured:
+        try:
+            saved = saved_projection(layout, identity(provider))
+            if (saved['name'] == provider['name'] and saved['url_sha256'] == digest(provider['url'].encode())
+                    and saved['saved_at']):
+                continue
+        except (OSError, ValueError):
+            pass
+        missing.append(provider)
+    if len(missing) < len(configured):
+        # Already viable sources must not silently refresh optional manual subscriptions.
+        missing = [row for row in missing if row.get('isforced') is True]
+    if not missing: return {}
+    pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+    if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
+        raise ManagementError('CORE_NOT_RUNNING')
+    candidates = layout.path('var/lib/paopaogw/admin/candidates')
+    candidates.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix='initial-', dir=candidates) as name:
+        work = Path(name)
+        source = work / 'ppsub.json'
+        source.write_bytes(raw)
+        try:
+            _, _, fresh = fetch_candidate(layout, pid, work, source, ini, configured,
+                                          [row['name'] for row in missing])
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            raise ManagementError('SUBSCRIPTION_NODES_UNAVAILABLE') from None
+        if not fresh or any(row.get('isforced') is True and identity(row) + '.json' not in fresh for row in missing):
+            raise ManagementError('SUBSCRIPTION_NODES_UNAVAILABLE')
+        return {f'{CACHE}/{filename}': data for filename, data in fresh.items()}
+
+
 def refresh_nodes(layout, system, names=None, progress=None, *, trigger='manual'):
     with operation_lock(layout):
         require_idle(layout)
@@ -153,28 +231,21 @@ def _refresh_nodes(layout, system, names, progress, trigger):
     pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
         raise ManagementError('CORE_NOT_RUNNING')
-    cache = layout.path('var/lib/paopaogw/subscriptions')
+    cache = layout.path(CACHE)
     cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-    original = {p.name: p.read_bytes() for p in cache.glob('*.json')
-                if re.fullmatch(r'(?:[0-9a-f]{64}|status)\.json', p.name)}
+    original = {}
+    for row in configured:
+        if row['name'] not in selected: continue
+        filename = identity(row) + '.json'
+        if (cache / filename).is_file(): original[filename] = (cache / filename).read_bytes()
+    if (cache / 'status.json').is_file(): original['status.json'] = (cache / 'status.json').read_bytes()
     candidates = layout.path('var/lib/paopaogw/admin/candidates')
     candidates.mkdir(parents=True, exist_ok=True, mode=0o700)
     published = False
     with tempfile.TemporaryDirectory(prefix='subscription-', dir=candidates) as name:
         work = Path(name)
-        stage = work / 'cache'
-        stage.mkdir(mode=0o700)
-        for filename, raw in original.items():
-            target = stage / filename
-            target.write_bytes(raw)
-            target.chmod(0o600)
         source = source_path(layout)
-        output = work / 'candidate.yaml'
         merged = work / 'validated.yaml'
-        env = dict(os.environ, PPGW_SUB_CACHE_DIR=str(stage), PPGW_SUB_CACHE_ONLY='0',
-                   PPGW_SUB_REFRESH_NAMES=json.dumps(selected, ensure_ascii=False),
-                   ppgw_retry_dir=str(work / 'retry'), dns_burn='yes' if ini['dns_burn'] else 'no',
-                   dns_ip=ini['dns_ip'], dns_port=str(ini['dns_port']), ex_dns=ini['ex_dns'])
         prefix = ['nsenter', '-t', pid, '-m', '--']
         code = layout.path('usr/local/lib/paopaogw/bin')
         record_attempt(layout, configured, selected)
@@ -185,7 +256,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             progress('fetching')
             # No controller script runs in another service's cgroup. The live
             # controller keeps forwarding while these downloads are validated.
-            generate_ppsub(layout, pid, source, output, env, 240)
+            output, status, fresh = fetch_candidate(layout, pid, work, source, ini, configured, selected)
             progress('validating')
             phase = 'validating'
             # Match the controller's merge, including its existing geodata mode,
@@ -193,7 +264,6 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             merge_ppsub(layout, pid, ini, output, merged)
             subprocess.run(prefix + [str(code / 'clash'), '-t', '-d', '/etc/config/clash', '-f', str(merged)],
                 check=True, timeout=45, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            status = json.loads((stage / 'status.json').read_bytes())
             rows = status.get('subscriptions', [])
             # A cache-only read of unselected providers must preserve their last update result.
             old_status = json.loads(original.get('status.json', b'{}'))
@@ -222,7 +292,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                 if provider['name'] not in selected or row.get('source') != 'fresh': continue
                 filename = identity(provider) + '.json'
                 same = False
-                try: same = payload_content(original[filename]) == payload_content((stage / filename).read_bytes())
+                try: same = payload_content(original[filename]) == payload_content(fresh[filename])
                 except (KeyError, OSError, ValueError): pass
                 row['result'] = 'unchanged' if same else 'updated'
                 old_row = old_rows.get(provider['name'], {})
@@ -232,13 +302,18 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             changed = reason not in {'subscription_unchanged', 'running_config_equivalent'}
             for row in rows:
                 row['core_action'] = 'restart' if changed else 'none'
-            updates = {'var/lib/paopaogw/subscriptions/' + target.name: target.read_bytes()
-                       for target in stage.glob('*.json') if re.fullmatch(r'[0-9a-f]{64}\.json', target.name)}
-            status_path = 'var/lib/paopaogw/subscriptions/status.json'
-            updates[status_path] = (json.dumps(status, ensure_ascii=False) + '\n').encode()
+            updates = {f'{CACHE}/{filename}': raw for filename, raw in fresh.items() if original.get(filename) != raw}
+            status_path = f'{CACHE}/status.json'
+            status_raw = (json.dumps(status, ensure_ascii=False) + '\n').encode()
+            if not updates:
+                atomic_write(layout, status_path, status_raw)
+                record_results(layout, configured, selected, rows)
+                outcome = 'cached'
+                return rows
+            updates[status_path] = status_raw
             backups = BackupStore(layout)
             services = system.status() if hasattr(system, 'status') else {}
-            backup = backups.create(updates, {'kind': 'subscription', 'services': services})
+            backup = backups.create(updates, {'kind': 'subscription', 'services': services, 'trigger': trigger})
             records = backups.index(backup)['files']
             # Retain candidate bytes as well as old bytes before any publication.
             for index, (path, raw) in enumerate(sorted(updates.items())):
@@ -278,6 +353,12 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             journal['phase'] = 'complete'
             write_json(layout, JOURNAL, journal)
             outcome = 'applied' if changed else 'cached'
+            if trigger == 'scheduled':
+                try:
+                    backups.finish_scheduled(backup)
+                except Exception:
+                    # Housekeeping cannot roll back an already accepted refresh.
+                    log.warning('Scheduled subscription backup cleanup deferred')
             return rows
         except Exception:
             if published:

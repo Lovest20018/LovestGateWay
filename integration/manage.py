@@ -70,6 +70,7 @@ def restore_backup(layout, system, identifier, progress=None):
         store = BackupStore(layout)
         target = store.index(identifier)  # validate before stopping
         before = system.status()
+        desired = store.service_plan(identifier, target, before)
         journal = {'kind': 'restore', 'phase': 'stopping', 'services': before, 'backup': None}
         write_json(layout, JOURNAL, journal)
         try:
@@ -91,7 +92,6 @@ def restore_backup(layout, system, identifier, progress=None):
                     if path not in target['files']:
                         layout.path(path).unlink(missing_ok=True)
             store.restore(identifier)
-            desired = target.get('metadata', {}).get('services', before) if target.get('full') else before
             system.restore_services(desired)
             progress('verifying')
             acceptance = verify_service_restore(layout, system, desired)

@@ -2,6 +2,7 @@
 """Bounded persisted observations; polling gaps and unknown remote decisions stay explicit."""
 from pathlib import Path
 from contextlib import contextmanager
+import ipaddress
 import json
 import math
 import os
@@ -13,6 +14,21 @@ DATABASE = Path('/var/lib/paopaogw/history/observations.sqlite3')
 MAX_ROWS = 100000
 _EXPIRY_INTERVAL = 60
 _LOOKUP_BATCH_SIZE = 500
+
+
+def domain_key(value):
+    return value.lower().rstrip('.') if isinstance(value, str) else None
+
+
+def client_key(value):
+    if not isinstance(value, str): return None
+    try: return str(ipaddress.ip_address(value))
+    except ValueError: return value
+
+
+def register_keys(db):
+    db.create_function('domain_key', 1, domain_key)
+    db.create_function('client_key', 1, client_key)
 
 
 def open_database(path=DATABASE, readonly=False):
@@ -33,6 +49,13 @@ def open_database(path=DATABASE, readonly=False):
         db.execute('CREATE INDEX IF NOT EXISTS first_seen ON observations(first_seen)')
         db.execute('CREATE TABLE IF NOT EXISTS metric_minutes (at INTEGER PRIMARY KEY, samples INTEGER NOT NULL, seconds REAL NOT NULL, down REAL NOT NULL, up REAL NOT NULL, cpu REAL NOT NULL, cpu_n INTEGER NOT NULL, memory REAL NOT NULL, memory_n INTEGER NOT NULL, active REAL NOT NULL, active_n INTEGER NOT NULL, latency REAL NOT NULL, latency_n INTEGER NOT NULL, connected INTEGER NOT NULL, failed INTEGER NOT NULL, gaps INTEGER NOT NULL)')
         db.execute('CREATE TABLE IF NOT EXISTS collector_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        # Rebuild only the indexed keys. Keep snapshots, rowids and cursors intact.
+        if db.execute('PRAGMA user_version').fetchone()[0] < 1:
+            register_keys(db)
+            with db:
+                db.execute('UPDATE observations SET domain=domain_key(domain), client=client_key(client) '
+                           'WHERE domain IS NOT domain_key(domain) OR client IS NOT client_key(client)')
+                db.execute('PRAGMA user_version=1')
     except BaseException:
         db.close()
         raise
@@ -88,7 +111,7 @@ class HistoryWriter:
                 if not isinstance(metadata, dict): metadata = {}
                 domain = row.get('domain') or metadata.get('host')
                 client = row.get('source_address') or metadata.get('sourceIP')
-                values.append((boot, identifier, source, now, now, domain, client,
+                values.append((boot, identifier, source, now, now, domain_key(domain), client_key(client),
                                json.dumps(row, ensure_ascii=False, separators=(',', ':'))))
                 if metrics is not None and source == 'sniffbox_lifecycle' and row.get('ended_at') is not None:
                     completed.setdefault(identifier, row)
@@ -259,14 +282,18 @@ def query(limit=100, before=None, domain=None, client=None, source=None, path=DA
     if not path.is_file():
         return {'status': 'no_records', 'items': [], 'next_before': None, 'complete_history': False}
     conditions, args = [], []
-    for column, value in (('domain', domain), ('client', client), ('source', source)):
-        if value is not None:
-            conditions.append(column + '=?'); args.append(value)
-    if before is not None:
-        conditions.append('rowid < ?'); args.append(int(before))
-    sql = ('SELECT rowid,boot,id,source,first_seen,last_seen,value FROM observations' +
-           (' WHERE ' + ' AND '.join(conditions) if conditions else '') + ' ORDER BY rowid DESC LIMIT ?')
     with connect(path, True) as db:
+        # A read-only API may start before the upgraded collector's first write.
+        legacy = db.execute('PRAGMA user_version').fetchone()[0] < 1
+        if legacy: register_keys(db)
+        for column, value in (('domain', domain_key(domain)), ('client', client_key(client)), ('source', source)):
+            if value is not None:
+                if legacy and column != 'source': column = f'{column}_key({column})'
+                conditions.append(column + '=?'); args.append(value)
+        if before is not None:
+            conditions.append('rowid < ?'); args.append(int(before))
+        sql = ('SELECT rowid,boot,id,source,first_seen,last_seen,value FROM observations' +
+               (' WHERE ' + ' AND '.join(conditions) if conditions else '') + ' ORDER BY rowid DESC LIMIT ?')
         rows = db.execute(sql, args + [limit + 1]).fetchall()
     truncated = len(rows) > limit
     items = [{'boot_id': row[1], 'id': row[2], 'source': row[3], 'first_seen_at': row[4],

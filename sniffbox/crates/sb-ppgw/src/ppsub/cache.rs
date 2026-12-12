@@ -31,6 +31,9 @@ fn atomic_json(path: &Path, value: &Value) -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&pending)?;
         serde_json::to_writer(&mut file, value)?;
         file.write_all(b"\n")?;
+        if file.metadata()?.len() > MAX_CACHE_BYTES {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "cache file too large"));
+        }
         file.sync_all()?;
         std::fs::rename(&pending, path)?;
         Ok(())
@@ -77,6 +80,9 @@ pub(crate) fn status(results: &[SubResult]) {
         "name": r.name, "nodes": r.proxies.len(),
         "source": if !r.success { "unavailable" } else if r.cached_at.is_some() { "cache" } else { "fresh" },
         "fetched_at": if r.success { r.cached_at.unwrap_or_else(super::subinfo::now) } else { 0 },
+        "payload_sha256": (r.success && r.cached_at.is_none())
+            .then(|| hex::encode(Sha256::digest(r.raw_yaml.as_bytes()))),
+        "cache_write_failed": r.error == super::sub::CACHE_WRITE_FAILED,
         "update_failed": !r.error.is_empty()
     })).collect();
     if let Err(error) = atomic_json(&dir.join("status.json"), &json!({
@@ -97,6 +103,23 @@ mod tests {
             total: 1000, upload: 10, download: 20, expire: 0}), cached_at: None,
             raw_yaml: raw.into(), error: String::new()}
     }
+    #[test]
+    fn failed_cache_publication_never_reports_a_fresh_download() {
+        use super::super::sub::{CACHE_WRITE_FAILED, persist_download};
+        let tmp = tempfile::tempdir().unwrap();
+        let blocked = tmp.path().join("file");
+        std::fs::write(&blocked, "not a directory").unwrap();
+        let sub = provider("Airport", "https://sub.example/a");
+        let unavailable = persist_download(&sub, result(), &blocked, None);
+        assert!(!unavailable.success && unavailable.proxies.is_empty());
+        assert_eq!(unavailable.error, CACHE_WRITE_FAILED);
+
+        save(tmp.path(), &sub, &result()).unwrap();
+        let retained = persist_download(&sub, result(), &blocked, Some(tmp.path()));
+        assert!(retained.success && retained.cached_at.is_some());
+        assert_eq!(retained.error, CACHE_WRITE_FAILED);
+    }
+
     #[test]
     fn successful_payload_survives_reopen_and_is_private() {
         use std::os::unix::fs::PermissionsExt;

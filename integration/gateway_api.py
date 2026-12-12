@@ -263,6 +263,8 @@ class Application:
                 "connections": project(v.get("connections"), ("active", "tcp", "udp", "clients")),
                 "traffic": project(v.get("traffic"), ("downloadTotal", "uploadTotal")),
                 "memory": project(v.get("memory"), ("total", "available", "sniffbox_rss"))}
+        generation = project(v.get('traffic'), ('resetGeneration',)).get('resetGeneration')
+        runtime['traffic']['resetGeneration'] = generation if type(generation) is int and generation >= 0 else None
         with self.probe_lock:
             last = self.last_probe
             if last and last['boot_id'] == identity['boot_id'] and last['config_revision'] == identity['config_revision']:
@@ -291,7 +293,7 @@ class Application:
             if set(query) - {'limit', 'before', 'domain', 'client', 'source'} or any(len(value) != 1 for value in query.values()):
                 raise ApiError(400, 'INVALID_QUERY')
             try:
-                from history_store import query as history_query
+                from history_store import query as history_query, domain_key, client_key
                 limit = int(query.get('limit', ['100'])[0])
                 if not 1 <= limit <= 500: raise ValueError()
                 if path.endswith('/connections'):
@@ -315,10 +317,10 @@ class Application:
                 if source not in {None, 'mihomo_snapshot', 'sniffbox_lifecycle'}: raise ValueError()
                 domain = query.get('domain', [None])[0]
                 if domain is not None:
-                    domain = domain.lower().rstrip('.')
+                    domain = domain_key(domain)
                     if not domain or len(domain) > 253 or not re.fullmatch(r'[a-z0-9._-]+', domain): raise ValueError()
-                client = query.get('client', [None])[0]
-                if client is not None: client = str(ipaddress.ip_address(client))
+                client = client_key(query.get('client', [None])[0])
+                if client is not None: ipaddress.ip_address(client)
                 result = history_query(limit, before, domain, client, source)
                 return self.envelope(result)
             except (ValueError, OverflowError):
@@ -349,7 +351,8 @@ class Application:
                             {"name": name, "unit": "bytes", "sampled_at": runtime['source_sampled_at'],
                              "value": metric_number(runtime["traffic"].get(key)),
                              "available": metric_number(runtime["traffic"].get(key)) is not None,
-                             "kind": "counter", "reset": "core_restart", "boot_id": runtime['boot_id']}
+                             "kind": "counter", "reset": "core_restart", "boot_id": runtime['boot_id'],
+                             "reset_generation": runtime['traffic']['resetGeneration']}
                             for name, key in (("download_total", "downloadTotal"),
                                               ("upload_total", "uploadTotal"))]}
                 for name, unit, source, key in (

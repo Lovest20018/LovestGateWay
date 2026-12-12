@@ -118,7 +118,7 @@ async function main() {
             }
             if (runningJob.kind === 'policy_reset') model.source.local_policy = false;
             if (runningJob.payload.source_ppsub) {
-              assert.deepEqual(JSON.parse(runningJob.payload.source_ppsub),editorConfig);
+              assert.deepEqual(runningJob.payload.source_ppsub,editorConfig);
               model.source.native_ppsub = true;
             }
             if (runningJob.kind === 'asset') model.assets.push(runningJob.payload.name);

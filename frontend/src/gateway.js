@@ -1,5 +1,6 @@
 /* Native gateway settings and PPsub editor. Credentials never enter job metadata. */
 import {sessionContext} from './auth.js';
+import {checkedPpsub} from './ppsub-panel.js';
 import {mountEditor} from './editor.js';
 import {labels, helpTopics, modeNames, phaseNames, statusNames, message} from './gateway-copy.js';
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
@@ -479,11 +480,10 @@ export function mountGateway(root, options) {
       draft.ppsub = null;
       draft.invalidFile = false;
       try {
-        if (!selected || selected.size > 1024 * 1024) throw Error('请选择不超过 1 MiB 的 LovestSub JSON。');
+        if (!selected) throw Error('请选择 LovestSub JSON。');
         const ppsub = await selected.text();
         if (stopped || sourceDraft !== draft || draft.reading !== read) return;
-        JSON.parse(ppsub);
-        draft.ppsub = ppsub; draft.changed = true;
+        draft.ppsub = checkedPpsub(JSON.parse(ppsub)); draft.changed = true;
         notice('LovestSub 文件已选中，预览并确认后才会切换来源。');
       } catch(error) {
         if (sourceDraft === draft && draft.reading === read) {
@@ -515,7 +515,7 @@ export function mountGateway(root, options) {
           const snapshot=previewSnapshot();
           const data=await api('preview',body);
           prepared={kind:'config',body,source:true,snapshot};
-          $('preview-content').replaceChildren(...previewDescription(data,'config',model.schema),el('p',{class:'subtext',text:'确认后切换主配置来源。成功后会重新读取新来源的编辑内容。'}));
+          $('preview-content').replaceChildren(...previewDescription(data,'config',model.schema),el('p',{class:'subtext',text:'确认后切换主配置来源。没有可用缓存或缺少必需提供商的缓存时，将先获取节点。获取或加载失败时保留原配置。'}));
           openPreview(trigger);
         } catch(error){notice(error.message,'error');}
       }})]));

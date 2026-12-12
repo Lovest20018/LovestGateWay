@@ -142,6 +142,37 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(preview['impact']['service_restart'], [])
         self.assertTrue(preview['impact']['historical_credentials_may_return'])
 
+    def test_partial_restore_plans_listener_collector_and_timer_in_both_directions(self):
+        api = 'etc/paopaogw/api.json'
+        maintenance = 'etc/paopaogw/maintenance.json'
+        self.system.states['paopaogw'] = {'active': True, 'enabled': False}
+        for enabled in (True, False):
+            write_json(self.layout, api, {'enabled': enabled})
+            write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': enabled})
+            self.backup = BackupStore(self.layout).create([api, maintenance], {'kind': 'config'})
+            write_json(self.layout, api, {'enabled': not enabled})
+            write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': not enabled})
+            preview = self.preview()
+            for name in ('paopaogw-api', 'paopaogw-observe', 'paopaogw-maintenance.timer'):
+                self.assertEqual(preview['target_services'][name], {'active': enabled, 'enabled': enabled})
+            self.assertEqual(preview['target_services']['paopaogw'], self.system.states['paopaogw'])
+            self.diagnostics.execute_restore(self.payload(preview))
+            self.assertEqual(self.system.states, preview['target_services'])
+
+    def test_restoring_only_history_keeps_manual_listener_and_timer_choices(self):
+        write_json(self.layout, 'etc/paopaogw/api.json', {'enabled': True})
+        maintenance = 'etc/paopaogw/maintenance.json'
+        write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': True})
+        self.backup = BackupStore(self.layout).create([maintenance], {'kind': 'config'})
+        write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': True})
+        manual = {'active': True, 'enabled': False}
+        self.system.states['paopaogw-api'] = manual
+        self.system.states['paopaogw-maintenance.timer'] = manual
+        desired = self.preview()['target_services']
+        self.assertEqual(desired['paopaogw-observe'], {'active': True, 'enabled': True})
+        self.assertEqual(desired['paopaogw-api'], manual)
+        self.assertEqual(desired['paopaogw-maintenance.timer'], manual)
+
     def test_partial_backup_keeps_current_services_and_unrelated_files(self):
         self.backup = BackupStore(self.layout).create(['etc/paopaogw/files/ppgw.ini'],
                       {'kind': 'config', 'services': {'paopaogw': {'active': True, 'enabled': True}}})

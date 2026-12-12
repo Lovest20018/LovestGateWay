@@ -100,6 +100,10 @@ def main():
             'address_family': schema('string', enum=['auto'], default='auto'),
             'outbound_id': {'type': 'null'}}, required=['url']),
     }
+    generation = schema(['integer', 'null'], minimum=0,
+                        description='Compare counters only within the same boot_id and known reset generation.')
+    schemas['Runtime']['properties']['traffic']['properties'] = {'resetGeneration': generation}
+    schemas['Metrics']['properties']['metrics']['items']['properties']['reset_generation'] = generation
     schemas['ProbeRequest']['additionalProperties'] = False
     schemas['Metrics']['properties']['metrics']['items']['properties']['name'] = schema('string', enum=[
         'download_total', 'upload_total', 'active_connections', 'memory_total', 'memory_available', 'core_memory_used'])
@@ -214,7 +218,7 @@ def main():
                 'schema': {'$ref': '#/components/schemas/ProbeRequest'}}}}
         paths['/api/v1/' + path] = {'post' if path == 'diagnostics/probe' else 'get': operation}
     document = {'openapi': '3.1.0', 'info': {'title': 'LovestGateWay Observer API',
-        'version': '1.2.0', 'description': 'Observer API; source semantics are documented in integration-api-v1.md'},
+        'version': '1.3.0', 'description': 'Observer API; source semantics are documented in integration-api-v1.md'},
         'security': [{'observerBearer': []}], 'paths': paths,
         'components': {'securitySchemes': {'observerBearer': {'type': 'http', 'scheme': 'bearer'}}, 'schemas': schemas}}
     (ROOT / 'docs').mkdir(exist_ok=True)
@@ -238,6 +242,7 @@ def main():
     try:
         with patch('gateway_api.time.time', return_value=1700000000.0), patch('gateway_api.uuid.uuid4', return_value=api.uuid.UUID(BOOT)):
             core.info['timestamp'] = 1700000000.0
+            core.info['traffic']['resetGeneration'] = 1
             for name in ('instance', 'capabilities', 'runtime', 'health', 'metrics', 'connections'):
                 capture(name, '/api/v1/' + name)
             capture('probe_passed', api.PROBE_PATH, {'url': URL, 'correlation_id': 'fixture-run'})

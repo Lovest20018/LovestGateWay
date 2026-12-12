@@ -13,7 +13,7 @@ import threading
 import time
 from functools import wraps
 import logging
-from manage_common import Layout, ManagementError, require_idle, operation_lock as management_lock
+from manage_common import Layout, ManagementError, require_idle, MANAGEMENT_BODY_BYTES, operation_lock as management_lock
 from manage_model import parse_assignments, settings_revision
 from urllib.parse import urlsplit
 from gateway_api import CoreClient, ApiError
@@ -88,7 +88,7 @@ def validate_subscription(body):
             raise ValueError('INVALID_URL')
         _ = target.port
         return {'mode': 'suburl', 'suburl': value, 'fast_node': 'no'}, None
-    if len(value.encode()) > 1024 * 1024:
+    if kind == 'yaml' and len(value.encode()) > 1024 * 1024:
         raise ValueError('FILE_TOO_LARGE')
     if kind == 'yaml':
         if not re.search(r'^proxies\s*:', value, re.MULTILINE):
@@ -96,11 +96,8 @@ def validate_subscription(body):
         return {'mode': 'yaml', 'yamlfile': 'custom.yaml', 'fast_node': 'no'}, ('custom.yaml', value.encode())
     parsed = json.loads(value)
     from unified_editor import validate_ppsub
-    validate_ppsub(parsed)
-    if (not isinstance(parsed, dict) or not isinstance(parsed.get('subs'), list)
-            or not parsed.get('subs') or not parsed.get('exported_at')):
-        raise ValueError('INVALID_PPSUB')
-    return {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json', 'fast_node': 'no'}, ('ppsub.json', value.encode())
+    raw = validate_ppsub(parsed)
+    return {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json', 'fast_node': 'no'}, ('ppsub.json', raw)
 
 
 def atomic_write(path, raw):
@@ -243,15 +240,11 @@ class Admin:
             written = True
             subprocess.run(['systemctl', 'restart', 'paopaogw'], check=True, timeout=30,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + 90
-            while time.monotonic() < deadline:
-                try:
-                    if self.core.request('/sniffbox/info').get('clash_version'):
-                        with self.lock: self.operation.update(status='applied', message='已恢复订阅原始策略。')
-                        return
-                except ApiError: pass
-                time.sleep(1)
-            raise ValueError('NOT_READY')
+            from manage_runtime import System
+            from manage_model import load_settings
+            layout = management_layout()
+            System(layout).wait(load_settings(layout))
+            with self.lock: self.operation.update(status='applied', message='已恢复订阅原始策略。')
         except Exception:
             try:
                 if written and not POLICY.exists():
@@ -444,60 +437,63 @@ class Admin:
 
     @managed_worker
     def worker(self, original, candidate, upload):
-        old_files = {}
-        written = False
+        from manage_runtime import System
+        from manage_model import load_settings
+        layout = management_layout()
+        system = System(layout)
+        previous, updates, attempted = {}, {}, []
+        restarting = False
         try:
             if CONFIG.read_bytes() != original: raise ManagementError('CONFIG_CHANGED')
             STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
             atomic_write(STATE / 'ppgw.before-subscription.ini', original)
-            # A stale local PPsub must not override a subsequently imported URL/YAML.
-            for name in ('ppsub.json', 'custom.yaml'):
-                path = FILES / name
-                old_files[name] = path.read_bytes() if path.exists() else None
-            for name in ('ppsub.json', 'custom.yaml'):
-                if upload and upload[0] == name:
-                    atomic_write(FILES / name, upload[1])
-                elif name == 'ppsub.json' and (FILES / name).exists():
-                    (FILES / name).unlink()
-            atomic_write(CONFIG, candidate)
-            written = True
+            if upload and upload[0] == 'ppsub.json' and layout.live:
+                from manage_subscription import initial_nodes
+                for name, data in initial_nodes(layout, system, load_settings(layout)['ini'], upload[1]).items():
+                    updates[layout.path(name)] = data
+            if upload: updates[FILES / upload[0]] = upload[1]
+            if not upload or upload[0] != 'ppsub.json':
+                updates[FILES / 'ppsub.json'] = None
+            updates[CONFIG] = candidate
+            previous = {path: path.read_bytes() if path.exists() else None for path in updates}
+            if previous[CONFIG] != original: raise ManagementError('CONFIG_CHANGED')
+            for path, raw in updates.items():
+                if raw == previous[path]: continue
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                attempted.append(path)
+                if raw is None: path.unlink()
+                else: atomic_write(path, raw)
+            restarting = True
             subprocess.run(['systemctl', 'restart', 'paopaogw.service'], check=True, timeout=25,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + 90
-            while time.monotonic() < deadline:
-                try:
-                    info = self.core.request('/sniffbox/info')
-                    if info.get('mode') in {'yaml', 'suburl'} and info.get('clash_version'):
-                        with self.lock:
-                            self.operation.update(status='applied', message='LovestSub 配置已加载，可以到代理页选择节点。')
-                        return
-                except ApiError:
-                    pass
-                time.sleep(1)
-            raise RuntimeError('NOT_READY')
+            if system.wait(load_settings(layout)).get('status') != 'running':
+                raise ManagementError('NOT_READY')
+            with self.lock:
+                self.operation.update(status='applied', message='订阅配置已加载，可以到代理页选择节点。')
         except Exception:
-            # Restore only when the candidate is still ours, preserving later external edits.
-            restored = False
-            try:
-                if written and CONFIG.read_bytes() == candidate:
-                    atomic_write(CONFIG, original)
-                    for name, content in old_files.items():
-                        if content is None:
-                            (FILES / name).unlink(missing_ok=True)
-                        else:
-                            atomic_write(FILES / name, content)
-                    restored = True
-                    try:
-                        subprocess.run(['systemctl', 'restart', 'paopaogw.service'], timeout=25,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    except Exception:
-                        pass
-            except Exception:
-                restored = False
-            finally:
-                with self.lock:
-                    self.operation.update(status='failed', recovery='check_required', message=('订阅未能加载，原保存文件已还原；运行结果尚未确认，请检查链接、文件和系统服务。'
-                        if restored else '订阅未能加载，检测到外部配置变化，请检查运行状态。'))
+            # A replace may have succeeded even if the writer subsequently raised.
+            # Recover each owned path independently, including deletions before INI publication.
+            restored = bool(attempted)
+            for path in reversed(attempted):
+                try:
+                    current = path.read_bytes() if path.exists() else None
+                    if current == previous[path]: continue
+                    if current != updates[path]:
+                        restored = False
+                    elif previous[path] is None: path.unlink(missing_ok=True)
+                    else: atomic_write(path, previous[path])
+                except OSError:
+                    restored = False
+            if restored and restarting:
+                try:
+                    subprocess.run(['systemctl', 'restart', 'paopaogw.service'], timeout=25,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except Exception:
+                    pass
+            with self.lock:
+                self.operation.update(status='failed', recovery='check_required', message=(
+                    '订阅未能加载，原保存文件已还原，运行结果尚未确认。' if restored else
+                    '订阅未能保存，请检查订阅链接、配置文件和运行状态。'))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -540,7 +536,7 @@ class Handler(BaseHTTPRequestHandler):
                     or len(self.headers.get_all('Content-Length', [])) != 1):
                 raise ValueError('INVALID_REQUEST')
             length = int(self.headers.get('Content-Length', '-1'))
-            if not 0 < length <= 1100000:
+            if not 0 < length <= MANAGEMENT_BODY_BYTES:
                 raise ValueError('INVALID_LENGTH')
             body = json.loads(self.rfile.read(length))
             if not self.server.admin.authenticated(self.headers.get('Authorization')):

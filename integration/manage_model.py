@@ -117,7 +117,10 @@ def validate(namespace, key, value, stored=False):
                     if not (value.startswith('[') and value.endswith(']')): raise ValueError()
                     ipaddress.IPv6Address(value[1:-1])
                 else: ipaddress.IPv4Address(value)
-            if kind == 'v4net': ipaddress.IPv4Network(value, strict=False)
+            if kind == 'v4net':
+                network = ipaddress.IPv4Network(value, strict=False)
+                # FakeIpPool reserves the first four addresses and broadcast.
+                if network.num_addresses - 5 < 16: raise ValueError()
             if kind == 'cidrs' and value:
                 for item in value.split(','): ipaddress.ip_network(item.strip(), strict=False)
             if kind == 'asset' and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}', value): raise ValueError()

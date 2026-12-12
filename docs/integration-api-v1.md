@@ -1,6 +1,6 @@
 # LovestGateWay · 可选观测 API v1
 
-这是供第三方客户端按需使用的独立观测接口，默认关闭；Web 管理、订阅和代理转发不依赖它。当前契约修订 1.2，HTTP 契约为 [openapi-v1.json](openapi-v1.json)，确定性样例位于 `integration/fixtures/`。
+这是供第三方客户端按需使用的独立观测接口，默认关闭；Web 管理、订阅和代理转发不依赖它。当前契约修订 1.3，HTTP 契约为 [openapi-v1.json](openapi-v1.json)，确定性样例位于 `integration/fixtures/`。
 
 在“网关设置 → 维护与 API”开启“启用对外观测 API”，或通过脚本将 `api.enabled` 设置为 `true`；关闭时不监听端口，并停止 API 历史采集。旧配置没有该字段时按关闭处理，升级会取消相关服务自启。启停不重启转发核心。
 
@@ -15,13 +15,17 @@
 | GET instance | 持久 UUID、发行版本、Git 基线、核心版本、核心 boot-id、有效配置 revision |
 | GET capabilities | observer 权限、当前运行模式、功能状态、精确探测白名单及上限；核心不可用返回 503 |
 | GET runtime / health | 核心响应、配置加载状态/revision、FakeIP CIDR、可信 DNS、原始采样/过期状态；出站可达 unknown，转发验证 false |
-| GET metrics | 流量 counter、连接数/内存 gauge，单位、原始采样时刻、boot-id；counter 重启清零，0 保留，缺测 null/available=false |
+| GET metrics | 流量计数、连接数和内存，附单位、采样时刻、boot_id 和流量重置代次。保留零值，缺测时返回 null 和 available=false |
 | GET connections | 默认 snapshot 保留首批格式；view=recent / observed_active 使用核心直接观测，支持 domain/client/since/until 过滤，recent 支持 cursor |
 | POST diagnostics/probe | 精确白名单 URL、当前出站、HEAD、不跟随重定向；timeout_ms 1000–10000，correlation_id 可选 |
 | GET fakeip/lookup | domain / ip 二选一，实际 FakeIP 缓存查询；matched/no_records，不分配地址、不触发 DNS、不改变 LRU |
 | GET decisions | 默认 recent，返回 TCP 实际模式派发及建连结果；mihomo 内部规则/最终节点 unavailable |
 | GET mihomo/connections | yaml/suburl 下直接读取 mihomo 当前快照，返回实际 rule/rulePayload/chains；limit 1–500，不猜远端 DNS 或最终目标 |
 | GET history | SQLite 持久观测；limit 1–500，before 为上一页 next_before，domain/client/source 精确筛选；source 为 sniffbox_lifecycle 或 mihomo_snapshot |
+
+`runtime.traffic.resetGeneration` 和 `metrics` 流量计数项的 `reset_generation` 表示同一次核心启动内的清零次数。手动清零和按月清理都会增加代次。仅在 `boot_id` 相同、代次已知且相同、两个采样均有效时计算增量。旧核心缺失代次时返回 `null`。兼容字段 `reset=core_restart` 仍表示核心重启会清零。
+
+历史筛选将域名转为小写并去除末尾的点，将 IPv6 地址统一为压缩写法。返回的原始快照保留采集时的写法。
 
 旧 snapshot 的 `metadata.sourceIP` 是网关实际看见的地址，不能穿透上游 NAT 识别终端。`destinationIP` 是入口原目的地址。旧上游缓存没有采样时间，因此保持 `sampled_at=null`、`freshness_known=false`；该 view 的时间过滤仍为 unsupported。
 

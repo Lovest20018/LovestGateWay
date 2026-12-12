@@ -64,7 +64,7 @@ async function exercise(browser) {
           const payload = route.request().postDataJSON();
           assert.equal(payload.kind,'editor'); assert.equal(payload.edit_kind,kind);
           assert.equal(payload.base_revision,'fixture-revision');assert.equal(payload.settings_revision,'fixture-revision');
-          const submitted=JSON.parse(payload.value);
+          const submitted=payload.value;
           if(payload.dry_run)return route.fulfill({contentType:'application/json',body:JSON.stringify({action:'restart',editor_changed:true,changes:payload.settings_patch,save_target:'ppsub'})});
           saved=submitted;
           assert.equal(saved.subs[0].name,'Edited native provider');

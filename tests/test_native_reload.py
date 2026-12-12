@@ -70,6 +70,7 @@ class NativeReloadTests(unittest.TestCase):
                 (self.tmp / 'sniffbox_running.ini').write_bytes(self.ini.read_bytes())
                 self.loaded_at += 1
             return {'mode': 'suburl', 'clash_version': 'fixture', 'ppsub': True,
+                    'fakeip': {'cidr': '7.0.0.0/8', 'mapped': 0},
                     'integration': {'config_revision': 'c'*64, 'boot_id': self.boot, 'loaded_at': self.loaded_at}}
         system.client = lambda: SimpleNamespace(request=request)
         system.command = command
@@ -153,6 +154,18 @@ class NativeReloadTests(unittest.TestCase):
         self.assertEqual(status['source_revision'], protected_revision(self.generated[-1], b'synthetic-key'))
         self.assertEqual(status['effective_revision'], protected_revision(stored, b'synthetic-key'))
         self.assertIn('mihomo_source_policy', self.system.verify_current(load_settings(self.layout)))
+
+    def test_fallback_or_stale_effective_yaml_fails_readiness(self):
+        settings = load_settings(self.layout)
+        self.system.timeout = .05
+        self.assertEqual(self.system.wait(settings)['status'], 'running')
+        self.target.write_text('rules: []')
+        with self.assertRaisesRegex(ManagementError, 'READINESS_TIMEOUT'):
+            self.system.wait(settings)
+        self.assertFalse(clash_policy.apply_candidate(self.target, source_identity(settings['ini']),
+                                                      None, b'synthetic-key', lambda _: False))
+        with self.assertRaisesRegex(ManagementError, 'READINESS_TIMEOUT'):
+            self.system.wait(settings)
 
     def test_renamed_group_inherits_the_running_selection(self):
         self.document['node-groups'][0]['name'] = 'New'

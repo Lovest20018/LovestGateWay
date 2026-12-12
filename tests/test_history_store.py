@@ -12,6 +12,25 @@ import history_store as history
 
 
 class HistoryTests(unittest.TestCase):
+    def test_normalized_lookup_preserves_raw_history_before_and_after_index_migration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'events.sqlite3'
+            row = {'id': 'old', 'metadata': {'host': 'Example.COM.', 'sourceIP': '2001:0db8::1'}}
+            history.store('boot', 'mihomo_snapshot', [row], path, now=100)
+            def check():
+                for domain, address in [('example.com', '2001:db8::1'), ('Example.COM.', '2001:0db8::1')]:
+                    items = history.query(path=path, domain=domain, client=address)['items']
+                    self.assertEqual([item['record'] for item in items], [row])
+            check()
+            with history.connect(path) as db:
+                db.execute("UPDATE observations SET domain='Example.COM.', client='2001:0db8::1'")
+                db.execute('PRAGMA user_version=0')
+            check()
+            with history.HistoryWriter(path) as writer:
+                keys = writer.db.execute('SELECT domain, client FROM observations').fetchone()
+                self.assertEqual(keys, ('example.com', '2001:db8::1'))
+            check()
+
     def test_writer_enables_wal_and_normal_sync_on_legacy_history(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'events.sqlite3'
