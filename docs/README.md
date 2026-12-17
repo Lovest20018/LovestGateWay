@@ -17,7 +17,7 @@
 - [参与开发与目录说明](../CONTRIBUTING.md) · [测试与验收](testing.md)
 - [前端源码](../frontend/README.md) · [截图复现](images/README.md)
 - [发布流程](releasing.md) · [版本变化](../CHANGELOG.md) · [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)
-- [上游跟进](upstream-maintenance.md) · [与上游的差异](project-differences-and-web-settings.md)
+- [历史基线与按需参考](upstream-maintenance.md) · [历史架构差异记录](project-differences-and-web-settings.md)
 - [可选观测 API](integration-api-v1.md) · [OpenAPI](openapi-v1.json)
 
 ## 专项参考
@@ -30,9 +30,8 @@
 - [UI 优化与逐页布局](ui-optimization-plan.md)
 
 <details>
-<summary>历史设计与上游资料</summary>
+<summary>历史设计资料</summary>
 
 - [UI 优化原始设计](reference/ui-optimization-history.md)：保留当时的判断、阶段状态与测量，不作为当前待办。
-- [上游 ISO 说明](upstream-iso-reference.md)：仅供来源追踪，不适用于本项目 Debian 安装步骤。
 
 </details>

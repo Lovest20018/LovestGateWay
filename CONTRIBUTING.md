@@ -10,13 +10,13 @@ LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常�
 | `frontend/` | 全部面板源码（含主题、网关设置和订阅面板）、构建器及前端单元测试 |
 | `integration/` | Python 管理、配置事务、订阅、观测 API、历史采集及 API 契约夹具 |
 | `deploy/debian/` | Debian 安装、升级、卸载和 systemd 服务 |
-| `FILES/` | 继承的运行资源与控制脚本；Debian 打包仍使用其中的指定文件 |
+| `FILES/` | 保留的运行时控制脚本、基础配置与共享字体/图标资源（`ppg.sh`、`nft.sh`、`base.yaml` 等） |
 | `scripts/`、`tests/` | 打包、契约、合成浏览器/CLI 验证及 Python 测试 |
 | `docs/` | 使用、开发、专项参考与各版本发布说明 |
-| `.github/` | CI、正式发布、上游检查及已审查上游台账 |
+| `.github/` | Debian CI、正式发布、按需上游只读对照及历史基线台账 |
 | `dist/` | 本地生成的包、截图和测试证据，已忽略 |
 
-根目录 ISO、ARM64、Docker 构建脚本和 `rust-musl-builder/` 保留上游来源与兼容用途，当前不作为 Debian 正式发布入口；相关脚本沿用原路径和相互引用。历史文档集中在 `docs/reference/` 与 `docs/upstream-iso-reference.md`。
+本项目仅面向 Debian 12/13 amd64 交付，仓库已清理上游历史 ISO / ARM64 / Docker 构建脚本与 `rust-musl-builder/`。历史设计资料保留在 `docs/reference/`。
 
 ## 开发环境与检查
 
@@ -51,4 +51,4 @@ Windows 可运行 Python、前端单元及合成浏览器检查，涉及 systemd
 
 问题反馈请附本项目版本、Debian/架构、操作步骤、预期与实际结果，以及必要的脱敏错误。真实订阅、节点地址、密码、Token、运行实例标识及私人部署记录不进入 Issue、截图或源码。合成测试和演示图片不连接运行中的网关。
 
-正式版本由维护者按[发布流程](docs/releasing.md)构建，经过测试、源码与安装包一致性及上传摘要校验后公开；已发布附件保持不变，修复通过新版本交付。上游更新先评审并记录[台账](.github/upstream.json)，详见[上游跟进](docs/upstream-maintenance.md)。
+正式版本由维护者按[发布流程](docs/releasing.md)构建，经过测试、源码与安装包一致性及上传摘要校验后公开；已发布附件保持不变，修复通过新版本交付。历史来源记录保留在[台账](.github/upstream.json)，按需对照方式见[历史基线与按需参考](docs/upstream-maintenance.md)。

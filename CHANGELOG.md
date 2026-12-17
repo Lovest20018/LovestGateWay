@@ -2,7 +2,7 @@
 
 正式安装包及发布清单见 [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)。本页索引用户可见变化，完整发布说明保存在 `docs/releases/`。
 
-GitHub Actions 每周检查 PaoPaoGateWay 的主分支和最新稳定版。上游变化经评审和验收后选择性移植，LovestGateWay 独立发版。 [上游跟进流程](docs/upstream-maintenance.md)
+LovestGateWay 源自 PaoPaoGateWay（GPL-3.0），现已面向 Debian 12/13 原生部署独立演进和发版。 [历史基线与按需参考](docs/upstream-maintenance.md)
 
 ## [v0.2.17](docs/releases/0.2.17.md) · 2026-12-17
 

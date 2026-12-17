@@ -122,10 +122,9 @@ class DashboardTests(unittest.TestCase):
             for label in MANAGEMENT:
                 self.assertNotIn(label,index)
                 self.assertNotIn(assets[label],index)
-            bundle=next((ROOT/UPSTREAM).glob('bundle.*.js'))
-            self.assertFalse((output/bundle.name).exists())
-            self.assertFalse((output/(bundle.name+'.gz')).exists())
-            self.assertNotIn(bundle.name,index)
+            self.assertEqual(list((ROOT/UPSTREAM).glob('bundle.*.js')), [])
+            self.assertEqual(list(output.glob('bundle.*.js*')), [])
+            self.assertNotIn('bundle.', index)
             self.assertIn('location.replace',(output/'legacy.html').read_text())
             self.assertEqual((output/'gateway.html').read_bytes(),(SOURCE/'gateway.html').read_bytes())
             shell=(output/entry).read_text(encoding='utf-8')
@@ -170,7 +169,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(name,f'{stem}.{digest}.{extension}')
                 if label.endswith('.js'):
                     source=(output/name).read_text(encoding='utf-8')
-                    self.assertNotIn(bundle.name,source)
+                    self.assertNotRegex(source,r'bundle\.[A-Za-z0-9_-]+\.js')
                     self.assertNotRegex(source, r"""\bwindow\s*(?:\.\s*|\[\s*['"])ppgw(?:Gateway|Ppsub|UrlPrivacy|Auth)\b""")
                     dynamic = DYNAMIC_IMPORT.findall(source)
                     self.assertEqual(len(dynamic),len(re.findall(r'\bimport\s*\(',source)),label)

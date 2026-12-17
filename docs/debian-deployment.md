@@ -2,6 +2,8 @@
 
 支持 Debian 12/13、amd64、systemd。需要管理员权限及可用的 GitHub 网络连接。安装不会替你修改宿主 IP、默认路由或主路由设置。
 
+> **推荐搭配 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 使用**：LovestGateWay 只负责 FakeIP 拦截、透明代理转发和 Mihomo 分流，**不内置完整的国内外分流/防污染 DNS 解析服务**，很难脱离外部 DNS 单独使用。建议同时部署 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 承担局域网主 DNS 与上游解析，再将代理流量域名转发给 LovestGateWay 的 FakeIP DNS。
+
 ## 在线安装
 
 ```sh
