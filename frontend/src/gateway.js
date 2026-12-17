@@ -5,6 +5,7 @@ import {mountEditor} from './editor.js';
 import {labels, helpTopics, modeNames, phaseNames, statusNames, message} from './gateway-copy.js';
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
 import {urlSummary} from './url-privacy.js';
+import {showToast} from './feedback.js';
 
 const boxDefaults = {'route.block_bittorrent': true, 'route.block_quic': true, 'route.block_unknown': false};
 function boxOptions(raw) {
@@ -174,7 +175,7 @@ export function mountGateway(root, options) {
     const describeInput = () => { if (meta[1]) input.setAttribute('aria-describedby', help.id); };
     if (spec.type === 'bool') {
       wrap.classList.add('toggle-field');
-      input = el('input', {id, type: 'checkbox', checked: saved});
+      input = el('input', {id, type: 'checkbox', checked: saved, class:'ui-switch'});
       describeInput();
       wrap.append(el('div', {}, [title, help, detail]), input);
       input.onchange = () => setValue(namespace, key, input.checked);
@@ -345,7 +346,7 @@ export function mountGateway(root, options) {
     }});
     function hide() { version++; saved.value=''; saved.type='password'; reveal.textContent='查看当前 Token'; copy.disabled=true; status.textContent='当前 Token 已隐藏。'; }
     const copy = el('button', {type:'button',class:'btn',text:'复制当前 Token',disabled:true,onclick:async()=>{
-      try { await copyValue(saved.value); status.textContent='当前 Token 已复制。'; } catch(error) { status.textContent=error.message; }
+      try { await copyValue(saved.value); showToast('当前 Token 已复制。',{tone:'success'}); } catch(error) { showToast(error.message,{tone:'error'}); }
     }});
     const currentField = el('div',{class:'field wide'},[el('label',{htmlFor:saved.id,text:'当前 API Token'}),saved,el('div',{class:'button-row'},[reveal,copy]),status]);
     const replacement = field('api','read_token',{wide:true});
@@ -357,8 +358,8 @@ export function mountGateway(root, options) {
         newInput.value=token;setValue('api','read_token',token);newStatus.textContent='已生成，预览并应用后生效。请先复制新 Token。';
       }}),
       el('button',{type:'button',class:'btn',text:'复制新 Token',onclick:async()=>{
-        try { if(!newInput.value)throw Error('请先填写或生成新 Token。'); await copyValue(newInput.value);newStatus.textContent='新 Token 已复制，尚需预览并应用。'; }
-        catch(error){newStatus.textContent=error.message;}
+        try { if(!newInput.value)throw Error('请先填写或生成新 Token。'); await copyValue(newInput.value);showToast('新 Token 已复制，尚需预览并应用。',{tone:'success'}); }
+        catch(error){showToast(error.message,{tone:'error'});}
       }}),
     ]),newStatus);
     section.append(toggle,connection,grid,el('div',{class:'observer-api-token-grid'},[currentField,replacement]));
@@ -402,7 +403,7 @@ export function mountGateway(root, options) {
       const box = boxOptions(valueOf('ini', 'box'));
       const toggles = el('div', {class: 'field-grid'});
       for (const [key, title] of [['route.block_bittorrent', '阻断 BitTorrent'], ['route.block_quic', '阻断 QUIC'], ['route.block_unknown', '阻断未知流量']]) {
-        const id = 'box-' + key, input = el('input', {id, type: 'checkbox', checked: box[key]});
+        const id = 'box-' + key, input = el('input', {id, type: 'checkbox', checked: box[key], class:'ui-switch'});
         input.onchange = () => {
           box[key] = input.checked;
           setValue('ini', 'box', Object.entries(box).map(([name, enabled]) => `${name}=${enabled}`).join(','));

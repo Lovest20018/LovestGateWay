@@ -356,7 +356,7 @@ export async function saveDeviceRemark({device,ips,remark,transferFrom,mac},{onU
 }
 
 function remarkDialog(title) {
-  const dialog=el('dialog',undefined,'application-dialog client-remarks-dialog');
+  const dialog=el('dialog',undefined,'ui-dialog client-remarks-dialog');
   dialog.setAttribute('aria-label',title);
   dialog.append(el('h2',title));
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});

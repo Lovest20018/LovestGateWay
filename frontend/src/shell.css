@@ -30,7 +30,7 @@ html,body,#app{min-height:100%;margin:0}
 .shell-login-brand{display:flex;align-items:center;gap:10px;padding:18px clamp(16px,4vw,56px);font-size:17px}
 .shell-login{align-self:center;width:calc(100% - 32px);max-width:404px;margin:24px auto;padding:clamp(22px,4vw,32px);display:grid;gap:12px;border-radius:18px;box-shadow:var(--ui-card-highlight),var(--ui-shadow-lg)}
 .shell-lock{display:grid;place-items:center;width:44px;height:44px;background:var(--brand-soft);color:var(--brand);border-radius:12px}
-.shell-login h1{font-size:23px;margin:0}
+.shell-login h1{font-size:var(--ui-text-title);font-weight:var(--ui-weight-title);line-height:1.4;margin:0}
 .shell-login-hint{margin:-6px 0 8px;color:var(--text-2)}
 .shell-login label{font-weight:600}
 .shell-password-field{position:relative}
@@ -64,9 +64,14 @@ html{scrollbar-gutter:stable}
 .shell-bar{position:sticky;top:0;z-index:80;display:flex;align-items:center;gap:14px;padding:10px 14px;background:var(--nav-bg);border-bottom:1px solid var(--edge)}
 }
 #shell-content{width:100%;max-width:1640px;margin:0 auto;padding:24px;min-width:0}
-.shell-reauth{color:var(--text);width:100%;max-width:none;padding:20px;background:var(--panel);border:1px solid var(--edge);border-radius:var(--r-card)}
-.shell-reauth .shell-login{margin:0;padding:0;max-width:440px;width:100%;border:0;background:none;box-shadow:none}
-@media(max-width:760px){#shell-content{padding:18px 14px}}
+.shell-reauth-dialog{--ui-dialog-width:420px}
+.shell-reauth-dialog .shell-login{display:grid;gap:10px;width:100%;max-width:none;margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.shell-reauth-head{display:flex;align-items:center;gap:10px;min-width:0}
+.shell-reauth-dialog .shell-lock{width:36px;height:36px;border-radius:10px}
+.shell-reauth-dialog .shell-login-hint{margin:0 0 2px}
+.shell-reauth-dialog .shell-login-status{margin:0}
+.shell-reauth-dialog .ui-dialog-footer .btn{min-height:36px;justify-content:center}
+@media(max-width:760px){#shell-content{padding:18px 14px}.shell-reauth-dialog .ui-dialog-footer .btn{min-height:40px}}
 #shell-nav a.shell-brand{display:flex;align-items:center;flex:1;min-width:0;color:var(--text);gap:7px;padding:2px 0;font-size:14px;white-space:nowrap}
 .shell-brand>img{flex:none;object-fit:contain}
 .shell-wordmark{display:flex;flex-direction:column;min-width:0;font-weight:500;line-height:16px}
@@ -74,12 +79,68 @@ html{scrollbar-gutter:stable}
 .shell-icon{flex:none;vertical-align:middle}
 .shell-bar>img{object-fit:contain;margin-right:-6px}
 .shell-appearance{display:flex;flex:1;min-width:0}
-#shell-nav .shell-appearance button{display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;min-height:36px;margin:0;padding:8px 6px;border:0;border-radius:8px;background:var(--brand-soft);box-shadow:none;color:var(--brand-text);font-size:12px;font-weight:500;line-height:20px}
-#shell-nav .shell-appearance button:hover{background:var(--panel-hover);color:var(--text)}
+#shell-nav .shell-appearance button{display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;min-height:36px;margin:0;padding:8px 6px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:var(--nav-text);font-size:var(--ui-text-control);font-weight:500;line-height:20px}
+#shell-nav .shell-appearance button:hover{background:var(--row-hover);color:var(--text)}
 .shell-appearance .shell-icon{width:14px;height:14px}
 #shell-loading{padding:12px 24px;color:var(--text-2)}
 #shell-backdrop{position:fixed;inset:0;z-index:85;border:0;background:#0008;backdrop-filter:blur(4px);cursor:pointer}
 body.shell-nav-open{overflow:hidden}
 @media(prefers-reduced-motion:reduce){#shell-nav,#shell-nav *,.shell-main{transition:none}}
+
+/* L2 floating feedback (feedback.js): toast stack and progress dock. */
+.ui-feedback-layer{position:fixed;right:18px;bottom:18px;z-index:200;display:flex;flex-direction:column;align-items:flex-end;gap:10px;width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);pointer-events:none;font-size:var(--ui-text-control);line-height:1.55}
+.ui-feedback-layer [hidden]{display:none!important}
+.ui-toast-stack,.ui-progress-stack{display:flex;flex-direction:column;align-items:flex-end;gap:8px;width:100%;pointer-events:none}
+.ui-toast-stack:empty,.ui-progress-stack:empty{display:none}
+.ui-toast,.ui-progress-task{pointer-events:auto;width:100%;box-sizing:border-box;background:var(--panel-solid);color:var(--text);border:1px solid var(--edge);border-radius:11px;box-shadow:var(--ui-card-highlight),var(--shadow-pop)}
+.ui-toast{display:flex;align-items:flex-start;gap:9px;padding:10px 10px 10px 12px;font-size:var(--ui-text-control);animation:ui-toast-in .18s var(--ease-out) both}
+.ui-toast::before{content:"";flex:none;width:7px;height:7px;margin-top:5px;border-radius:50%;background:var(--brand)}
+.ui-toast[data-tone=success]::before{background:var(--ui-good-dot)}
+.ui-toast[data-tone=warn]::before{background:var(--ui-warning-dot)}
+.ui-toast[data-tone=error]::before{background:var(--ui-error-dot)}
+.ui-toast[data-tone=error]{border-color:color-mix(in srgb,var(--ui-error) 32%,var(--edge))}
+.ui-toast-message{flex:1;min-width:0;overflow-wrap:anywhere}
+.ui-toast-count{flex:none;align-self:center;padding:0 5px;border-radius:999px;background:var(--ui-surface-soft);color:var(--text-2);font-size:var(--ui-text-badge);font-weight:600;font-variant-numeric:tabular-nums}
+.ui-toast-close,.ui-progress-dismiss{flex:none;display:inline-grid;place-items:center;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-2);font:inherit;font-size:16px;line-height:1;cursor:pointer;transition:background var(--t-fast) ease,color var(--t-fast) ease}
+.ui-toast-close:hover,.ui-progress-dismiss:hover{background:var(--ui-surface-soft);color:var(--text)}
+.ui-toast-close:focus-visible,.ui-progress-dismiss:focus-visible,.ui-progress-stop:focus-visible{outline:2px solid var(--brand);outline-offset:1px}
+.ui-toast.is-leaving,.ui-progress-task.is-leaving{opacity:0;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease}
+@keyframes ui-toast-in{from{opacity:0;transform:translateY(6px) scale(.985)}to{opacity:1;transform:none}}
+.ui-progress-task{display:flex;flex-direction:column;gap:7px;padding:11px 12px 10px;border-radius:12px;animation:ui-progress-in .2s var(--ease-out) both}
+@keyframes ui-progress-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.ui-progress-head{display:flex;align-items:center;gap:8px;min-width:0}
+.ui-progress-title{flex:1;min-width:0;font-size:var(--ui-text-control);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ui-progress-stop{flex:none;min-height:24px;padding:2px 8px;border-radius:7px;font-size:var(--ui-text-control)}
+.ui-progress-dismiss{width:24px;height:24px}
+.ui-progress-body{min-width:0;max-height:52px;overflow:hidden;opacity:1;transition:max-height .22s ease,opacity .16s ease,margin .22s ease}
+.ui-progress-track{position:relative;height:2px;border-radius:999px;background:var(--ui-surface-soft);overflow:hidden}
+.ui-progress-fill{display:block;height:100%;width:0;border-radius:inherit;background:var(--brand);transition:width .2s ease,background var(--t-fast) ease}
+.ui-progress-meta{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:7px;font-size:var(--ui-text-control);color:var(--text-2);font-variant-numeric:tabular-nums}
+.ui-progress-issues{display:inline-flex;align-items:center;gap:8px;color:var(--ui-warning)}
+.ui-progress-issues [data-issue=failed]{color:var(--ui-error)}
+.ui-progress-summary{margin:0;font-size:var(--ui-text-control);line-height:1.55;color:var(--text-2);overflow-wrap:anywhere;animation:ui-summary-in .18s var(--ease-out) both}
+@keyframes ui-summary-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.ui-progress-task.is-summary .ui-progress-body{max-height:0;opacity:0;margin-top:-7px}
+.ui-progress-task.is-summary .ui-progress-stop{display:none}
+.ui-progress-task[data-tone=good] .ui-progress-title{color:var(--ui-good)}
+.ui-progress-task[data-tone=warn] .ui-progress-title{color:var(--ui-warning)}
+.ui-progress-task[data-tone=error] .ui-progress-title{color:var(--ui-error)}
+.ui-progress-task[data-tone=good]{border-color:color-mix(in srgb,var(--ui-good) 36%,var(--edge))}
+.ui-progress-task[data-tone=good] .ui-progress-fill{background:var(--ui-good)}
+.ui-progress-task[data-tone=warn]{border-color:color-mix(in srgb,var(--ui-warning) 36%,var(--edge))}
+.ui-progress-task[data-tone=warn] .ui-progress-fill{background:var(--ui-warning)}
+.ui-progress-task[data-tone=error]{border-color:color-mix(in srgb,var(--ui-error) 36%,var(--edge))}
+.ui-progress-task[data-tone=error] .ui-progress-fill{background:var(--ui-error)}
+.ui-progress-task[data-tone=neutral] .ui-progress-title{color:var(--text)}
+.ui-progress-stop:disabled{background:transparent;border:0;color:var(--text-3)}
+@media(max-width:760px){
+  .ui-feedback-layer{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));width:auto;max-width:none;align-items:center}
+  .ui-toast-stack,.ui-progress-stack{align-items:center}
+  .ui-toast,.ui-progress-task{max-width:420px}
+}
+@media(max-width:760px),(pointer:coarse){
+  .ui-toast-close,.ui-progress-dismiss{width:36px;height:36px;min-width:36px;min-height:36px}
+  .ui-progress-stop{min-height:36px;min-width:36px;padding:6px 10px}
+}
 
 }

@@ -1,4 +1,5 @@
 import {pageRows} from './monitor-model.js';
+import {showDialog} from './dialog.js';
 export function el(tag,text,className) { const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node; }
 export function button(text,callback,className='btn') {const node=el('button',text,className);node.type='button';node.addEventListener('click',callback);return node;}
 export function input(label,{type='search',placeholder=label,onInput=()=>{}}={}) {const node=el('input');node.type=type;node.placeholder=placeholder;node.setAttribute('aria-label',label);node.addEventListener('input',()=>onInput(node.value));return node;}
@@ -9,7 +10,7 @@ export function actionMenu(label,items,onAction) {
   const trigger=button(label,()=>{menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.firstElementChild?.focus();});
   trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-expanded','false');
   const close=()=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');};
-  for(const [key,text]of items){const item=button(text,()=>{close();trigger.focus();onAction(key);});item.setAttribute('role','menuitem');menu.append(item);}
+  for(const [key,text]of items){const item=button(text,()=>{close();trigger.focus();onAction(key);},'btn btn-ghost');item.setAttribute('role','menuitem');menu.append(item);}
   root.addEventListener('focusout',event=>{if(!root.contains(event.relatedTarget))close();});
   root.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();close();trigger.focus();}
@@ -26,9 +27,14 @@ export function page(host,id,title) {const root=el('section',undefined,'monitor-
 export function download(text,name,type='text/plain;charset=utf-8') {const url=URL.createObjectURL(new Blob([text],{type})),link=el('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export async function copy(text) {try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true;}}catch{}const node=el('textarea');node.value=text;node.style.cssText='position:fixed;left:-9999px';document.body.append(node);node.select();const ok=document.execCommand('copy');node.remove();return ok;}
 export function confirmation(root) {
-  const dialog=el('dialog',undefined,'monitor-dialog'),title=el('h2'),description=el('p'),cancel=button('取消',()=>dialog.close());let work=null;
-  const confirm=button('确认',()=>{const current=work;work=null;dialog.close();current?.();});dialog.setAttribute('aria-label','操作确认');dialog.append(title,description,cancel,confirm);dialog.addEventListener('close',()=>{work=null;});root.append(dialog);
-  return {show(heading,text,callback){title.textContent=heading;description.textContent=text;work=callback;if(!dialog.open)dialog.showModal();},dispose(){if(dialog.open)dialog.close();}};
+  const dialog=el('dialog',undefined,'ui-dialog monitor-confirm-dialog'),header=el('header',undefined,'ui-dialog-header'),title=el('h2'),description=el('p'),actions=el('div',undefined,'ui-dialog-footer dialog-actions');
+  dialog.setAttribute('aria-label','操作确认');
+  const cancel=button('取消',()=>dialog.close(),'btn btn-ghost');
+  let work=null,trigger=null;
+  const confirm=button('确认',()=>{const current=work;work=null;dialog.close();current?.();},'btn btn-brand');
+  header.append(title);actions.append(cancel,confirm);dialog.append(header,description,actions);
+  dialog.addEventListener('close',()=>{work=null;trigger=null;});root.append(dialog);
+  return {show(heading,text,callback,opener=document.activeElement){title.textContent=heading;description.textContent=text;work=callback;trigger=opener;if(!dialog.open)showDialog(dialog,trigger);},dispose(){if(dialog.open)dialog.close();}};
 }
 export function pager(onChange,{size=100,sizes=[10,20,50,100]}={}) {
   const root=el('div',undefined,'monitor-pager'),previous=button('上一页',()=>onChange(current-1,Number(choose.value))),next=button('下一页',()=>onChange(current+1,Number(choose.value))),count=el('span');let current=1;
@@ -36,9 +42,9 @@ export function pager(onChange,{size=100,sizes=[10,20,50,100]}={}) {
   return {root,update(rows,page,size){const value=pageRows(rows,page,size);current=value.page;previous.disabled=current<=1;next.disabled=current>=value.pages;count.textContent=current+' / '+value.pages+' · '+value.total+' 条';choose.value=String(size);return value;}};
 }
 let filterListId=0;
-export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id,empty='暂无数据。',expansion}={}) {
+export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id,empty='暂无数据。',expansion,filtersVisible=false}={}) {
   const wrap=el('div',undefined,'monitor-table-wrap'),root=el('table'),thead=el('thead'),tbody=el('tbody');wrap.tabIndex=0;wrap.setAttribute('aria-label','数据列表，可横向滚动');root.append(thead,tbody);wrap.append(root);
-  let definitions=columns,views=new Map();const filterLists=new Map();
+  let definitions=columns,views=new Map(),showFilters=Boolean(filtersVisible);const filterLists=new Map();
   function headers() {
     filterLists.clear();
     const row=el('tr'),filterRow=el('tr',undefined,'monitor-filter-row');
@@ -59,10 +65,11 @@ export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id
         filterRow.append(cell);
       }
     }
+    filterRow.hidden=!showFilters;
     thead.replaceChildren(row);if(onFilter)thead.append(filterRow);
   }
   headers();
-  return {wrap,tbody,
+  return {wrap,tbody,setFiltersVisible(visible){showFilters=Boolean(visible);const row=thead.querySelector('.monitor-filter-row');if(row)row.hidden=!showFilters;},
     columns(next){definitions=next;views.clear();tbody.replaceChildren();headers();},
     render(rows,{sort,direction=-1}={}){
       for(const th of thead.querySelectorAll('[data-column]'))th.setAttribute('aria-sort',th.dataset.column===sort?(direction===1?'ascending':'descending'):'none');
@@ -106,4 +113,15 @@ export function table({columns,onSort=()=>{},onFilter,filters={},key=row=>row.id
 }
 export function metrics(root,items) {root.style.setProperty('--metric-columns',String(items.length));root.replaceChildren(...items.map(([name,value])=>{const card=el('div',undefined,'monitor-metric');card.append(el('span',name),el('strong',value));return card;}));}
 export const streamState=state=>({connecting:'正在连接…',reconnecting:'已断开，正在重连',open:'实时连接已建立',paused:'实时连接已暂停',unauthorized:'登录已失效',closed:''})[state]||'';
+const streamBadgeStates={connecting:['正在连接…','info',true],reconnecting:['已断开，正在重连','warn',true],open:['实时连接已建立','good',true],paused:['实时连接已暂停','warn',false],unauthorized:['登录已失效','error',false],closed:['','',false]};
+export function streamStatus(){
+  const node=el('span',undefined,'ui-status monitor-stream-status');node.setAttribute('role','status');node.setAttribute('aria-live','polite');
+  const control={node,update(state){
+    const [text,tone,live]=streamBadgeStates[state]||['','',false];
+    if(node.textContent!==text)node.textContent=text;node.hidden=!text;
+    if(tone)node.dataset.tone=tone;else delete node.dataset.tone;
+    node.dataset.live=String(Boolean(live));
+  }};
+  control.update('connecting');return control;
+}
 export function sparkline(values) {if(values.filter(Number.isFinite).length<2)return el('p','等待速率数据…','monitor-chart-empty');const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 300 60');svg.setAttribute('role','img');svg.setAttribute('aria-label','最近采样速率');const max=Math.max(1,...values.filter(Number.isFinite)),points=values.map((value,index)=>Number.isFinite(value)?(index/Math.max(1,values.length-1)*300)+','+(58-value/max*54):null).filter(Boolean),line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',points.join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','currentColor');line.setAttribute('stroke-width','2');svg.append(line);return svg;}

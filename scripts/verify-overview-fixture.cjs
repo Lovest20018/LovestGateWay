@@ -64,7 +64,8 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     assert.equal(requests.filter(row=>row.target.includes('bundle.')).length,0,'overview must not mount the compatibility runtime');
     assert.equal(await page.locator('#runtime-panel').count(),0);
     const history=overview.getByRole('region',{name:'运行历史',exact:true});
-    await overview.locator('.overview-history-status').getByText(/历史采集正在运行/).waitFor();
+    await overview.locator('.overview-history-status').getByText('历史采集运行中',{exact:true}).waitFor();
+    assert.match(await overview.locator('.overview-history-status').getAttribute('title')||'',/历史采集正在运行/);
     assert.equal(await overview.locator('.overview-history canvas').count(),1);
     assert.match(await overview.locator('.overview-history-stats').innerText(),/1200 \/ 100000/);
     await overview.getByLabel('历史指标',{exact:true}).selectOption('latency');

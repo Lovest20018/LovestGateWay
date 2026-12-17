@@ -42,7 +42,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
   const skeleton=el('div',{class:'editor-skeleton',role:'status',text:'正在读取配置…'});body.hidden=true;root.append(header,importStatus,skeleton,body);host.append(root);
   function field(row,key,label,type='text',options={}) {
     const id='editor-field-'+(++serial),wrap=el('label',{class:'editor-field'+(type==='checkbox'?' editor-check':''),for:id}),input=el(type==='lines'||type==='textarea'?'textarea':type==='select'?'select':'input',{id,'data-field':key});
-    wrap.append(el('span',{text:label}),input);input.className='input';
+    wrap.append(el('span',{text:label}),input);input.className=type==='checkbox'?'ui-switch':'input';
     if(type==='select') for(const [value,title]of options.choices)input.append(el('option',{value,text:title}));
     else if(type!=='textarea'&&type!=='lines')input.type=type;
     if(type==='checkbox')input.checked=!!row[key];else input.value=type==='lines'?(Array.isArray(row[key])?row[key].join('\n'):key==='fixrule'&&typeof row.content==='string'?row.content:''):row[key]??options.default??'';
@@ -108,7 +108,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
           if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);
           render();
         });
-        b.disabled=target===undefined;tools.append(b);
+        b.disabled=target===undefined;b.classList.add('btn-ghost');tools.append(b);
       }
       const remove=button('删除',async()=>{
         if(!await confirmAction('删除此'+title+'？',{title:'删除'+title,accept:'确认删除',trigger:remove}))return;
@@ -116,7 +116,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
         if(stopped||at<0)return;
         rows.splice(at,1);if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);render();root.dispatchEvent(new Event('input',{bubbles:true}));
         body.querySelector('[data-editor-section="'+sectionId+'"] .editor-add')?.focus({preventScroll:true});
-      });tools.append(remove);
+      });remove.classList.add('btn-ghost','editor-remove');tools.append(remove);
       const copy=button('复制',()=>{
         const duplicate=clone(row);
         if(duplicate.name)duplicate.name+=' 副本';
@@ -125,7 +125,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
         else rows.splice(index+1,0,duplicate);
         if(key==='rules')rows.forEach((r,i)=>r.priority=(i+1)*10);
         render();if(role)focusItem(`[data-group-index="${rows.length-1}"]`);
-      });copy.classList.add('editor-copy');tools.append(copy);
+      });copy.classList.add('btn-ghost');tools.append(copy);
       if(role){
         const nextRole=role==='node'?'policy':'node',convertText=role==='node'?'转为策略组':'转为节点组';
         const convert=button(convertText,async()=>{
@@ -135,7 +135,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
           setGroupRole(row,nextRole);roles.set(row,nextRole);expanded.set(row,true);
           render();root.dispatchEvent(new Event('input',{bubbles:true}));focusItem(`[data-group-index="${at}"]`);
         });
-        tools.append(convert);
+        convert.classList.add('btn-ghost');tools.append(convert);
       }
       item.append(tools,...fields(row,role),advanced(row));area.append(item);
     });area.append(el('div',{class:'editor-section-footer'},[add]));return area;

@@ -119,19 +119,30 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   const historyMetric=make('select'),historyRange=make('select');historyMetric.setAttribute('aria-label','历史指标');historyRange.setAttribute('aria-label','历史时间范围');
   for(const[value,label]of [['traffic','流量速率'],['cpu','CPU 占用'],['memory','内存使用'],['failure','观测连接失败率'],['latency','默认出口检测延迟']]){const option=make('option',label);option.value=value;historyMetric.append(option);}
   for(const[value,label]of [['86400','近 24 小时'],['3600','近 1 小时']]){const option=make('option',label);option.value=value;historyRange.append(option);}
-  historyControls.append(historyMetric,historyRange);historyHeading.append(historyTitle,historyControls);
-  const historyStatus=make('p','正在读取历史采集状态…','overview-history-status'),historyStats=make('div',undefined,'overview-history-stats');historyStatus.setAttribute('role','status');
+  historyControls.append(historyMetric,historyRange);
+  const historyStatus=make('span','正在读取历史采集状态…','ui-status overview-history-status'),historyStats=make('div',undefined,'overview-history-stats');historyStatus.setAttribute('role','status');historyStatus.dataset.live='false';
+  historyControls.append(historyStatus);historyHeading.append(historyTitle,historyControls);
   const historyChartHost=make('div'),historyNote=make('p','流量按已覆盖的计数器增量汇总；连接失败率仅统计观测到的 TCP 建连结果，不代表网站成功率。延迟来自默认出口最近的检测，未检测时显示缺口。','overview-history-note');
-  historySection.append(historyHeading,historyStatus,historyStats,historyChartHost,historyNote);page.querySelector('.overview-traffic').after(historySection);
+  historySection.append(historyHeading,historyStats,historyChartHost,historyNote);page.querySelector('.overview-traffic').after(historySection);
   let persistedHistory=null,persistedChart=null;
   const historicMetrics={traffic:{series:[['download_rate','下载','--down'],['upload_rate','上传','--up']],format:value=>formatBytes(value,true)},
     cpu:{series:[['cpu_percent','整机 CPU','--brand']],format:percent,max:100},memory:{series:[['memory_bytes','整机已用内存','--brand']],format:formatBytes},
     failure:{series:[['failure_percent','观测连接失败率','--err']],format:percent,max:100},latency:{series:[['latency_ms','最近检测延迟','--brand']],format:value=>number(value)===null?'—':value.toFixed(1)+' ms'}};
   function renderHistory(){
-    const value=persistedHistory,states={disabled:'历史采集未开启；可在“设置 → 维护与 API”开启。',waiting:'采集已开启，等待首批指标。',stale:'采集暂时中断，以下为已保存的数据。',running:'历史采集正在运行。'};
-    historyStatus.textContent=value?states[value.collector_state]||'历史状态暂不可用。':'历史状态暂不可用；请稍后刷新。';
-    if(value?.status==='unavailable')historyStatus.textContent='暂时无法读取历史数据库，请稍后刷新。';
-    if(number(value?.last_sample_at)!==null)historyStatus.textContent+=' 最近采样 '+new Date(value.last_sample_at*1000).toLocaleString('zh-CN')+'。';
+    const value=persistedHistory,states={
+      disabled:{text:'历史采集未开启',full:'历史采集未开启；可在“设置 → 维护与 API”开启。',tone:'',live:false},
+      waiting:{text:'等待首批指标',full:'采集已开启，等待首批指标。',tone:'info',live:true},
+      stale:{text:'采集暂时中断',full:'采集暂时中断，以下为已保存的数据。',tone:'warn',live:false},
+      running:{text:'历史采集运行中',full:'历史采集正在运行。',tone:'good',live:true},
+    };
+    const state=value?.status==='unavailable'?{text:'历史状态暂不可用',full:'暂时无法读取历史数据库，请稍后刷新。',tone:'error',live:false}:
+      value?states[value.collector_state]||{text:'历史状态暂不可用',full:'历史状态暂不可用。',tone:'error',live:false}:
+      {text:'历史状态暂不可用',full:'历史状态暂不可用；请稍后刷新。',tone:'error',live:false};
+    let statusText=state.full;
+    if(number(value?.last_sample_at)!==null)statusText+=' 最近采样 '+new Date(value.last_sample_at*1000).toLocaleString('zh-CN')+'。';
+    historyStatus.textContent=state.text;historyStatus.title=statusText;
+    if(state.tone)historyStatus.dataset.tone=state.tone;else delete historyStatus.dataset.tone;
+    historyStatus.dataset.live=String(state.live);
     const points=list(value?.points).filter(row=>number(row.at)!==null&&row.at*1000>=Date.now()-Number(historyRange.value)*1000).map(row=>({...row,at:row.at*1000}));
     const sum=key=>points.reduce((total,row)=>total+(number(row[key])??0),0),covered=sum('coverage_seconds'),total=sum('connected')+sum('failed');
     historyStats.replaceChildren(...[['已覆盖流量',formatBytes(sum('download_bytes')+sum('upload_bytes'))],['已覆盖时长',Math.round(covered/60)+' 分钟'],['观测连接结果',String(total)+' 次'],['连接记录容量',(value?.connection_rows??0)+' / '+(value?.capacity??100000)]].map(([label,text])=>{const node=make('div');node.append(make('small',label),make('strong',points.length||label==='连接记录容量'?text:'—'));return node;}));

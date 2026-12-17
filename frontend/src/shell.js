@@ -4,6 +4,7 @@ import {pendingRecoveryJob} from './recovery-job.js';
 import {confirmAction,showDialog} from './dialog.js';
 import {clearClientRemarksCache} from './client-remarks.js';
 import {createRouteAssetLoader} from './route-assets.js';
+import './feedback.js';
 const loaders={
   overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
   connections:()=>import('./connections.js'),traffic:()=>import('./traffic.js'),distribution:()=>import('./distribution.js'),
@@ -16,7 +17,7 @@ let monitor=null,monitorHost=null,monitorRoute='';
 const brandLogoUrl=new URL('./lovestgateway.svg',import.meta.url).pathname;
 const app=document.getElementById('app'),routes=[['overview','概览'],['proxies','代理'],['rules','规则'],['connections','连接'],['traffic','流量'],['distribution','分布'],['logs','日志'],['region','区域'],['subscriptions','订阅'],['settings','设置'],['diagnostics','诊断']];
 const navigationGroups=[['网络',['overview','proxies','rules']],['观测',['connections','traffic','distribution','logs','region']],['管理',['subscriptions','settings','diagnostics']]];
-let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null,route='',timer=null,authenticated=false,runtimePaused=false,routeSequence=0;
+let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null,route='',timer=null,authenticated=false,runtimePaused=false,routeSequence=0,reauthDialog=null;
 let navigationIndex=history.state?.ppgwIndex||0,stableUrl=location.href,pendingTraversal=null;
 history.replaceState({...history.state,ppgwIndex:navigationIndex},'');
 const el=(tag,attrs={},children=[])=>{const n=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==='text')n.textContent=v;else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);else n.setAttribute(k,v);}n.append(...children);return n;};
@@ -174,7 +175,6 @@ function shell(){
 }
 function login(reauth=false,notice=''){
   if(reauth&&document.getElementById('reauth-panel'))return;
-  let panel;
   const password=el('input',{id:'shell-password',class:'input',type:'password',autocomplete:'current-password',required:''});
   const toggle=button('',()=>{
     const reveal=password.type==='password';
@@ -187,13 +187,36 @@ function login(reauth=false,notice=''){
   toggle.append(icon('eye'));
   const status=el('p',{class:'shell-login-status',role:'status','data-tone':'info',text:notice});
   const submit=el('button',{class:'btn btn-brand',type:'submit',text:'登录'});
-  const form=el('form',{class:'shell-login glass'},[
-    el('span',{class:'shell-lock'},[icon('lock')]),
-    el('h1',{text:reauth?'重新登录':'登录管理控制台'}),
-    el('p',{class:'shell-login-hint',text:reauth?'验证管理密码后可继续编辑当前草稿。':'使用管理密码访问 LovestGateWay。'}),
+  const fields=[
     el('label',{for:'shell-password',text:'管理密码'}),
-    el('div',{class:'shell-password-field'},[password,toggle]),submit,status,
-  ]);
+    el('div',{class:'shell-password-field'},[password,toggle]),
+  ];
+  let form,dialog=null;
+  if(reauth){
+    const dismiss=el('button',{type:'button',class:'btn btn-ghost',text:'返回编辑',onclick:()=>{if(dialog?.open)dialog.close();else dialog?.remove();}});
+    form=el('form',{class:'shell-login shell-reauth-form'},[
+      el('div',{class:'ui-dialog-header'},[
+        el('div',{class:'shell-reauth-head'},[
+          el('span',{class:'shell-lock'},[icon('lock')]),
+          el('h2',{id:'reauth-title',text:'重新登录'}),
+        ]),
+      ]),
+      el('p',{class:'shell-login-hint',text:'验证管理密码后可继续编辑当前草稿。'}),
+      ...fields,
+      status,
+      el('div',{class:'ui-dialog-footer dialog-actions'},[dismiss,submit]),
+    ]);
+    dialog=el('dialog',{id:'reauth-panel',class:'ui-dialog application-dialog shell-reauth-dialog','aria-labelledby':'reauth-title'},[form]);
+  }else{
+    form=el('form',{class:'shell-login glass'},[
+      el('span',{class:'shell-lock'},[icon('lock')]),
+      el('h1',{text:'登录管理控制台'}),
+      el('p',{class:'shell-login-hint',text:'使用管理密码访问 LovestGateWay。'}),
+      ...fields,
+      submit,
+      status,
+    ]);
+  }
   form.onsubmit=async event=>{
     event.preventDefault();
     submit.disabled=true;
@@ -205,8 +228,10 @@ function login(reauth=false,notice=''){
       if(!await runtime())throw Error('登录后读取网关状态失败，请重试。');
       authenticated=true;
       if(reauth){
-        panel.remove();
-        document.getElementById('shell-status').hidden=true;
+        if(reauthDialog===dialog)reauthDialog=null;
+        if(dialog?.open)dialog.close();
+        dialog?.remove();
+        const banner=document.getElementById('shell-status');if(banner)banner.hidden=true;
         await runtime();
         scheduleRuntime();
         diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();
@@ -218,10 +243,17 @@ function login(reauth=false,notice=''){
     }finally{submit.disabled=false;}
   };
   if(reauth){
-    panel=el('section',{id:'reauth-panel','aria-label':'重新登录',class:'shell-reauth'},[form,button('返回编辑',()=>{panel.remove();expired();})]);
-    const region=document.getElementById('shell-status');
-    region.hidden=false;
-    region.replaceChildren(panel);
+    reauthDialog=dialog;
+    dialog.addEventListener('close',()=>{
+      if(reauthDialog!==dialog)return;
+      reauthDialog=null;
+      dialog.remove();
+      expired();
+      document.querySelector('#shell-status button')?.focus({preventScroll:true});
+    },{once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.scrollTop=0;
   }else{
     const brand=el('header',{class:'shell-login-brand'},[el('img',{src:brandLogoUrl,width:'32',height:'32',alt:''}),el('strong',{text:'LovestGateWay'})]);
     app.replaceChildren(el('main',{class:'shell-login-screen'},[brand,form]));

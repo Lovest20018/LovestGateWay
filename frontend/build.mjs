@@ -41,8 +41,8 @@ export async function build(output=join(here,'dist')) {
   }
   // Emit dependencies before their importers so each import uses the emitted content hash.
   for(const name of [
-    'format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js',
-    'monitor-model.js','monitor-view.js','dialog.js','client-remarks.js','connection-model.js',
+    'feedback.js','format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js',
+    'monitor-model.js','dialog.js','monitor-view.js','client-remarks.js','connection-model.js',
     'traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js',
     'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor.js','gateway.js',
     'recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js',

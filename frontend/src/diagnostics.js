@@ -1,6 +1,7 @@
 
 import {storageKey,pendingRecoveryJob} from './recovery-job.js';
 import {showDialog} from './dialog.js';
+import {showToast} from './feedback.js';
 export {pendingRecoveryJob} from './recovery-job.js';
 const services={'paopaogw':'转发核心','paopaogw-settings':'管理任务服务','paopaogw-subscription':'订阅任务服务','paopaogw-api':'观测 API','paopaogw-observe':'历史采集','paopaogw-maintenance':'核心维护','paopaogw-maintenance.timer':'维护计划'};
 const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',backup:'创建完整备份'};
@@ -58,9 +59,9 @@ export function mountDiagnostics(root,{onUnauthorized=()=>{},onComplete=()=>{}}=
   const recentHost=el('section',{id:'diagnostic-recent',class:'card glass',role:'tabpanel','aria-labelledby':'diagnostic-tab-recent',hidden:''});
   const unknownReview=el('div',{'data-unknown-task':'',hidden:''});
   const refresh=button('刷新诊断',()=>refreshAll()),download=button('导出脱敏报告',()=>exportReport()),backup=button('创建完整备份',()=>confirmBackup()),recover=button('预览中断事务恢复',()=>showPreview('recover',undefined,recover));
-  const dialog=el('dialog',{'aria-labelledby':'recovery-preview-title',class:'diagnostic-preview application-dialog'}),dialogBody=el('div',{class:'dialog-body'});
-  const cancel=button('返回',()=>dialog.close()),apply=button('确认执行',()=>submitPreview(),{class:'btn btn-brand'}),detail=el('div');
-  dialogBody.append(el('h2',{id:'recovery-preview-title',tabindex:'-1',autofocus:'',text:'恢复影响预览'}),detail,el('div',{class:'button-row dialog-actions'},[cancel,apply]));dialog.append(dialogBody);
+  const dialog=el('dialog',{'aria-labelledby':'recovery-preview-title',class:'ui-dialog diagnostic-preview'}),dialogHeader=el('header',{class:'ui-dialog-header'}),dialogBody=el('div',{class:'ui-dialog-body'}),dialogFooter=el('div',{class:'ui-dialog-footer dialog-actions'});
+  const cancel=button('返回',()=>dialog.close(),{class:'btn btn-ghost'}),apply=button('确认执行',()=>submitPreview(),{class:'btn btn-brand'}),detail=el('div');
+  dialogHeader.append(el('h2',{id:'recovery-preview-title',tabindex:'-1',autofocus:'',text:'恢复影响预览'}));dialogBody.append(detail);dialogFooter.append(cancel,apply);dialog.append(dialogHeader,dialogBody,dialogFooter);
   dialog.addEventListener('close',()=>{if(!dialog.open)preview=null;});
   root.classList.add('diagnostic-page','layout-page');
   const backupPanel=el('section',{id:'diagnostic-backups',class:'card glass',role:'tabpanel','aria-labelledby':'diagnostic-tab-backups',hidden:''},[el('div',{class:'card-heading'},[el('h2',{text:'备份与事务恢复'}),el('p',{class:'subtext',text:'完整备份包含程序、配置、历史凭据和运行数据。创建或恢复时可能短暂停止转发；应用前会展示影响范围。'})]),el('div',{class:'button-row diagnostic-actions'},[backup,recover]),list]);
@@ -190,7 +191,7 @@ export function mountDiagnostics(root,{onUnauthorized=()=>{},onComplete=()=>{}}=
     }catch(error){if(!stopped&&pending?.id===id){notice((error.status===401?message('LOGIN_REQUIRED'):'任务结果暂未确认，任务号已保留。请继续查询此任务，勿重复提交。'));if(error.status===404){notFoundId=id;await reviewUnknownTask();}else if(error.status!==401)schedulePoll(3000);}}
     finally{polling=false;}
   }
-  async function exportReport(){if(loading)return;try{const value=publicReport(await api('diagnostics'));if(stopped)return;report=value;renderReport(value);const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+'\n'],{type:'application/json'})),link=el('a',{href:url,download:'lovestgateway-diagnostics.json'});link.click();later(()=>URL.revokeObjectURL(url),1000);}catch(error){if(!stopped)notice(error.message,'error');}}
+  async function exportReport(){if(loading)return;try{const value=publicReport(await api('diagnostics'));if(stopped)return;report=value;renderReport(value);const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+'\n'],{type:'application/json'})),link=el('a',{href:url,download:'lovestgateway-diagnostics.json'});link.click();showToast('脱敏报告已导出。',{tone:'success'});later(()=>URL.revokeObjectURL(url),1000);}catch(error){if(!stopped)notice(error.message,'error');}}
   function allowNavigation(){if(!pending)return true;notice('任务仍在执行或等待核对，请先查询任务结果。');return false;}
   if(pending){renderTask();pollJob();}else refreshAll();
   return {allowNavigation,refresh:()=>pending?pollJob():refreshAll(),dispose(){stopped=true;++request;lifetime.abort();if(pollTimer!==null)clearTimeout(pollTimer);for(const id of timers)clearTimeout(id);timers.clear();if(dialog.open)dialog.close();dialog.remove();}};

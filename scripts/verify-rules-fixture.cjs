@@ -72,7 +72,7 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
     if(!baseline)ruleReadStatus=503;
     await page.goto(origin+'/ui/#/rules');
     if(baseline){await page.locator('#runtime-panel').getByRole('heading',{name:'规则',exact:true}).waitFor();await page.locator('#runtime-panel tbody tr').first().waitFor();await capture('rules-baseline-desktop.png');await page.setViewportSize({width:320,height:900});await capture('rules-baseline-mobile-320.png');console.log('Saved unchanged compatibility baseline');return;}
-    const rules=page.locator('#rules-page'),row=index=>rules.locator('tbody tr[data-index="'+index+'"]'),search=rules.getByRole('searchbox',{name:'搜索规则',exact:true}),status=rules.locator('.rules-status'),drawer=rules.getByRole('dialog',{name:'目标节点组',exact:true});
+    const rules=page.locator('#rules-page'),row=index=>rules.locator('tbody tr[data-index="'+index+'"]'),search=rules.getByRole('searchbox',{name:'搜索规则',exact:true}),status=rules.locator('.rules-status'),toast=page.locator('.ui-toast'),drawer=rules.getByRole('dialog',{name:'目标节点组',exact:true});
     const ready=()=>page.waitForFunction(()=>{const page=document.querySelector('#rules-page');return page&&!page.querySelector('[data-action=test]').disabled;});
     await rules.locator('.rules-empty').getByText(/读取规则失败.*HTTP 503/).waitFor();
     assert.equal(await rules.getByText('正在读取规则…',{exact:true}).count(),0);
@@ -81,37 +81,31 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
     assert.equal(await rules.locator('tbody tr').count(),100);assert.equal(writes().length,0);assert.equal(requests.some(row=>row.target.includes('bundle.')),false);assert.equal(await page.locator('#runtime-panel').count(),0);
     assert.equal(await rules.locator('img').count(),0);assert.equal(await page.evaluate(()=>window.untrustedRan),undefined);assert.equal(await row(7007).locator('td').nth(5).innerText(),'0');assert.equal(await row(7007).locator('[data-column=hitAt]').innerText(),'—');
     const sizeCell=row(7007).locator('[data-column=size]');assert.equal(await sizeCell.isVisible(),false);
-    assert.equal(await rules.locator('thead th:visible').count(),7);
+    assert.equal(await rules.locator('thead th:visible').count(),6);
     assert.equal(await rules.locator('.rules-table-wrap').evaluate(node=>node.scrollWidth<=node.clientWidth),true);
-    assert.equal(await rules.locator('.monitor-metric').count(),4);
-    assert.equal(await rules.locator('.monitor-metrics').evaluate(node=>getComputedStyle(node).display),'grid');
-    assert.equal(await rules.locator('.monitor-metric').first().evaluate(node=>getComputedStyle(node).flexDirection),'column');
+    assert.match(await rules.locator('.rules-meta').innerText(),/201 条规则[\s\S]*已启用 201[\s\S]*累计命中 20,100[\s\S]*GEO 2026-11-06/);
     await rules.getByLabel('规则类型',{exact:true}).selectOption('DomainSuffix');assert.equal(await rules.locator('tbody tr').count(),1);
     await rules.getByLabel('规则类型',{exact:true}).selectOption('');
 
     await capture('rules-source-desktop.png');
-    assert.equal(await rules.locator('.rule-test').isVisible(),false);assert.equal(await rules.locator('.rule-data-tools').isVisible(),false);await rules.locator('.rules-columns>summary').click();await rules.getByLabel('显示规则列 数量',{exact:true}).check();assert.equal(await sizeCell.innerText(),'9');
-    await rules.getByLabel('显示规则列 数量',{exact:true}).uncheck();await rules.getByLabel('显示规则列 最近命中',{exact:true}).uncheck();assert.equal(await row(7007).locator('td[data-column=hitAt]').isVisible(),false);assert.equal(await rules.locator('thead th[data-column=hitAt]').isVisible(),false);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ppgw-rules-columns')).hitAt),false);await rules.getByLabel('显示规则列 最近命中',{exact:true}).check();await rules.locator('.rules-columns>summary').click();
+    assert.equal(await rules.locator('.rule-test').isVisible(),false);assert.equal(await rules.locator('.rule-data-tools').isVisible(),false);await rules.getByRole('button',{name:'列设置',exact:true}).click();const colDialog=rules.getByRole('dialog',{name:'列设置',exact:true});await colDialog.getByLabel('显示规则列 数量',{exact:true}).check();assert.equal(await sizeCell.innerText(),'9');
+    await colDialog.getByLabel('显示规则列 数量',{exact:true}).uncheck();await colDialog.getByLabel('显示规则列 最近命中',{exact:true}).uncheck();assert.equal(await row(7007).locator('td[data-column=hitAt]').isVisible(),false);assert.equal(await rules.locator('thead th[data-column=hitAt]').isVisible(),false);assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('ppgw-rules-columns')).hitAt),false);await colDialog.getByLabel('显示规则列 最近命中',{exact:true}).check();await colDialog.getByRole('button',{name:'关闭',exact:true}).click();
     await rules.getByRole('button',{name:'下一页',exact:true}).click();assert.equal(await rules.locator('tbody tr').first().getAttribute('data-index'),String(7007+100*7));
     await search.fill('fixture-200');assert.equal(await rules.locator('tbody tr').count(),1);assert.equal(await rules.locator('tbody tr').first().getAttribute('data-index'),String(7007+200*7));
     await search.fill('missing');await rules.getByText('没有匹配的规则。',{exact:true}).waitFor();await search.fill('');await rules.getByLabel('每页规则数',{exact:true}).selectOption('20');assert.equal(await rules.locator('tbody tr').count(),20);await rules.getByLabel('每页规则数',{exact:true}).selectOption('auto');
-    const toggle=row(7007).getByRole('checkbox'),beforeToggle=writes().length;holdToggle=true;await toggle.click();await page.waitForFunction(()=>document.querySelector('[data-action=mode]').disabled);await toggle.evaluate(node=>{node.checked=false;node.dispatchEvent(new Event('change'));});await page.waitForTimeout(80);assert.equal(writes().length,beforeToggle+1);assert.deepEqual(writes().at(-1).body,{'7007':true});assert.equal(await toggle.isChecked(),true,'pending changes must not claim success');holdToggle=false;releaseToggle();await status.filter({hasText:'临时停用规则完成'}).waitFor();assert.equal(await toggle.isChecked(),false);
-    for(const [theme,accent,onThumb,offThumb] of [
-      ['dark','rgb(96, 165, 250)','rgb(9, 13, 22)','rgb(203, 213, 225)'],
-      ['light','rgb(29, 78, 216)','rgb(255, 255, 255)','rgb(51, 65, 85)'],
+    const toggle=row(7007).getByRole('checkbox'),beforeToggle=writes().length;holdToggle=true;await toggle.click();await page.waitForFunction(()=>document.querySelector('[data-action=mode]').disabled);await toggle.evaluate(node=>{node.checked=false;node.dispatchEvent(new Event('change'));});await page.waitForTimeout(80);assert.equal(writes().length,beforeToggle+1);assert.deepEqual(writes().at(-1).body,{'7007':true});assert.equal(await toggle.isChecked(),true,'pending changes must not claim success');holdToggle=false;releaseToggle();await toast.filter({hasText:'临时停用规则完成'}).last().waitFor();assert.equal(await toggle.isChecked(),false);
+    for(const [theme,onThumb,offThumb] of [
+      ['dark','rgb(9, 13, 22)','rgb(255, 255, 255)'],
+      ['light','rgb(255, 255, 255)','rgb(255, 255, 255)'],
     ]){
       await setAppearance(page,theme);
       const on=rules.locator('tbody input[type=checkbox]:checked').first();
       const thumbColor=input=>getComputedStyle(input,'::before').backgroundColor;
       assert.equal(await toggle.evaluate(thumbColor),offThumb);
       assert.equal(await on.evaluate(thumbColor),onThumb);
-      assert.deepEqual(await status.evaluate(node=>{
-        const style=getComputedStyle(node);
-        return [style.borderInlineStartWidth,style.borderInlineStartColor];
-      }),['3px',accent]);
       await page.screenshot({path:path.join(evidence,'rules-switches-'+theme+'.png'),animations:'disabled'});
     }
-    failToggle=true;await toggle.click();await status.filter({hasText:'HTTP 503'}).waitFor();assert.equal(await toggle.isChecked(),false);assert.equal(data.rules[0].extra.disabled,true);failToggle=false;await toggle.click();await status.filter({hasText:'临时启用规则完成'}).waitFor();
+    failToggle=true;await toggle.click();await toast.filter({hasText:'HTTP 503'}).last().waitFor();assert.equal(await toggle.isChecked(),false);assert.equal(data.rules[0].extra.disabled,true);failToggle=false;await toggle.click();await toast.filter({hasText:'临时启用规则完成'}).last().waitFor();
     const modes=rules.getByRole('radiogroup',{name:'核心运行模式'}),modeStart=writes().length;
     assert.deepEqual(await modes.getByRole('radio').allTextContents(),['规则','全局']);
     await modes.getByRole('radio',{name:'全局',exact:true}).click();
@@ -135,28 +129,28 @@ const fixture={rules:Array.from({length:201},(_,index)=>({index:7007+index*7,typ
     assert.match(await hint.textContent(),/支持点击手动切换；当前节点健康检查失败时会自动故障转移。/);
     const betaRow=drawer.locator('.rule-group-row').filter({has:page.locator('[title='+JSON.stringify(beta)+']')});
     await betaRow.locator('button').first().click();
-    await status.filter({hasText:'切换目标节点完成'}).waitFor();
+    await toast.filter({hasText:'切换目标节点完成'}).last().waitFor();
     assert.equal(data.proxies[main].now,beta);
     assert.deepEqual([writes().at(-1).method,writes().at(-1).target,writes().at(-1).body],['PUT','/proxies/'+encodeURIComponent(main),{name:beta}]);
     await drawer.getByRole('button',{name:'查看子组 Fixture Auto',exact:true}).click();assert.equal(await drawer.locator('[data-action=group-select]:not(:disabled)').count(),0);await drawer.getByRole('button',{name:'返回上层',exact:true}).click();await drawer.getByRole('button',{name:'查看子组 Fixture Smart',exact:true}).click();assert.equal(await drawer.locator('[data-action=group-select]:not(:disabled)').count(),0);await drawer.getByRole('button',{name:'返回上层',exact:true}).click();await drawer.getByRole('button',{name:'查看子组 '+main,exact:true}).click();await status.filter({hasText:'循环引用'}).waitFor();await drawer.getByRole('button',{name:'关闭',exact:true}).click();
     await rules.getByRole('button',{name:'数据与 GEO',exact:true}).click();const providerCard=rules.locator('.rule-provider').filter({has:page.locator('strong').filter({hasText:provider})});await providerCard.getByRole('button',{name:'更新',exact:true}).click();await status.filter({hasText:'规则订阅更新完成'}).waitFor();await ready();assert.equal(writes().at(-1).target,'/providers/rules/'+encodeURIComponent(provider));await rules.getByRole('button',{name:'全部更新',exact:true}).click();await status.filter({hasText:'全部更新完成'}).waitFor();await ready();assert.deepEqual(writes().slice(-2).map(row=>decodeURIComponent(row.target.slice('/providers/rules/'.length))),Object.keys(data.providers));
-    const geoBefore=writes().length;await rules.getByRole('button',{name:'手动更新 GEO 数据',exact:true}).click();const confirm=rules.getByRole('dialog',{name:'确认更新 GEO 数据',exact:true});await confirm.waitFor();assert.equal(writes().length,geoBefore);await confirm.getByRole('button',{name:'取消',exact:true}).click();assert.equal(writes().length,geoBefore);await rules.getByRole('button',{name:'手动更新 GEO 数据',exact:true}).click();await confirm.getByRole('button',{name:'确认更新',exact:true}).click();await status.filter({hasText:'geoip.dat：已下载；geosite.dat：获取版本失败；ASN.mmdb：下载失败'}).waitFor();assert.match(await status.innerText(),/未完成/);await ready();assert.equal(writes().length,geoBefore+1);
+    const geoBefore=writes().length;await rules.getByRole('button',{name:'手动更新 GEO 数据',exact:true}).click();const confirm=rules.getByRole('dialog',{name:'更新 GEO 数据',exact:true});await confirm.waitFor();assert.equal(writes().length,geoBefore);await confirm.getByRole('button',{name:'取消',exact:true}).click();assert.equal(writes().length,geoBefore);await rules.getByRole('button',{name:'手动更新 GEO 数据',exact:true}).click();await confirm.getByRole('button',{name:'确认更新',exact:true}).click();await status.filter({hasText:'geoip.dat：已下载；geosite.dat：获取版本失败；ASN.mmdb：下载失败'}).waitFor();assert.match(await status.innerText(),/未完成/);await ready();assert.equal(writes().length,geoBefore+1);
     await rules.getByRole('button',{name:'规则测试',exact:true}).click();
     const input=rules.getByLabel('规则测试网址',{exact:true}),testButton=rules.getByRole('button',{name:'测试',exact:true});await input.fill('ftp://example.com');const invalidAt=writes().length;await testButton.click();await status.filter({hasText:'HTTP 或 HTTPS'}).waitFor();assert.equal(writes().length,invalidAt);
-    await input.fill('example.com/path');await testButton.click();await rules.getByRole('button',{name:'定位规则 #7014',exact:true}).waitFor();assert.deepEqual(writes().at(-1).body,{url:'http://example.com/path'});await search.fill('does-not-match');await rules.getByRole('button',{name:'定位规则 #7014',exact:true}).click();assert.equal(await rules.locator('tbody tr').count(),1);assert.equal(await rules.locator('tbody tr.matched').getAttribute('data-index'),'7014');await rules.getByRole('button',{name:'取消定位',exact:true}).click();await rules.getByText('没有匹配的规则。',{exact:true}).waitFor();await search.fill('');
+    await input.fill('example.com/path');await testButton.click();await rules.getByRole('button',{name:'定位到第 #7014 行',exact:true}).waitFor();assert.deepEqual(writes().at(-1).body,{url:'http://example.com/path'});await search.fill('does-not-match');await rules.getByRole('button',{name:'定位到第 #7014 行',exact:true}).click();assert.equal(await rules.locator('tbody tr').count(),1);assert.equal(await rules.locator('tbody tr.matched').getAttribute('data-index'),'7014');await rules.getByRole('button',{name:'取消定位',exact:true}).click();await rules.getByText('没有匹配的规则。',{exact:true}).waitFor();await search.fill('');
     const testGroup=rules.locator('.rule-test-match').getByRole('button',{name:main,exact:true});
     assert.equal(await testGroup.isEnabled(),true);
     assert.match(await rules.locator('.rule-test-match').innerText(),new RegExp(beta.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
     await testGroup.click();
     await drawer.waitFor();
     await drawer.getByRole('button',{name:'关闭',exact:true}).click();
-    await rules.getByRole('button',{name:'定位规则 #7014',exact:true}).click();
+    await rules.getByRole('button',{name:'定位到第 #7014 行',exact:true}).click();
     await rules.getByRole('button',{name:'规则测试',exact:true}).click();
     await rules.getByRole('button',{name:'清除定位',exact:true}).click();
     assert.equal(await rules.locator('tbody tr').count(),100);
     assert.equal(await search.evaluate(node=>node===document.activeElement),true);
     await rules.getByRole('button',{name:'规则测试',exact:true}).click();
-    assert.equal(await rules.locator('.rule-test-output img').count(),0);await capture('rules-source-test.png');testNoMatch=true;await testButton.click();await rules.getByText('日志报告未匹配规则 → ',{exact:false}).waitFor();assert.equal(await rules.getByRole('button',{name:/定位规则/}).count(),0);testNoMatch=false;testStatus=429;await testButton.click();await status.filter({hasText:'已有测试正在运行'}).waitFor();testStatus=200;
+    assert.equal(await rules.locator('.rule-test-output img').count(),0);await capture('rules-source-test.png');testNoMatch=true;await testButton.click();await rules.locator('.rule-test-match').getByText('未匹配规则',{exact:true}).waitFor();assert.equal(await rules.getByRole('button',{name:/定位到第/}).count(),0);testNoMatch=false;testStatus=429;await testButton.click();await status.filter({hasText:'已有测试正在运行'}).waitFor();testStatus=200;
     ruleReadStatus=503;await rules.getByRole('button',{name:'刷新',exact:true}).click();await status.filter({hasText:'HTTP 503'}).waitFor();assert.equal(await toggle.isDisabled(),true);ruleReadStatus=200;malformedRules=true;await rules.getByRole('button',{name:'刷新',exact:true}).click();await status.filter({hasText:'规则状态暂不可用'}).waitFor();assert.equal(await toggle.isDisabled(),true);malformedRules=false;await rules.getByRole('button',{name:'刷新',exact:true}).click();await status.waitFor({state:'hidden'});await ready();
     holdRead=true;await rules.getByRole('button',{name:'刷新',exact:true}).click();for(let i=0;i<100&&!heldReads.length;i++)await page.waitForTimeout(20);assert.ok(heldReads.length);await search.fill('example.com');await search.focus();holdRead=false;for(const release of heldReads)release();heldReads=[];await ready();assert.equal(await search.inputValue(),'example.com');assert.equal(await search.evaluate(node=>document.activeElement===node),true);await search.fill('');
     denyMutation=true;const before401=writes().length;await toggle.click();await page.getByRole('button',{name:'重新登录',exact:true}).waitFor();assert.equal(writes().length,before401+1);assert.equal(await toggle.isChecked(),true);assert.equal(await toggle.isDisabled(),true);
