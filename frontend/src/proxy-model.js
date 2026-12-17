@@ -80,21 +80,35 @@ export function proxyChain(proxies,start){
   }
   return chain;
 }
-export function resolvedNode(data,name,parent){
-  const chain=proxyChain(data.proxies,name),last=chain.at(-1)??name;
-  const leaf=isGroup(data.proxies[last])?null:last;
-  return {chain,leaf,latency:leaf===null?null:delay(data,leaf,chain.at(-2)??(chain.length?name:parent))};
-}
-export function delay(data,name,group){
+function directDelay(data,name,group){
   const node=data.proxies[name],parent=data.proxies[group],url=automatic(parent)?parent.testUrl:'';
   if(!node)return null;
   let value=url&&Object.hasOwn(record(node.extra),url)?node.extra[url]:node.delay??node.history?.at(-1)?.delay??Object.values(record(node.extra))[0];
   if(value==null&&parent?.smart)value=parent.scores?.[name]?.samples?.at(-1);
   return typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 }
+export function resolvedNode(data,name,parent){
+  const chain=proxyChain(data.proxies,name),last=chain.at(-1)??name;
+  const leaf=isGroup(data.proxies[last])?null:last;
+  return {chain,leaf,latency:leaf===null?null:directDelay(data,leaf,chain.at(-2)??(chain.length?name:parent))};
+}
+export function delay(data,name,group){
+  const node=data.proxies[name];
+  if(!node)return null;
+  if(isGroup(node)){
+    const {leaf,latency}=resolvedNode(data,name,group);
+    if(leaf!==null&&latency!==null)return latency;
+  }
+  return directDelay(data,name,group);
+}
 export function state(data,name,group){
-  const latency=delay(data,name,group);
-  return data.proxies[name]?.alive===false||latency===0?'offline':latency===null?'unknown':'online';
+  const node=data.proxies[name];
+  if(isGroup(node)){
+    const {chain,leaf}=resolvedNode(data,name,group);
+    if(leaf!==null)return state(data,leaf,chain.at(-2)??name);
+  }
+  const latency=directDelay(data,name,group);
+  return node?.alive===false||latency===0?'offline':latency===null?'unknown':'online';
 }
 const aliases={HK:['香港','hong kong'],TW:['台湾','台灣','taiwan'],US:['美国','美國','united states','america'],JP:['日本','japan'],SG:['新加坡','singapore'],KR:['韩国','韓國','korea'],GB:['英国','英國','united kingdom','britain'],DE:['德国','德國','germany'],FR:['法国','法國','france'],CA:['加拿大','canada'],AU:['澳大利亚','澳洲','australia'],RU:['俄罗斯','俄羅斯','russia'],IN:['印度','india'],NL:['荷兰','荷蘭','netherlands'],TR:['土耳其','turkey'],VN:['越南','vietnam'],TH:['泰国','泰國','thailand'],MY:['马来西亚','馬來西亞','malaysia'],PH:['菲律宾','菲律賓','philippines'],ID:['印度尼西亚','印尼','indonesia'],BR:['巴西','brazil'],CN:['中国','中國','china'],MO:['澳门','澳門','macau'],CH:['瑞士','switzerland'],IT:['意大利','italy'],ES:['西班牙','spain'],SE:['瑞典','sweden'],FI:['芬兰','芬蘭','finland'],NO:['挪威','norway'],NZ:['新西兰','紐西蘭','new zealand'],ZA:['南非','south africa']};
 export function nodeLabel(name,optimize=true){
@@ -132,6 +146,28 @@ export function testUrl(data,name,prefs,custom=''){
 }
 export function providerFor(data,name){return Object.keys(data.providers).find(key=>key!=='default'&&data.providers[key].vehicleType!=='Compatible'&&data.providers[key].proxies.includes(name));}
 export function testPath(data,name,url){const provider=providerFor(data,name);return (provider?'/providers/proxies/'+segment(provider)+'/'+segment(name)+'/healthcheck':'/proxies/'+segment(name)+'/delay')+'?url='+encodeURIComponent(url)+'&timeout=5000';}
+export function testTarget(data,name,group,prefs,custom=''){
+  if(rejected(name))return null;
+  const explicit=typeof custom==='string'?custom.trim():'',node=data.proxies[name];
+  if(isGroup(node)){
+    const {chain,leaf}=resolvedNode(data,name,group);
+    if(leaf!==null){
+      if(rejected(leaf))return null;
+      const leafParent=chain.at(-2)??name;
+      const url=explicit?testUrl(data,'',prefs,explicit):automatic(data.proxies[leafParent])?testUrl(data,leafParent,prefs):testUrl(data,group,prefs);
+      return {name:leaf,url};
+    }
+  }
+  return {name,url:testUrl(data,group,prefs,explicit)};
+}
+export function groupTestPlan(data,group,names,prefs,custom=''){
+  const plans=new Map();
+  for(const name of names){
+    const target=testTarget(data,name,group,prefs,custom);
+    if(target)plans.set(JSON.stringify([target.name,target.url]),target);
+  }
+  return [...plans.values()];
+}
 export function testPlan(data,prefs){
   const plans=new Map(),add=(name,url)=>{if(!rejected(name))plans.set(JSON.stringify([name,url]),{name,url});};
   for(const group of groups(data,false)){const node=data.proxies[group],url=testUrl(data,group,prefs);for(const name of node.all)add(name,url);}

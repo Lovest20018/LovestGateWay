@@ -1,8 +1,12 @@
 // Copyright (c) 2026, https://blog.03k.org. All rights reserved.
 
+use crate::smart_history::{
+    DelayStats, SmartHistory, SmartScope, SmartSensitivity, now_unix_secs, smart_gate_limit,
+    smart_over_limit, subscription_of,
+};
 use crate::web_proxies::{RawNode, RawProviders, RawProxies};
 use serde_json::Value;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -63,8 +67,24 @@ const LOSS_PENALTY_MS: f64 = 2000.0;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmartGroup {
     pub name: String,
-
     pub url: String,
+    pub sensitivity: SmartSensitivity,
+    pub scope: SmartScope,
+    pub scope_sub: String,
+    pub fallback_other: bool,
+}
+
+impl SmartGroup {
+    pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            url: url.into(),
+            sensitivity: SmartSensitivity::Balanced,
+            scope: SmartScope::Global,
+            scope_sub: String::new(),
+            fallback_other: true,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -127,15 +147,41 @@ impl SmartStats {
     }
 
     fn publish(&self, group: &str, hist: &HashMap<String, NodeHist>) {
+        self.publish_with(group, hist, &HashMap::new(), &HashSet::new());
+    }
+
+    fn publish_with(
+        &self,
+        group: &str,
+        hist: &HashMap<String, NodeHist>,
+        long_stats: &HashMap<String, DelayStats>,
+        gated: &HashSet<String>,
+    ) {
         let obj: serde_json::Map<String, Value> = hist
             .iter()
-            .map(|(name, h)| (name.clone(), node_json(h)))
+            .map(|(name, h)| {
+                (
+                    name.clone(),
+                    node_json_with(h, long_stats.get(name), gated.contains(name)),
+                )
+            })
             .collect();
         self.lock().insert(group.to_string(), Value::Object(obj));
     }
 
     fn publish_node(&self, group: &str, name: &str, h: &NodeHist) {
-        let v = node_json(h);
+        self.publish_node_with(group, name, h, None, false);
+    }
+
+    fn publish_node_with(
+        &self,
+        group: &str,
+        name: &str,
+        h: &NodeHist,
+        stats: Option<&DelayStats>,
+        gated: bool,
+    ) {
+        let v = node_json_with(h, stats, gated);
         let mut g = self.lock();
         match g.get_mut(group) {
             Some(Value::Object(obj)) => {
@@ -150,22 +196,60 @@ impl SmartStats {
     }
 
     fn retain_groups(&self, keep: &[SmartGroup]) {
-        let keep: std::collections::HashSet<&str> = keep.iter().map(|g| g.name.as_str()).collect();
+        let keep: HashSet<&str> = keep.iter().map(|g| g.name.as_str()).collect();
         self.lock().retain(|k, _| keep.contains(k.as_str()));
     }
 }
 
-fn node_json(h: &NodeHist) -> Value {
-    let score = h.score();
+fn node_json_with(h: &NodeHist, stats: Option<&DelayStats>, gated: bool) -> Value {
+    let score = stats
+        .filter(|s| s.cost.is_finite())
+        .map(|s| s.cost)
+        .unwrap_or_else(|| h.score());
     let samples: Vec<Value> = h
         .samples
         .iter()
         .map(|s| s.map(Value::from).unwrap_or(Value::Null))
         .collect();
-    serde_json::json!({
-        "score": if score.is_finite() { Value::from(score.round() as u64) } else { Value::Null },
-        "samples": samples,
-    })
+    let mut map = serde_json::Map::new();
+    map.insert(
+        "score".into(),
+        if score.is_finite() {
+            Value::from(score.round() as u64)
+        } else {
+            Value::Null
+        },
+    );
+    map.insert("samples".into(), Value::Array(samples));
+    if let Some(s) = stats.filter(|s| s.tests > 0) {
+        map.insert("tests".into(), Value::from(s.tests as u64));
+        map.insert(
+            "availability".into(),
+            Value::from((s.availability * 1000.0).round() / 1000.0),
+        );
+        if s.median > 0 {
+            map.insert("median".into(), Value::from(s.median));
+        }
+        if s.p90 > 0 {
+            map.insert("p90".into(), Value::from(s.p90));
+        }
+        if let Some(sw) = s.swing {
+            map.insert("swing".into(), Value::from(sw));
+        }
+        if let Some(sr) = s.spike_rate {
+            map.insert(
+                "spikeRate".into(),
+                Value::from((sr * 1000.0).round() / 1000.0),
+            );
+        }
+        if let Some(st) = s.stability {
+            map.insert("stability".into(), Value::from(st));
+        }
+    }
+    if gated {
+        map.insert("gated".into(), Value::Bool(true));
+    }
+    Value::Object(map)
 }
 
 macro_rules! st_log {
@@ -235,6 +319,8 @@ struct PassOutcome {
 #[derive(Default)]
 struct GroupState {
     hist: HashMap<String, NodeHist>,
+    long_stats: HashMap<String, DelayStats>,
+    gated: HashSet<String>,
     backoff: HashMap<String, Backoff>,
 
     anchor: Option<Member>,
@@ -281,6 +367,16 @@ impl GroupState {
             .unwrap_or(f64::INFINITY)
     }
 
+    fn effective_score(&self, node: &str, use_long: bool) -> f64 {
+        if use_long
+            && let Some(s) = self.long_stats.get(node)
+            && s.cost.is_finite()
+        {
+            return s.cost;
+        }
+        self.score(node)
+    }
+
     fn push(&mut self, node: &str, sample: Option<u32>) {
         self.hist.entry(node.to_string()).or_default().push(sample);
     }
@@ -290,6 +386,21 @@ impl GroupState {
             .get(node)
             .and_then(NodeHist::last)
             .is_some_and(|s| s.is_some())
+    }
+
+    fn latest_delay(&self, node: &str) -> Option<u32> {
+        self.hist
+            .get(node)
+            .and_then(NodeHist::last)
+            .flatten()
+            .filter(|&d| d > 0)
+    }
+
+    fn recent_vec(&self, node: &str) -> Vec<Option<u32>> {
+        self.hist
+            .get(node)
+            .map(|h| h.samples.iter().copied().collect())
+            .unwrap_or_default()
     }
 }
 
@@ -312,16 +423,50 @@ pub fn parse_smart_groups(json: &str) -> Vec<SmartGroup> {
                     .unwrap_or("")
                     .trim()
                     .to_string(),
+                sensitivity: g
+                    .get("smart_sensitivity")
+                    .and_then(|s| s.as_str())
+                    .map(SmartSensitivity::parse)
+                    .unwrap_or_default(),
+                scope: g
+                    .get("smart_scope")
+                    .and_then(|s| s.as_str())
+                    .map(SmartScope::parse)
+                    .unwrap_or_default(),
+                scope_sub: g
+                    .get("smart_sub")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string(),
+                fallback_other: g
+                    .get("smart_fallback_other")
+                    .and_then(|b| b.as_bool())
+                    .unwrap_or(true),
             })
         })
+        .collect()
+}
+
+pub fn parse_sub_names(json: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    let Some(arr) = v.get("subs").and_then(|x| x.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|s| s.get("name")?.as_str().map(str::trim))
+        .filter(|s| !s.is_empty())
+        .map(String::from)
         .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub name: String,
-
     pub provider: Option<String>,
+    pub proxy_type: String,
 }
 
 pub(crate) fn eligible_members(
@@ -364,6 +509,7 @@ pub(crate) fn eligible_members(
         out.push(Member {
             name: m.clone(),
             provider,
+            proxy_type: typ.to_string(),
         });
     }
     Some((out, now))
@@ -384,7 +530,8 @@ fn lock_states(states: &SharedStates) -> std::sync::MutexGuard<'_, HashMap<Strin
 }
 
 struct Runner {
-    names: Vec<String>,
+    groups: Vec<SmartGroup>,
+    subs: Vec<String>,
     cancel: watch::Sender<bool>,
 }
 
@@ -392,15 +539,17 @@ pub fn spawn(
     clash_sock: PathBuf,
     stats: Arc<SmartStats>,
     fixed: Arc<crate::smart_fixed::SmartFixed>,
+    history: Arc<SmartHistory>,
     shutdown: watch::Receiver<bool>,
 ) {
-    tokio::spawn(supervise(clash_sock, stats, fixed, shutdown));
+    tokio::spawn(supervise(clash_sock, stats, fixed, history, shutdown));
 }
 
 async fn supervise(
     sock: PathBuf,
     stats: Arc<SmartStats>,
     fixed: Arc<crate::smart_fixed::SmartFixed>,
+    history: Arc<SmartHistory>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let states: SharedStates = Arc::new(Mutex::new(HashMap::new()));
@@ -408,16 +557,15 @@ async fn supervise(
     let mut last_names: Vec<String> = Vec::new();
     st_log!("scheduler started (sock={})", sock.display());
     loop {
-        let groups = if crate::runtime::ppsub_active() {
+        let (groups, known_subs) = if crate::runtime::ppsub_active() {
             std::fs::read_to_string(crate::geo_cron::ppsub_config_path())
-                .map(|j| parse_smart_groups(&j))
+                .map(|j| (parse_smart_groups(&j), parse_sub_names(&j)))
                 .unwrap_or_default()
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         {
-            let live: std::collections::HashSet<&str> =
-                groups.iter().map(|g| g.name.as_str()).collect();
+            let live: HashSet<&str> = groups.iter().map(|g| g.name.as_str()).collect();
             lock_states(&states).retain(|k, _| live.contains(k.as_str()));
         }
         stats.retain_groups(&groups);
@@ -440,7 +588,7 @@ async fn supervise(
         let buckets = bucket_by_url(&groups, &default_url);
 
         runners.retain(|url, r| {
-            let keep = buckets.get(url).map(|gs| group_names(gs)) == Some(r.names.clone());
+            let keep = buckets.get(url) == Some(&r.groups) && r.subs == known_subs;
             if !keep {
                 let _ = r.cancel.send(true);
                 st_log!("runner for `{url}` stopped (config changed)");
@@ -461,23 +609,28 @@ async fn supervise(
                 sock.clone(),
                 url.clone(),
                 gs.clone(),
+                known_subs.clone(),
                 Arc::clone(&states),
                 Arc::clone(&stats),
                 Arc::clone(&fixed),
+                Arc::clone(&history),
                 crx,
             ));
             runners.insert(
                 url.clone(),
                 Runner {
-                    names: group_names(gs),
+                    groups: gs.clone(),
+                    subs: known_subs.clone(),
                     cancel: ctx,
                 },
             );
         }
+        history.flush_if_due(now_unix_secs());
         if sleep_or_shutdown(SUPERVISOR_TICK, &mut shutdown).await {
             for r in runners.values() {
                 let _ = r.cancel.send(true);
             }
+            history.flush(true, now_unix_secs());
             break;
         }
     }
@@ -512,9 +665,11 @@ async fn runner(
     sock: PathBuf,
     url: String,
     groups: Vec<SmartGroup>,
+    known_subs: Vec<String>,
     states: SharedStates,
     stats: Arc<SmartStats>,
     fixed: Arc<crate::smart_fixed::SmartFixed>,
+    history: Arc<SmartHistory>,
     mut cancel: watch::Receiver<bool>,
 ) {
     let mut gap = CYCLE_GAP;
@@ -534,7 +689,18 @@ async fn runner(
                 return;
             }
             let mut st = lock_states(&states).remove(&g.name).unwrap_or_default();
-            let r = run_group_pass(&sock, &g.name, &url, &mut st, &stats, &fixed, &cancel).await;
+            let r = run_group_pass(
+                &sock,
+                g,
+                &url,
+                &known_subs,
+                &mut st,
+                &stats,
+                &fixed,
+                &history,
+                &cancel,
+            )
+            .await;
             lock_states(&states).insert(g.name.clone(), st);
             match r {
                 Ok(o) => settled &= o.settled,
@@ -577,7 +743,7 @@ async fn runner(
             if tokio::time::Instant::now() >= deadline || *cancel.borrow() {
                 break;
             }
-            if check_anchors(&sock, &url, &groups, &states, &stats, &fixed).await {
+            if check_anchors(&sock, &url, &groups, &states, &stats, &fixed, &history).await {
                 gap = CYCLE_GAP;
                 break;
             }
@@ -594,34 +760,326 @@ async fn sleep_or_shutdown(d: Duration, shutdown: &mut watch::Receiver<bool>) ->
 
 fn observe_and_publish(
     group: &str,
-    st: &mut GroupState,
-    stats: &SmartStats,
-    name: &str,
-    d: Option<u32>,
-) {
-    let backoff = st.observe(name, d, tokio::time::Instant::now());
-    log_result(group, name, d, st.score(name));
-    if let Some(b) = backoff {
-        st_log!(
-            "{group}: {name} failed {} times in a row, retest in {}s",
-            st.backoff.get(name).map_or(0, |b| b.streak),
-            b.as_secs()
-        );
-    }
-    if let Some(h) = st.hist.get(name) {
-        stats.publish_node(group, name, h);
-    }
-}
-
-async fn run_group_pass(
-    sock: &Path,
-    group: &str,
     url: &str,
     st: &mut GroupState,
     stats: &SmartStats,
+    history: &SmartHistory,
+    m: &Member,
+    d: Option<u32>,
+) {
+    let backoff = st.observe(&m.name, d, tokio::time::Instant::now());
+    let now_sec = now_unix_secs();
+    history.record(url, &m.name, &m.proxy_type, d, now_sec);
+    let long = history.stats_for(url, &m.name, &m.proxy_type, now_sec);
+    let display_score = if long.cost.is_finite() {
+        long.cost
+    } else {
+        st.score(&m.name)
+    };
+    if long.tests > 0 {
+        st.long_stats.insert(m.name.clone(), long);
+    }
+    log_result(group, &m.name, d, display_score);
+    if let Some(b) = backoff {
+        st_log!(
+            "{group}: {} failed {} times in a row, retest in {}s",
+            m.name,
+            st.backoff.get(&m.name).map_or(0, |b| b.streak),
+            b.as_secs()
+        );
+    }
+    if let Some(h) = st.hist.get(&m.name) {
+        stats.publish_node_with(
+            group,
+            &m.name,
+            h,
+            st.long_stats.get(&m.name),
+            st.gated.contains(&m.name),
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PickReason {
+    Failover,
+    PrimaryRecover,
+    GatedOut,
+    BetterScore,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PickDecision {
+    selected: String,
+    switched: bool,
+    reason: Option<PickReason>,
+    gated: HashSet<String>,
+    use_long: bool,
+}
+
+fn refresh_long_stats(
+    st: &mut GroupState,
+    history: &SmartHistory,
+    url: &str,
+    members: &[Member],
+    now_sec: i64,
+) {
+    let pairs: Vec<(&str, &str)> = members
+        .iter()
+        .map(|m| (m.name.as_str(), m.proxy_type.as_str()))
+        .collect();
+    let batch = history.stats_batch(url, &pairs, now_sec);
+    st.long_stats.clear();
+    for (name, stat) in batch {
+        if stat.tests > 0 {
+            st.long_stats.insert(name, stat);
+        }
+    }
+}
+
+fn evaluate_pool(
+    pool: &[&Member],
+    current_in_pool: Option<&str>,
+    cur_down: bool,
+    level: SmartSensitivity,
+    per_sub: bool,
+    known_subs: &[String],
+    st: &GroupState,
+) -> (Option<String>, HashSet<String>, Option<PickReason>, bool) {
+    let alive: Vec<&Member> = pool
+        .iter()
+        .copied()
+        .filter(|m| st.latest_ok(&m.name))
+        .collect();
+    if alive.is_empty() {
+        return (None, HashSet::new(), None, false);
+    }
+    let ready = alive
+        .iter()
+        .filter(|m| {
+            st.long_stats
+                .get(&m.name)
+                .is_some_and(|s| s.stability.is_some())
+        })
+        .count();
+    // Intentional Bettbox-aligned coverage guard: long-term Cost and short-window
+    // NodeHist::score() use different numeric scales, so switch the whole pool once at
+    // least half of alive members have reached MIN_SCORE_TESTS instead of mixing scales.
+    let use_long = ready * 2 >= alive.len();
+
+    let mut global_limit = u32::MAX;
+    let mut sub_limits: HashMap<&str, u32> = HashMap::new();
+    if per_sub {
+        let mut by_sub: HashMap<&str, Vec<u32>> = HashMap::new();
+        for m in &alive {
+            if let Some(d) = st.latest_delay(&m.name) {
+                let key = subscription_of(&m.name, known_subs).unwrap_or("");
+                by_sub.entry(key).or_default().push(d);
+            }
+        }
+        for (sub, delays) in by_sub {
+            sub_limits.insert(sub, smart_gate_limit(&delays, level));
+        }
+    } else {
+        let delays: Vec<u32> = alive
+            .iter()
+            .filter_map(|m| st.latest_delay(&m.name))
+            .collect();
+        global_limit = smart_gate_limit(&delays, level);
+    }
+
+    let mut gated = HashSet::new();
+    let mut best: Option<(&Member, f64)> = None;
+    let mut kept: Option<(&Member, f64)> = None;
+
+    for &m in &alive {
+        let is_kept = current_in_pool == Some(m.name.as_str()) && !cur_down;
+        let limit = if per_sub {
+            let key = subscription_of(&m.name, known_subs).unwrap_or("");
+            sub_limits.get(key).copied().unwrap_or(u32::MAX)
+        } else {
+            global_limit
+        };
+        let recent = st.recent_vec(&m.name);
+        if smart_over_limit(&recent, limit, is_kept, level.entry()) {
+            gated.insert(m.name.clone());
+            continue;
+        }
+        let cost = st.effective_score(&m.name, use_long);
+        let better = match best {
+            None => true,
+            Some((bm, bc)) => {
+                cost < bc
+                    || (cost == bc
+                        && (
+                            st.latest_delay(&m.name).unwrap_or(u32::MAX),
+                            m.name.as_str(),
+                        ) < (
+                            st.latest_delay(&bm.name).unwrap_or(u32::MAX),
+                            bm.name.as_str(),
+                        ))
+            }
+        };
+        if better {
+            best = Some((m, cost));
+        }
+        if is_kept {
+            kept = Some((m, cost));
+        }
+    }
+
+    let Some((best_m, best_cost)) = best else {
+        if cur_down || current_in_pool.is_none() {
+            let fallback = alive
+                .iter()
+                .copied()
+                .min_by(|a, b| {
+                    st.effective_score(&a.name, use_long)
+                        .total_cmp(&st.effective_score(&b.name, use_long))
+                        .then_with(|| a.name.cmp(&b.name))
+                })
+                .map(|m| m.name.clone());
+            let reason = if cur_down {
+                Some(PickReason::Failover)
+            } else {
+                Some(PickReason::PrimaryRecover)
+            };
+            return (fallback, gated, reason, use_long);
+        }
+        return (None, gated, None, use_long);
+    };
+
+    if let Some((kept_m, kept_cost)) = kept {
+        if kept_cost <= best_cost * level.tolerance() {
+            return (Some(kept_m.name.clone()), gated, None, use_long);
+        }
+        return (
+            Some(best_m.name.clone()),
+            gated,
+            Some(PickReason::BetterScore),
+            use_long,
+        );
+    }
+
+    let reason = if cur_down {
+        Some(PickReason::Failover)
+    } else if current_in_pool.is_some() {
+        Some(PickReason::GatedOut)
+    } else {
+        Some(PickReason::PrimaryRecover)
+    };
+    (Some(best_m.name.clone()), gated, reason, use_long)
+}
+
+fn is_primary_member(m: &Member, scope_sub: &str, known_subs: &[String]) -> bool {
+    !scope_sub.is_empty() && subscription_of(&m.name, known_subs) == Some(scope_sub)
+}
+
+fn pick_best_member(
+    members: &[Member],
+    group: &SmartGroup,
+    known_subs: &[String],
+    st: &GroupState,
+    current: &str,
+    cur_down: bool,
+) -> PickDecision {
+    let all_refs: Vec<&Member> = members.iter().collect();
+    let cur_in = |pool: &[&Member]| {
+        pool.iter()
+            .any(|m| m.name == current)
+            .then_some(current)
+    };
+
+    let (chosen, gated, reason, use_long) = match group.scope {
+        SmartScope::Global => evaluate_pool(
+            &all_refs,
+            cur_in(&all_refs),
+            cur_down,
+            group.sensitivity,
+            false,
+            known_subs,
+            st,
+        ),
+        SmartScope::PerSub => evaluate_pool(
+            &all_refs,
+            cur_in(&all_refs),
+            cur_down,
+            group.sensitivity,
+            true,
+            known_subs,
+            st,
+        ),
+        SmartScope::SingleSub => {
+            let (primary, other): (Vec<&Member>, Vec<&Member>) = all_refs
+                .iter()
+                .copied()
+                .partition(|m| is_primary_member(m, &group.scope_sub, known_subs));
+            if primary.is_empty() {
+                evaluate_pool(
+                    &all_refs,
+                    cur_in(&all_refs),
+                    cur_down,
+                    group.sensitivity,
+                    false,
+                    known_subs,
+                    st,
+                )
+            } else if primary.iter().any(|m| st.latest_ok(&m.name)) {
+                evaluate_pool(
+                    &primary,
+                    cur_in(&primary),
+                    cur_down,
+                    group.sensitivity,
+                    false,
+                    known_subs,
+                    st,
+                )
+            } else if group.fallback_other && !other.is_empty() {
+                evaluate_pool(
+                    &other,
+                    cur_in(&other),
+                    cur_down,
+                    group.sensitivity,
+                    true,
+                    known_subs,
+                    st,
+                )
+            } else {
+                (None, HashSet::new(), None, false)
+            }
+        }
+    };
+
+    match chosen {
+        Some(sel) if sel != current => PickDecision {
+            selected: sel,
+            switched: true,
+            reason,
+            gated,
+            use_long,
+        },
+        _ => PickDecision {
+            selected: current.to_string(),
+            switched: false,
+            reason: None,
+            gated,
+            use_long,
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_group_pass(
+    sock: &Path,
+    group_cfg: &SmartGroup,
+    url: &str,
+    known_subs: &[String],
+    st: &mut GroupState,
+    stats: &SmartStats,
     fixed: &crate::smart_fixed::SmartFixed,
+    history: &SmartHistory,
     shutdown: &watch::Receiver<bool>,
 ) -> std::io::Result<PassOutcome> {
+    let group = group_cfg.name.as_str();
     let unsettled = PassOutcome { settled: false };
     let px: RawProxies = fetch_typed(sock, "/proxies").await?;
     let providers: Option<RawProviders> = if needs_providers(&px, group) {
@@ -639,8 +1097,10 @@ async fn run_group_pass(
         return Ok(unsettled);
     }
 
-    let live: std::collections::HashSet<&str> = members.iter().map(|m| m.name.as_str()).collect();
+    let live: HashSet<&str> = members.iter().map(|m| m.name.as_str()).collect();
     st.hist.retain(|k, _| live.contains(k.as_str()));
+    st.long_stats.retain(|k, _| live.contains(k.as_str()));
+    st.gated.retain(|k| live.contains(k.as_str()));
     st.backoff.retain(|k, _| live.contains(k.as_str()));
 
     let mut locked = fixed.get(group);
@@ -656,8 +1116,8 @@ async fn run_group_pass(
     if seeded > 0 {
         st_log!("{group}: seeded history for {seeded} node(s) from clash delay data");
     }
-
-    stats.publish(group, &st.hist);
+    refresh_long_stats(st, history, url, &members, now_unix_secs());
+    stats.publish_with(group, &st.hist, &st.long_stats, &st.gated);
 
     let no_data: Vec<&Member> = members
         .iter()
@@ -665,8 +1125,20 @@ async fn run_group_pass(
         .collect();
 
     if no_data.len() == members.len() {
-        let r = ladder_pass(sock, group, url, st, &members, &now, locked.as_deref()).await;
-        stats.publish(group, &st.hist);
+        let r = ladder_pass(
+            sock,
+            group_cfg,
+            url,
+            known_subs,
+            st,
+            &members,
+            &now,
+            locked.as_deref(),
+            history,
+        )
+        .await;
+        refresh_long_stats(st, history, url, &members, now_unix_secs());
+        stats.publish_with(group, &st.hist, &st.long_stats, &st.gated);
         return r.map(|()| unsettled);
     }
 
@@ -677,19 +1149,26 @@ async fn run_group_pass(
             REGULAR_TIMEOUT_MS
         );
         for (m, d) in test_many(sock, &no_data, url, REGULAR_TIMEOUT_MS).await {
-            observe_and_publish(group, st, stats, &m.name, d);
+            observe_and_publish(group, url, st, stats, history, &m, d);
         }
-        stats.publish(group, &st.hist);
+        refresh_long_stats(st, history, url, &members, now_unix_secs());
+        stats.publish_with(group, &st.hist, &st.long_stats, &st.gated);
     }
     let mut switched = false;
 
     let mut current = now.clone();
     if !members.iter().any(|m| m.name == current) {
+        history.mark_grace(now_unix_secs());
         let pick = locked.clone().or_else(|| {
-            members
-                .iter()
-                .min_by(|a, b| st.score(&a.name).total_cmp(&st.score(&b.name)))
-                .map(|m| m.name.clone())
+            let decision = pick_best_member(&members, group_cfg, known_subs, st, "", true);
+            if !decision.selected.is_empty() {
+                Some(decision.selected)
+            } else {
+                members
+                    .iter()
+                    .min_by(|a, b| st.score(&a.name).total_cmp(&st.score(&b.name)))
+                    .map(|m| m.name.clone())
+            }
         });
         if let Some(pick) = pick
             && select_node(sock, group, &pick).await?
@@ -704,8 +1183,10 @@ async fn run_group_pass(
 
     let anchor = locked.clone().unwrap_or_else(|| current.clone());
     st_log!(
-        "{group}: sequential sweep over {} node(s), current `{current}`{}",
+        "{group}: sequential sweep over {} node(s), current `{current}` (sensitivity={}, scope={}){}",
         members.len(),
+        group_cfg.sensitivity.as_str(),
+        group_cfg.scope.as_str(),
         locked
             .as_deref()
             .map(|l| format!(", user-locked to `{l}`"))
@@ -730,10 +1211,10 @@ async fn run_group_pass(
                     cur.name
                 );
             } else {
-                observe_and_publish(group, st, stats, &cur.name, None);
+                observe_and_publish(group, url, st, stats, history, cur, None);
             }
         }
-        observe_and_publish(group, st, stats, &cur.name, d);
+        observe_and_publish(group, url, st, stats, history, cur, d);
     }
     let anchor_ok = st.latest_ok(&anchor);
 
@@ -753,57 +1234,159 @@ async fn run_group_pass(
         current = l;
         switched = true;
     }
-    let mut rest: Vec<&Member> = members.iter().filter(|m| m.name != anchor).collect();
-    rest.sort_by(|a, b| st.score(&a.name).total_cmp(&st.score(&b.name)));
+
+    let single_sub_active = group_cfg.scope == SmartScope::SingleSub
+        && members
+            .iter()
+            .any(|m| is_primary_member(m, &group_cfg.scope_sub, known_subs));
+
+    let mut primary_rest: Vec<&Member> = Vec::new();
+    let mut other_rest: Vec<&Member> = Vec::new();
+    for m in members.iter().filter(|m| m.name != anchor) {
+        if single_sub_active && !is_primary_member(m, &group_cfg.scope_sub, known_subs) {
+            other_rest.push(m);
+        } else {
+            primary_rest.push(m);
+        }
+    }
+    let sort_by_rank = |list: &mut Vec<&Member>, st: &GroupState| {
+        list.sort_by(|a, b| {
+            st.effective_score(&a.name, true)
+                .total_cmp(&st.effective_score(&b.name, true))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+    };
+    sort_by_rank(&mut primary_rest, st);
+    sort_by_rank(&mut other_rest, st);
+
     let clock = tokio::time::Instant::now();
     let mut skipped = 0usize;
-    for m in rest {
+
+    // Phase 1: sweep primary candidates (or all members when not single_sub).
+    // Only fail over immediately mid-sweep if `current` is confirmed down.
+    for m in primary_rest {
         if *shutdown.borrow() {
             break;
         }
-
         if st.in_backoff(&m.name, clock) {
             skipped += 1;
             continue;
         }
         let d = test_member(sock, m, url, REGULAR_TIMEOUT_MS).await;
-        observe_and_publish(group, st, stats, &m.name, d);
+        observe_and_publish(group, url, st, stats, history, m, d);
 
-        if locked.is_some() {
-            continue;
-        }
-
-        let cur_down = st.confirmed_down(&current);
-        let cand = st.score(&m.name);
-        let cur = if cur_down {
-            f64::INFINITY
-        } else {
-            st.score(&current)
-        };
-
-        if st.latest_ok(&m.name) && cand < cur && select_node(sock, group, &m.name).await? {
-            if cur_down {
-                st_info!(
-                    "{group}: switch `{current}` -> `{}` (current node failed twice in a row)",
-                    m.name
-                );
-
-                spawn_drain(sock.to_path_buf(), group.to_string(), current.clone());
-            } else {
-                st_info!(
-                    "{group}: switch `{current}` -> `{}` (score {} < {})",
-                    m.name,
-                    cand.round() as u64,
-                    cur.round() as u64
-                );
-            }
+        if locked.is_none()
+            && st.confirmed_down(&current)
+            && st.latest_ok(&m.name)
+            && select_node(sock, group, &m.name).await?
+        {
+            st_info!(
+                "{group}: switch `{current}` -> `{}` (current node failed twice in a row)",
+                m.name
+            );
+            spawn_drain(sock.to_path_buf(), group.to_string(), current.clone());
             current = m.name.clone();
             switched = true;
         }
     }
+
+    // In SingleSub mode, probe other subscriptions only when all primary members are down
+    // and fallback_other is enabled.
+    if single_sub_active && group_cfg.fallback_other && !other_rest.is_empty() {
+        let any_primary_ok = members
+            .iter()
+            .any(|m| is_primary_member(m, &group_cfg.scope_sub, known_subs) && st.latest_ok(&m.name));
+        if !any_primary_ok {
+            st_log!(
+                "{group}: primary subscription `{}` has no healthy node, probing {} fallback node(s)",
+                group_cfg.scope_sub,
+                other_rest.len()
+            );
+            for m in other_rest {
+                if *shutdown.borrow() {
+                    break;
+                }
+                if st.in_backoff(&m.name, clock) {
+                    skipped += 1;
+                    continue;
+                }
+                let d = test_member(sock, m, url, REGULAR_TIMEOUT_MS).await;
+                observe_and_publish(group, url, st, stats, history, m, d);
+
+                if locked.is_none()
+                    && st.confirmed_down(&current)
+                    && st.latest_ok(&m.name)
+                    && select_node(sock, group, &m.name).await?
+                {
+                    st_info!(
+                        "{group}: fallback switch `{current}` -> `{}` (primary `{}` unavailable)",
+                        m.name,
+                        group_cfg.scope_sub
+                    );
+                    spawn_drain(sock.to_path_buf(), group.to_string(), current.clone());
+                    current = m.name.clone();
+                    switched = true;
+                }
+            }
+        }
+    }
+
+    // Phase 2: refresh long-term stats once and run unified scoped P25 gate + hysteresis decision.
+    refresh_long_stats(st, history, url, &members, now_unix_secs());
+    let cur_down = st.confirmed_down(&current);
+    let decision = pick_best_member(&members, group_cfg, known_subs, st, &current, cur_down);
+    st.gated = decision.gated.clone();
+
+    if locked.is_none()
+        && decision.switched
+        && select_node(sock, group, &decision.selected).await?
+    {
+        let old = current.clone();
+        let cand_cost = st.effective_score(&decision.selected, decision.use_long);
+        let cur_cost = st.effective_score(&old, decision.use_long);
+        match decision.reason {
+            Some(PickReason::Failover) => {
+                st_info!(
+                    "{group}: switch `{old}` -> `{}` (current node confirmed down)",
+                    decision.selected
+                );
+                spawn_drain(sock.to_path_buf(), group.to_string(), old);
+            }
+            Some(PickReason::PrimaryRecover) => {
+                st_info!(
+                    "{group}: switch `{old}` -> `{}` (primary subscription `{}` recovered, cost {})",
+                    decision.selected,
+                    group_cfg.scope_sub,
+                    fmt_score(cand_cost)
+                );
+            }
+            Some(PickReason::GatedOut) => {
+                st_info!(
+                    "{group}: switch `{old}` -> `{}` (current gated out, cost {} vs {})",
+                    decision.selected,
+                    fmt_score(cand_cost),
+                    fmt_score(cur_cost)
+                );
+            }
+            Some(PickReason::BetterScore) | None => {
+                st_info!(
+                    "{group}: switch `{old}` -> `{}` (cost {} < {}, tol={:.2})",
+                    decision.selected,
+                    fmt_score(cand_cost),
+                    fmt_score(cur_cost),
+                    group_cfg.sensitivity.tolerance()
+                );
+            }
+        }
+        current = decision.selected;
+        switched = true;
+    }
+
+    stats.publish_with(group, &st.hist, &st.long_stats, &st.gated);
+
     st_log!(
-        "{group}: sweep done, selected `{current}` (score {}){}{}",
-        fmt_score(st.score(&current)),
+        "{group}: sweep done, selected `{current}` (cost {}){}{}",
+        fmt_score(st.effective_score(&current, decision.use_long)),
         if locked.is_some() { " [locked]" } else { "" },
         if skipped > 0 {
             format!(", {skipped} node(s) in backoff skipped")
@@ -812,9 +1395,10 @@ async fn run_group_pass(
         }
     );
 
-    let cur_score = st.score(&current);
+    let cur_score = st.effective_score(&current, decision.use_long);
     let recovering = members.iter().any(|m| {
         m.name != current
+            && (!single_sub_active || is_primary_member(m, &group_cfg.scope_sub, known_subs))
             && st.latest_ok(&m.name)
             && st.hist.get(&m.name).is_some_and(|h| {
                 h.has_failures() && h.mean_ok().is_some_and(|mean| mean < cur_score)
@@ -834,6 +1418,7 @@ async fn check_anchors(
     states: &SharedStates,
     stats: &SmartStats,
     fixed: &crate::smart_fixed::SmartFixed,
+    history: &SmartHistory,
 ) -> bool {
     let mut failed = false;
     for g in groups {
@@ -846,7 +1431,7 @@ async fn check_anchors(
         if let Some(m) = target {
 
             match test_member(sock, &m, url, REGULAR_TIMEOUT_MS).await {
-                Some(d) => observe_and_publish(&g.name, &mut st, stats, &m.name, Some(d)),
+                Some(d) => observe_and_publish(&g.name, url, &mut st, stats, history, &m, Some(d)),
                 None => {
                     st_info!(
                         "{}: current node `{}` failed its check, full sweep now",
@@ -941,30 +1526,61 @@ fn pick_ladder_best<'a>(
         .min_by_key(|&(_, d)| d)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ladder_pass(
     sock: &Path,
-    group: &str,
+    group_cfg: &SmartGroup,
     url: &str,
+    known_subs: &[String],
     st: &mut GroupState,
     members: &[Member],
     now: &str,
     locked: Option<&str>,
+    history: &SmartHistory,
 ) -> std::io::Result<()> {
-    let refs: Vec<&Member> = members.iter().collect();
+    let group = group_cfg.name.as_str();
+    let single_sub_active = group_cfg.scope == SmartScope::SingleSub
+        && members
+            .iter()
+            .any(|m| is_primary_member(m, &group_cfg.scope_sub, known_subs));
+    let refs: Vec<&Member> = if single_sub_active && !group_cfg.fallback_other {
+        members
+            .iter()
+            .filter(|m| is_primary_member(m, &group_cfg.scope_sub, known_subs))
+            .collect()
+    } else {
+        members.iter().collect()
+    };
     st_log!(
         "{group}: no history at all, laddered concurrent probe over {} node(s)",
         refs.len()
     );
     for t in LADDER_MS {
         let results = test_many(sock, &refs, url, t).await;
+        let now_sec = now_unix_secs();
         let mut ok = 0;
         for (m, d) in &results {
             if let Some(d) = d {
                 ok += 1;
                 st.push(&m.name, Some(*d));
+                history.record(url, &m.name, &m.proxy_type, Some(*d), now_sec);
             }
         }
-        let best = pick_ladder_best(&results, locked);
+        let best = if single_sub_active && locked.is_none() {
+            results
+                .iter()
+                .filter(|(m, _)| is_primary_member(m, &group_cfg.scope_sub, known_subs))
+                .filter_map(|(m, d)| d.map(|d| (m, d)))
+                .min_by_key(|&(_, d)| d)
+                .or_else(|| {
+                    group_cfg
+                        .fallback_other
+                        .then(|| pick_ladder_best(&results, None))
+                        .flatten()
+                })
+        } else {
+            pick_ladder_best(&results, locked)
+        };
         st_log!("{group}: ladder timeout={t}ms -> {ok}/{} ok", refs.len());
         if let Some((m, d)) = best {
 
@@ -1220,7 +1836,12 @@ mod tests {
         Member {
             name: name.to_string(),
             provider: None,
+            proxy_type: "Socks5".to_string(),
         }
+    }
+
+    fn default_group(name: &str) -> SmartGroup {
+        SmartGroup::new(name, "http://t/")
     }
 
     #[test]
@@ -1282,10 +1903,10 @@ mod tests {
 
     #[test]
     fn parse_smart_groups_filters_and_trims() {
-        let j = r#"{"node-groups":[
-            {"name":"A","smart":true,"speedtest_url":" http://x "},
+        let j = r#"{"subs":[{"name":"Main"},{"name":"Backup"}],"node-groups":[
+            {"name":"A","smart":true,"speedtest_url":" http://x ","smart_sensitivity":"lazy","smart_scope":"single_sub","smart_sub":" Main ","smart_fallback_other":false},
             {"name":"B","speedtest_url":"http://y","interval":300},
-            {"name":"C","smart":true},
+            {"name":"C","smart":true,"smart_scope":"per_sub","smart_sensitivity":"active"},
             {"name":"","smart":true},
             {"name":"D","smart":false}
         ]}"#;
@@ -1295,14 +1916,23 @@ mod tests {
             vec![
                 SmartGroup {
                     name: "A".into(),
-                    url: "http://x".into()
+                    url: "http://x".into(),
+                    sensitivity: SmartSensitivity::Lazy,
+                    scope: SmartScope::SingleSub,
+                    scope_sub: "Main".into(),
+                    fallback_other: false,
                 },
                 SmartGroup {
                     name: "C".into(),
-                    url: "".into()
+                    url: "".into(),
+                    sensitivity: SmartSensitivity::Active,
+                    scope: SmartScope::PerSub,
+                    scope_sub: String::new(),
+                    fallback_other: true,
                 },
             ]
         );
+        assert_eq!(parse_sub_names(j), vec!["Main", "Backup"]);
         assert!(parse_smart_groups("not json").is_empty());
         assert!(parse_smart_groups("{}").is_empty());
     }
@@ -1371,26 +2001,11 @@ mod tests {
     #[test]
     fn bucket_groups_by_effective_url() {
         let gs = vec![
-            SmartGroup {
-                name: "A".into(),
-                url: "http://x".into(),
-            },
-            SmartGroup {
-                name: "B".into(),
-                url: "".into(),
-            },
-            SmartGroup {
-                name: "C".into(),
-                url: "http://x".into(),
-            },
-            SmartGroup {
-                name: "D".into(),
-                url: "http://def".into(),
-            },
-            SmartGroup {
-                name: "A".into(),
-                url: "http://dup".into(),
-            },
+            SmartGroup::new("A", "http://x"),
+            SmartGroup::new("B", ""),
+            SmartGroup::new("C", "http://x"),
+            SmartGroup::new("D", "http://def"),
+            SmartGroup::new("A", "http://dup"),
         ];
         let b = bucket_by_url(&gs, "http://def");
         assert_eq!(b.len(), 2, "{b:?}");
@@ -1412,20 +2027,7 @@ mod tests {
 
             "N3":{"type":"Vless","history":[]}
         }}));
-        let members = vec![
-            Member {
-                name: "N1".into(),
-                provider: None,
-            },
-            Member {
-                name: "N2".into(),
-                provider: None,
-            },
-            Member {
-                name: "N3".into(),
-                provider: None,
-            },
-        ];
+        let members = vec![member("N1"), member("N2"), member("N3")];
         let mut st = GroupState::default();
         let n = seed_from_clash(&mut st, &members, &px, None, "http://t");
         assert_eq!(n, 2);
@@ -1610,10 +2212,7 @@ mod tests {
             stats.group_scores("G2").unwrap().get("N9").is_some(),
             "incremental writes must survive a poisoned lock"
         );
-        stats.retain_groups(&[SmartGroup {
-            name: "G2".into(),
-            url: String::new(),
-        }]);
+        stats.retain_groups(&[SmartGroup::new("G2", "")]);
         assert!(stats.group_scores("G").is_none(), "retain must still prune");
     }
 
@@ -1787,14 +2386,26 @@ mod tests {
                 },
             );
         }
-        let (stats, fixed) = (
+        let (stats, fixed, history) = (
             SmartStats::default(),
             crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        let out = run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-            .await
-            .unwrap();
+        let cfg = default_group("G");
+        let out = run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         let req = fc.requests();
         assert!(
             req.contains(&"GET /proxies/N1/delay".to_string()),
@@ -1823,14 +2434,26 @@ mod tests {
             &[("N1", &[None]), ("N2", &[Some(400)]), ("N3", &[Some(50)])],
         );
         let mut st = state_with_history();
-        let (stats, fixed) = (
+        let (stats, fixed, history) = (
             SmartStats::default(),
             crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        let out = run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-            .await
-            .unwrap();
+        let cfg = default_group("G");
+        let out = run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         assert!(!out.settled, "a switch must reset the cadence");
         assert!(fc.requests().contains(&"PUT /proxies/G".to_string()));
         assert_eq!(st.anchor.as_ref().map(|m| m.name.as_str()), Some("N3"));
@@ -1863,14 +2486,26 @@ mod tests {
                     },
                 );
             }
-            let (stats, fixed) = (
+            let (stats, fixed, history) = (
                 SmartStats::default(),
                 crate::smart_fixed::SmartFixed::in_memory(),
+                SmartHistory::in_memory(),
             );
             let (_tx, rx) = watch::channel(false);
-            let out = run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-                .await
-                .unwrap();
+            let cfg = default_group("G");
+            let out = run_group_pass(
+                &fc.sock,
+                &cfg,
+                "http://t/",
+                &[],
+                &mut st,
+                &stats,
+                &fixed,
+                &history,
+                &rx,
+            )
+            .await
+            .unwrap();
             let req = fc.requests();
             let n1_tests = req.iter().filter(|r| *r == "GET /proxies/N1/delay").count();
             assert_eq!(
@@ -1898,14 +2533,26 @@ mod tests {
             ],
         );
         let mut st = state_with_history();
-        let (stats, fixed) = (
+        let (stats, fixed, history) = (
             SmartStats::default(),
             crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        let out = run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-            .await
-            .unwrap();
+        let cfg = default_group("G");
+        let out = run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         assert!(!fc.requests().contains(&"PUT /proxies/G".to_string()));
         assert!(!st.hist["N1"].has_failures(), "the blip must not be scored");
         assert!(!st.backoff.contains_key("N1"));
@@ -1938,14 +2585,26 @@ mod tests {
                     until: Some(later),
                 },
             );
-            let (stats, fixed) = (
+            let (stats, fixed, history) = (
                 SmartStats::default(),
                 crate::smart_fixed::SmartFixed::in_memory(),
+                SmartHistory::in_memory(),
             );
             let (_tx, rx) = watch::channel(false);
-            let out = run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-                .await
-                .unwrap();
+            let cfg = default_group("G");
+            let out = run_group_pass(
+                &fc.sock,
+                &cfg,
+                "http://t/",
+                &[],
+                &mut st,
+                &stats,
+                &fixed,
+                &history,
+                &rx,
+            )
+            .await
+            .unwrap();
             assert!(
                 !fc.requests().contains(&"PUT /proxies/G".to_string()),
                 "N2 is still penalised for its misses"
@@ -2023,14 +2682,26 @@ mod tests {
             },
         );
         st.push("N2", Some(100));
-        let (stats, fixed) = (
+        let (stats, fixed, history) = (
             SmartStats::default(),
             crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-            .await
-            .unwrap();
+        let cfg = default_group("G");
+        run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
         let req = fc.requests();
         assert!(req.contains(&"PUT /proxies/G".to_string()), "{req:?}");
@@ -2064,14 +2735,26 @@ mod tests {
             vec![json!({"connections": [conn_json("A", &["N1", "G"], 1, 1)]})],
         );
         let mut st = state_with_history();
-        let (stats, fixed) = (
+        let (stats, fixed, history) = (
             SmartStats::default(),
             crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        run_group_pass(&fc.sock, "G", "http://t/", &mut st, &stats, &fixed, &rx)
-            .await
-            .unwrap();
+        let cfg = default_group("G");
+        run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         let req = fc.requests();
         assert!(req.contains(&"PUT /proxies/G".to_string()), "{req:?}");
@@ -2080,10 +2763,7 @@ mod tests {
 
     #[tokio::test]
     async fn anchor_check_tests_only_the_anchor_and_flags_a_failure() {
-        let group = vec![SmartGroup {
-            name: "G".into(),
-            url: String::new(),
-        }];
+        let group = vec![SmartGroup::new("G", "")];
         for (anchor_up, want) in [(true, false), (false, true)] {
             let n1 = [anchor_up.then_some(90)];
             let fc = fake_clash(
@@ -2092,17 +2772,23 @@ mod tests {
             );
             let states: SharedStates = Arc::new(Mutex::new(HashMap::new()));
             let mut st = state_with_history();
-            st.anchor = Some(Member {
-                name: "N1".into(),
-                provider: None,
-            });
+            st.anchor = Some(member("N1"));
             lock_states(&states).insert("G".into(), st);
-            let (stats, fixed) = (
+            let (stats, fixed, history) = (
                 SmartStats::default(),
                 crate::smart_fixed::SmartFixed::in_memory(),
+                SmartHistory::in_memory(),
             );
-            let failed =
-                check_anchors(&fc.sock, "http://t/", &group, &states, &stats, &fixed).await;
+            let failed = check_anchors(
+                &fc.sock,
+                "http://t/",
+                &group,
+                &states,
+                &stats,
+                &fixed,
+                &history,
+            )
+            .await;
             assert_eq!(failed, want, "anchor up={anchor_up}");
             assert_eq!(fc.requests(), vec!["GET /proxies/N1/delay".to_string()]);
             let g = lock_states(&states);
@@ -2121,5 +2807,140 @@ mod tests {
             dechunk(b"4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n"),
             b"Wikipedia"
         );
+    }
+
+    #[test]
+    fn single_sub_scope_stays_in_primary_falls_back_when_all_down_and_recovers() {
+        let subs = vec!["Main".into(), "Backup".into()];
+        let members = vec![
+            member("Main_HK1"),
+            member("Main_HK2"),
+            member("Backup_HK1"),
+        ];
+        let mut cfg = SmartGroup::new("G", "http://t/");
+        cfg.scope = SmartScope::SingleSub;
+        cfg.scope_sub = "Main".into();
+        cfg.fallback_other = true;
+
+        // Primary healthy: even though Backup_HK1 is much faster (20ms vs 120ms), stay in Main!
+        let mut st = GroupState::default();
+        st.push("Main_HK1", Some(120));
+        st.push("Main_HK2", Some(180));
+        st.push("Backup_HK1", Some(20));
+        let d = pick_best_member(&members, &cfg, &subs, &st, "Main_HK1", false);
+        assert!(!d.switched);
+        assert_eq!(d.selected, "Main_HK1");
+
+        // All primary down, fallback_other=true -> fail over to Backup_HK1
+        st.push("Main_HK1", None);
+        st.push("Main_HK2", None);
+        let d2 = pick_best_member(&members, &cfg, &subs, &st, "Main_HK1", true);
+        assert!(d2.switched);
+        assert_eq!(d2.selected, "Backup_HK1");
+
+        // Primary down, fallback_other=false -> do not switch to Backup_HK1
+        cfg.fallback_other = false;
+        let d_no_fb = pick_best_member(&members, &cfg, &subs, &st, "Main_HK1", true);
+        assert!(!d_no_fb.switched);
+
+        // Primary recovers while currently on Backup_HK1 -> switch back to Main_HK2
+        cfg.fallback_other = true;
+        st.push("Main_HK2", Some(110));
+        let d3 = pick_best_member(&members, &cfg, &subs, &st, "Backup_HK1", false);
+        assert!(d3.switched);
+        assert_eq!(d3.selected, "Main_HK2");
+        assert_eq!(d3.reason, Some(PickReason::PrimaryRecover));
+    }
+
+    #[test]
+    fn per_sub_scope_computes_independent_p25_gates_per_subscription() {
+        let subs = vec!["IPLC".into(), "Transit".into()];
+        let members = vec![
+            member("IPLC_1"),
+            member("IPLC_2"),
+            member("IPLC_3"),
+            member("Transit_1"),
+            member("Transit_2"),
+        ];
+        let mut st = GroupState::default();
+        // IPLC has 30ms nodes -> global P25=30ms -> global limit=130ms (would gate out Transit 160ms!)
+        for _ in 0..2 {
+            st.push("IPLC_1", Some(30));
+            st.push("IPLC_2", Some(35));
+            st.push("IPLC_3", Some(40));
+            st.push("Transit_1", Some(160));
+            st.push("Transit_2", Some(170));
+        }
+
+        let mut global_cfg = SmartGroup::new("G", "http://t/");
+        global_cfg.scope = SmartScope::Global;
+        let dg = pick_best_member(&members, &global_cfg, &subs, &st, "IPLC_1", false);
+        assert!(dg.gated.contains("Transit_1"));
+
+        let mut per_sub_cfg = SmartGroup::new("G", "http://t/");
+        per_sub_cfg.scope = SmartScope::PerSub;
+        let dp = pick_best_member(&members, &per_sub_cfg, &subs, &st, "IPLC_1", false);
+        assert!(
+            !dp.gated.contains("Transit_1"),
+            "per_sub must not gate out Transit using IPLC's P25 baseline"
+        );
+    }
+
+    #[test]
+    fn tolerance_hysteresis_prevents_small_flapping() {
+        let members = vec![member("A"), member("B")];
+        let mut st = GroupState::default();
+        for _ in 0..4 {
+            st.push("A", Some(105));
+            st.push("B", Some(100));
+        }
+        let cfg = SmartGroup::new("G", "http://t/"); // balanced tol=1.15
+        let d = pick_best_member(&members, &cfg, &[], &st, "A", false);
+        assert!(!d.switched, "105 vs 100 is within 1.15x tolerance");
+        assert_eq!(d.selected, "A");
+    }
+
+    #[tokio::test]
+    async fn single_sub_sweep_skips_other_subscriptions_while_primary_is_healthy() {
+        let px = json!({"proxies": {
+            "G": {"type": "Selector", "now": "Main_HK1", "all": ["Main_HK1", "Main_HK2", "Other_HK1", SMART_HIDE_NODE]},
+            "Main_HK1": {"type": "Socks5"},
+            "Main_HK2": {"type": "Socks5"},
+            "Other_HK1": {"type": "Socks5"}
+        }});
+        let fc = fake_clash(
+            px,
+            &[
+                ("Main_HK1", &[Some(120)]),
+                ("Main_HK2", &[Some(140)]),
+                ("Other_HK1", &[Some(15)]),
+            ],
+        );
+        let mut st = GroupState::default();
+        for n in ["Main_HK1", "Main_HK2", "Other_HK1"] {
+            st.push(n, Some(100));
+        }
+        let mut cfg = SmartGroup::new("G", "http://t/");
+        cfg.scope = SmartScope::SingleSub;
+        cfg.scope_sub = "Main".into();
+        cfg.fallback_other = true;
+        let subs = vec!["Main".into(), "Other".into()];
+        let (stats, fixed, history) = (
+            SmartStats::default(),
+            crate::smart_fixed::SmartFixed::in_memory(),
+            SmartHistory::in_memory(),
+        );
+        let (_tx, rx) = watch::channel(false);
+        run_group_pass(&fc.sock, &cfg, "http://t/", &subs, &mut st, &stats, &fixed, &history, &rx)
+            .await
+            .unwrap();
+        let req = fc.requests();
+        assert!(req.contains(&"GET /proxies/Main_HK1/delay".to_string()));
+        assert!(req.contains(&"GET /proxies/Main_HK2/delay".to_string()));
+        assert!(
+            !req.contains(&"GET /proxies/Other_HK1/delay".to_string()),
+            "other subscription should not be probed while primary is healthy: {req:?}"
+        );
+        assert!(!req.contains(&"PUT /proxies/G".to_string()));
     }
 }

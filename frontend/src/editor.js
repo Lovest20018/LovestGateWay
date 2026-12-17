@@ -1,4 +1,4 @@
-import {clone,documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,ruleType,setRuleType,ruleSetDefaults} from './model.js';
+import {clone,documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,setSmartScope,ruleType,setRuleType,ruleSetDefaults} from './model.js';
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
 import {mountPpsubPanel} from './ppsub-panel.js';
@@ -178,6 +178,23 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
     grid.append(chips(row,'include',policy?'包含的组 / 策略':'固定节点 / 组',{choices:includeChoices,placeholder:'添加节点或组'}));
     const extra=el('div',{class:'editor-group-extra'});
     if(mode==='smart'||mode==='speedtest')extra.append(field(row,'speedtest_url','测速地址','url'));
+    if(mode==='smart'){
+      extra.append(field(row,'smart_sensitivity','切换灵敏度','select',{choices:[['lazy','保守（更少切换）'],['balanced','均衡（默认）'],['active','积极（更快响应）']],default:'balanced',change:value=>{if(value==='balanced')delete row.smart_sensitivity;}}));
+      if(!policy){
+        const subNames=doc.subs.map(s=>s.name).filter(Boolean);
+        extra.append(field(row,'smart_scope','智能判定范围','select',{choices:[['global','全组统一判定（默认）'],['per_sub','按订阅分别判定（各机场独立门控）'],['single_sub','限制单个订阅（框定主力机场）']],default:'global',change:value=>{setSmartScope(row,value,subNames[0]||'');render();}}));
+        if(row.smart_scope==='single_sub'){
+          const choices=[...new Set([...subNames,...(row.smart_sub?[row.smart_sub]:[])])];
+          const subOptions=choices.length?choices.map(name=>[name,name]):[['','请先添加订阅']];
+          extra.append(field(row,'smart_sub','限定订阅','select',{choices:subOptions,default:choices[0]||''}));
+          const fbWrap=el('label',{class:'editor-field editor-check'}),fbInput=el('input',{type:'checkbox','data-field':'smart_fallback_other'});
+          fbInput.checked=row.smart_fallback_other!==false;
+          fbInput.addEventListener('change',()=>{row.smart_fallback_other=fbInput.checked;});
+          fbWrap.append(fbInput,el('span',{text:'主力订阅全挂时允许其他订阅兜底'}));
+          extra.append(fbWrap,el('p',{class:'subtext',text:'日常仅在限定订阅内智能测速与选点；开启兜底后仅在主力全挂时临时切往其他订阅，恢复后自动切回。'}));
+        }
+      }
+    }
     if(mode==='speedtest')extra.append(field(row,'interval','测速间隔（秒）','number',{min:1,default:600}));
     if(mode==='manual'){
       grid.append(field(row,'failover','故障转移','checkbox',{change:enabled=>{setGroupFailover(row,enabled);render();}}));

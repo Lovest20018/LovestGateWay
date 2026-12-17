@@ -413,4 +413,33 @@ class UnifiedEditorTests(unittest.TestCase):
         self.assertIn('已尝试还原',value['message']);self.assertIn('尚未确认',value['message'])
         self.assertNotIn('继续保留',value['message'])
 
+    def test_smart_group_sensitivity_and_scope_validation(self):
+        base = deepcopy(self.saved)
+        base['subs'].append({'name': 'Backup', 'url': 'https://example.com/backup'})
+        base['node-groups'] = [{
+            'name': 'SmartHK', 'smart': True, 'subs': ['all'],
+            'smart_sensitivity': 'lazy', 'smart_scope': 'single_sub',
+            'smart_sub': 'Original', 'smart_fallback_other': False,
+        }]
+        raw = editor.validate_ppsub(base)
+        self.assertIn(b'"smart_scope":"single_sub"', raw)
+
+        per_sub = deepcopy(base)
+        per_sub['node-groups'][0].update(smart_scope='per_sub', smart_sensitivity='active')
+        per_sub['node-groups'][0].pop('smart_sub', None)
+        editor.validate_ppsub(per_sub)
+
+        for field, value, code in [
+            ('smart_sensitivity', 'turbo', 'INVALID_SMART_SENSITIVITY'),
+            ('smart_scope', 'airport', 'INVALID_SMART_SCOPE'),
+            ('smart_sub', 'MissingSub', 'INVALID_SMART_SUB'),
+            ('smart_sub', '', 'INVALID_SMART_SUB'),
+            ('smart_fallback_other', 'yes', 'INVALID_SMART_FALLBACK'),
+        ]:
+            bad = deepcopy(base)
+            bad['node-groups'][0][field] = value
+            with self.assertRaisesRegex(ManagementError, code) as ctx:
+                editor.validate_ppsub(bad)
+            self.assertEqual(ctx.exception.issue['field'], field)
+
 if __name__=='__main__':unittest.main()

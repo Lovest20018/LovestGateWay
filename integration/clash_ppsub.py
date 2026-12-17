@@ -486,7 +486,9 @@ def feature_options(config):
               for key in ('global_monitor', 'restart_cron', 'shadowsocks_in')}
     for key, value in list(result.items()):
         if not value.get('enable'): result[key] = {'enable': False}
-    result['node-groups'] = [{key: row[key] for key in ('name', 'smart', 'speedtest_url', 'use_pre_proxy', 'pre_proxy_group') if key in row}
+    result['node-groups'] = [{key: row[key] for key in ('name', 'smart', 'speedtest_url',
+                              'smart_sensitivity', 'smart_scope', 'smart_sub', 'smart_fallback_other',
+                              'use_pre_proxy', 'pre_proxy_group') if key in row}
                              for row in config.get('node-groups', []) if row.get('smart') or row.get('use_pre_proxy')]
     names = {row.get('name') for row in config.get('node-groups', [])} | {'DIRECT'}
     for row in result['node-groups']:

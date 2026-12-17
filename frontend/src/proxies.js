@@ -2,7 +2,7 @@ import {modeControl} from './mode-control.js';
 import {confirmAction} from './dialog.js';
 import {icon} from './icons.js';
 import {formatBytes} from './format.js';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testTarget,groupTestPlan,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
 
 const make=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -223,8 +223,8 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   async function testGroup(group){
     if(testing||busy||paused||disposed)return;
     try{
-      const target=data.proxies[group],filter=filterFor(group),url=testUrl(data,group,prefs,filter.url),names=members(data,group,filter,{...prefs,hideInfoNodes:false}).filter(name=>!rejected(name));
-      if(!names.length){message('当前筛选下没有可测速节点。');return;}
+      const target=data.proxies[group],filter=filterFor(group),names=members(data,group,filter,{...prefs,hideInfoNodes:false}).filter(name=>!rejected(name)),plans=groupTestPlan(data,group,names,prefs,filter.url);
+      if(!plans.length){message('当前筛选下没有可测速节点。');return;}
       if(automatic(target)&&target.fixed){
         let unlocked=false;
         await perform('解除锁定',async()=>{
@@ -234,7 +234,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
         });
         if(!unlocked)return;
       }
-      await runTests(names.map(name=>({name,url})),'组测速');
+      await runTests(plans,'组测速');
     }catch(error){message('组测速未完成：'+error.message);}
   }
   function externalProviders(){return Object.keys(data.providers).filter(name=>name!=='default'&&data.providers[name].vehicleType!=='Compatible');}
@@ -297,7 +297,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   function cardFor(view,name){
     const row=make('article',undefined,'proxy-node');row.dataset.node=name;const choice=button('',event=>{if(!event.defaultPrevented)select(view.name,name);});choice.className='proxy-node-choice';choice.dataset.action='select';choice.setAttribute('aria-label','选择 '+name);
     const display=make('span',undefined,'proxy-node-name'),latency=make('span',undefined,'proxy-latency'),badges=make('span',undefined,'proxy-node-tags');choice.append(display,latency);
-    const footer=make('div',undefined,'proxy-node-footer'),details=button('详情',()=>openDetails(name,view.name)),test=button('测速',()=>runTests(()=>[{name,url:testUrl(data,view.name,prefs,filterFor(view.name).url)}])),lock=button('锁定',()=>fixed(view.name,name));for(const [control,text,graphic]of [[details,'详情','activity'],[test,'测速','gauge']]){control.setAttribute('aria-label',text);control.title=text;control.classList.add('proxy-node-action');control.replaceChildren(icon(graphic),make('span',text));}
+    const footer=make('div',undefined,'proxy-node-footer'),details=button('详情',()=>openDetails(name,view.name)),test=button('测速',()=>runTests(()=>{const target=testTarget(data,name,view.name,prefs,filterFor(view.name).url);return target?[target]:[];})),lock=button('锁定',()=>fixed(view.name,name));for(const [control,text,graphic]of [[details,'详情','activity'],[test,'测速','gauge']]){control.setAttribute('aria-label',text);control.title=text;control.classList.add('proxy-node-action');control.replaceChildren(icon(graphic),make('span',text));}
     test.dataset.action='node-test';lock.dataset.action='lock';footer.append(badges,details,test,lock);
     const curve=make('div',undefined,'proxy-sparkline');curve.setAttribute('aria-hidden','true');row.append(curve,choice,footer);
     let press=null,suppress=false;const clear=()=>{clearTimeout(press);press=null;};choice.addEventListener('pointerdown',event=>{if(event.button!==0||!lockable(data.proxies[view.name])||busy||paused)return;suppress=false;press=setTimeout(()=>{suppress=true;openLock(view.name,name,choice);},650);});
@@ -324,9 +324,9 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     const matches=members(data,name,activeFilter,prefs,labelFor),visible=matches.slice(0,view.limit),keep=new Set(visible);view.more.hidden=matches.length<=visible.length;setText(view.more,'显示更多（剩余 '+Math.max(0,matches.length-visible.length)+' 个）');
     for(const [key,card]of view.cards)if(!keep.has(key)){card.clear();card.row.remove();view.cards.delete(key);}
     for(const [index,key]of visible.entries()){let card=view.cards.get(key);if(!card){card=cardFor(view,key);view.cards.set(key,card);}const child=data.proxies[key],resolved=view.policy&&isGroup(child)?resolvedNode(data,key,name):null;
-      const latency=resolved?resolved.latency:delay(data,key,name),online=resolved?.leaf?state(data,resolved.leaf,resolved.chain.at(-2)??key):state(data,key,name),score=node.scores?.[key]?.score;
+      const latency=delay(data,key,name),online=state(data,key,name),score=node.scores?.[key]?.score,gated=node.scores?.[key]?.gated===true;
       const history=node.smart?node.scores?.[key]?.samples:child?.hist||child?.history?.map(item=>item.delay),samples=Array.isArray(history)?history.slice(-8):[];
-      const signature=JSON.stringify([Boolean(child),child?.type,child?.smart,child?.failover===true,child?.udp,latency,online,resolved?.leaf,view.policy,score,node.type,node.smart,node.failover===true,node.now===key,node.fixed===key,prefs.optimize,prefs.showUdp,prefs.curve,samples,busy,paused]);
+      const signature=JSON.stringify([Boolean(child),child?.type,child?.smart,child?.failover===true,child?.udp,latency,online,resolved?.leaf,view.policy,score,gated,node.type,node.smart,node.failover===true,node.now===key,node.fixed===key,prefs.optimize,prefs.showUdp,prefs.curve,samples,busy,paused]);
       if(card.signature!==signature){const info=labelFor(key,prefs.optimize);
       card.display.textContent=view.policy?key:[info.flag,info.display].filter(Boolean).join(' ');card.display.title=key;
       if(resolved?.leaf){const leaf=labelFor(resolved.leaf,prefs.optimize);card.display.append(make('small',[leaf.flag,leaf.display].filter(Boolean).join(' '),'proxy-landing'));}
@@ -336,7 +336,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       // Automatic groups keep the long-press target available without a selection mutation.
       if(lockable(node))card.choice.disabled=busy||paused;card.choice.setAttribute('aria-label',(lockable(node)?'自动节点 ':'选择 ')+key);
       card.choice.dataset.unavailable=String(!child||node.type!=='Selector'&&!lockable(node));
-      card.badges.textContent=[typeLabel(child),info.tag,info.dns?'@'+info.dns:'',prefs.showUdp&&child?.udp?'UDP':'',typeof score==='number'?'打分 '+score:''].filter(Boolean).join(' · ');
+      card.badges.textContent=[typeLabel(child),info.tag,info.dns?'@'+info.dns:'',prefs.showUdp&&child?.udp?'UDP':'',typeof score==='number'?'打分 '+score:'',gated?'门控':''].filter(Boolean).join(' · ');
       card.lock.hidden=!lockable(node);card.lock.textContent=node.fixed===key?'解锁':'锁定';card.lock.setAttribute('aria-pressed',String(node.fixed===key));card.test.hidden=rejected(key);
       card.curve.hidden=prefs.curve>=100||samples.length<2;
       if(!card.curve.hidden){const valid=samples.filter(value=>typeof value==='number'&&Number.isFinite(value)&&value>0),max=Math.max(1,...valid);if(!card.line){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');card.line=document.createElementNS(svg.namespaceURI,'polyline');svg.setAttribute('viewBox','0 0 100 40');svg.setAttribute('preserveAspectRatio','none');svg.append(card.line);card.curve.append(svg);}const points=samples.map((value,index)=>index/(samples.length-1)*100+','+(typeof value==='number'&&value>0?4+(1-value/max)*32:39)).join(' ');if(card.line.getAttribute('points')!==points)card.line.setAttribute('points',points);card.curve.style.opacity=String((100-prefs.curve)/100);}
@@ -411,8 +411,18 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       const stats=Array.isArray(traffic?.value?.nodes)?traffic.value.nodes.find(item=>item.node===name):null;if(stats)rows.push(['节点流量（分布累计）',formatBytes(stats.up)+' ↑ / '+formatBytes(stats.down)+' ↓ / '+formatBytes(stats.total)]);
       const list=make('dl');for(const [key,value]of rows)list.append(make('dt',key),make('dd',value));
       const history=Array.isArray(node.history)?node.history.slice(-8).map(item=>item.delay):data.proxies[name]?.hist||[],historyNode=make('p','延迟历史：'+(history.length?history.map(value=>value>0?value+' ms':'超时').join(' → '):'暂无测速历史'));
-      const scores=data.proxies[group]?.scores?.[name],scoreNode=make('p',scores?'智能测速打分：'+(scores.score??'—')+'；最近样本：'+(scores.samples||[]).map(value=>value===null?'失败':value+' ms').join(' → '):'');
-      const custom=make('input');custom.type='url';custom.value=testUrl(data,group,prefs,filterFor(group).url);custom.setAttribute('aria-label','节点详情测速 URL');const test=button('测速',async()=>{const completed=await runTests(()=>[{name,url:testUrl(data,'',{...prefs,testUrl:custom.value})}]);if(completed&&dialog.open&&detailName===name)openDetails(name,detailGroup);});test.dataset.action='detail-test';test.hidden=rejected(name);
+      const scores=data.proxies[group]?.scores?.[name];
+      const smartMetrics=scores&&scores.tests>0?[
+        typeof scores.stability==='number'?'7日稳定度 '+scores.stability:null,
+        typeof scores.availability==='number'?'可用率 '+(Math.round(scores.availability*1000)/10)+'%':null,
+        typeof scores.median==='number'&&scores.median>0?'中位 '+scores.median+' ms':null,
+        typeof scores.swing==='number'?'波动 '+scores.swing+' ms':null,
+        typeof scores.spikeRate==='number'?'毛刺 '+(Math.round(scores.spikeRate*1000)/10)+'%':null,
+        scores.tests+' 次',
+        scores.gated?'当前门控':null,
+      ].filter(Boolean).join(' · '):'';
+      const scoreNode=make('p',scores?'智能测速打分：'+(scores.score??'—')+(smartMetrics?'（'+smartMetrics+'）':'')+'；最近样本：'+(scores.samples||[]).map(value=>value===null?'失败':value+' ms').join(' → '):'');
+      const custom=make('input');custom.type='url';custom.value=testUrl(data,group,prefs,filterFor(group).url);custom.setAttribute('aria-label','节点详情测速 URL');const test=button('测速',async()=>{const completed=await runTests(()=>{const target=testTarget(data,name,'',{...prefs,testUrl:custom.value},custom.value);return target?[target]:[];});if(completed&&dialog.open&&detailName===name)openDetails(name,detailGroup);});test.dataset.action='detail-test';test.hidden=rejected(name);
       const hide=button('隐藏此节点',()=>{addHiddenRule('hiddenNames',name);dialog.close();settingsButton.focus();});hide.hidden=isGroup(data.proxies[name]);
       dialogBody.replaceChildren(list,historyNode,scoreNode,label('测速 URL',custom),test,hide);actionState();
     }catch(error){if(!disposed&&current===detailsVersion)dialogBody.replaceChildren(make('p',error.message));}

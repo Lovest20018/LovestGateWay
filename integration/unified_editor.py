@@ -18,6 +18,7 @@ EDITOR_VALIDATION_CODES = {
     'UNKNOWN_PROXY_PROVIDER', 'INVALID_TEST_INTERVAL', 'CLASH_YAML_EDITING_UNSUPPORTED',
     'INVALID_URL', 'INVALID_PRE_PROXY', 'PPSUB_TOO_LARGE',
     'INVALID_RESTART_HOUR', 'INVALID_SS_CONFIG', 'RESERVED_PROVIDER_NAME',
+    'INVALID_SMART_SENSITIVITY', 'INVALID_SMART_SCOPE', 'INVALID_SMART_SUB', 'INVALID_SMART_FALLBACK',
 }
 
 
@@ -66,7 +67,7 @@ def validate_ppsub(value):
     subscriptions = check_ppsub_rows(value, 'subs', 500)
     if not subscriptions:
         raise ManagementError('INVALID_PPSUB')
-    check_ppsub_names(subscriptions, 'subs')
+    sub_names = check_ppsub_names(subscriptions, 'subs')
     from manage_subscription_schedule import validate_plan
     for index, row in enumerate(subscriptions):
         try:
@@ -86,6 +87,27 @@ def validate_ppsub(value):
                 raise EditorIssue('INVALID_EDITOR_LIST', 'node-groups', index, field) from None
         if row.get('speedtest_url') not in (None, ''):
             check_ppsub_url(row, 'node-groups', index, 'speedtest_url')
+        if row.get('smart'):
+            sensitivity = row.get('smart_sensitivity')
+            if sensitivity not in (None, '') and (
+                not isinstance(sensitivity, str) or sensitivity not in {'lazy', 'balanced', 'active'}
+            ):
+                raise EditorIssue('INVALID_SMART_SENSITIVITY', 'node-groups', index, 'smart_sensitivity')
+            scope = row.get('smart_scope')
+            if scope not in (None, '') and (
+                not isinstance(scope, str) or scope not in {'global', 'per_sub', 'single_sub'}
+            ):
+                raise EditorIssue('INVALID_SMART_SCOPE', 'node-groups', index, 'smart_scope')
+            smart_sub = row.get('smart_sub')
+            if smart_sub not in (None, '') and (
+                not isinstance(smart_sub, str) or len(smart_sub) > 256 or any(c in smart_sub for c in '\r\n')
+            ):
+                raise EditorIssue('INVALID_SMART_SUB', 'node-groups', index, 'smart_sub')
+            if scope == 'single_sub' and (not isinstance(smart_sub, str) or smart_sub not in sub_names):
+                raise EditorIssue('INVALID_SMART_SUB', 'node-groups', index, 'smart_sub')
+            fallback_other = row.get('smart_fallback_other')
+            if fallback_other is not None and type(fallback_other) is not bool:
+                raise EditorIssue('INVALID_SMART_FALLBACK', 'node-groups', index, 'smart_fallback_other')
         if row.get('failover'):
             if row.get('monitor_url') not in (None, ''):
                 check_ppsub_url(row, 'node-groups', index, 'monitor_url')

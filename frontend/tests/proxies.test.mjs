@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,members,delay,state,nodeLabel,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,members,delay,state,nodeLabel,testTarget,groupTestPlan,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
 
 const raw={mode:'rule',testUrl:'https://example.test/default',subs:[],proxies:{
   GLOBAL:{type:'Selector',all:['Auto','Main','A','DIRECT','REJECT'],now:'Main'},
@@ -126,4 +126,38 @@ test('custom hiding sanitizes persisted preferences and ignores blank and malfor
   assert.deepEqual(preferences({hiddenNames:{A:true},hiddenKeywords:'a'}).hiddenNames,[]);assert.deepEqual(preferences({hiddenKeywords:'a'}).hiddenKeywords,[]);
   const data=snapshot({proxies:{Main:{all:['Traffic Hint','ＨＫ One','HK Two']}}});
   assert.deepEqual(members(data,'Main',{},preferences({hiddenKeywords:['ｈｋ']})),['Traffic Hint']);
+});
+
+test('policy group tests resolve subgroups to landing leaves, preserve automatic URLs, deduplicate and expose leaf latency',()=>{
+  const data=snapshot({mode:'rule',testUrl:'https://example.test/default',proxies:{
+    Policy:{type:'Selector',all:['Auto','Manual','Nested','Blocked','DIRECT','REJECT'],now:'Auto'},
+    Nested:{type:'Selector',all:['Manual'],now:'Manual'},
+    Auto:{type:'URLTest',all:['LeafAuto'],now:'LeafAuto',testUrl:'https://example.test/auto'},
+    Manual:{type:'Selector',all:['LeafManual'],now:'LeafManual'},
+    Blocked:{type:'Selector',all:['REJECT'],now:'REJECT'},
+    LeafAuto:{type:'Trojan'},
+    LeafManual:{type:'Vless'},
+    DIRECT:{type:'Direct'},
+    REJECT:{type:'Reject'},
+  }});
+  const prefs=preferences({});
+  assert.deepEqual(groupTestPlan(data,'Policy',data.proxies.Policy.all,prefs),[
+    {name:'LeafAuto',url:'https://example.test/auto'},
+    {name:'LeafManual',url:'https://example.test/default'},
+    {name:'DIRECT',url:'https://example.test/default'},
+  ]);
+  assert.equal(testTarget(data,'Blocked','Policy',prefs),null);
+  assert.deepEqual(testTarget(data,'Auto','Policy',prefs,'https://custom.test/probe'),{name:'LeafAuto',url:'https://custom.test/probe'});
+
+  // Simulate runTests writing latency back onto landing leaves
+  data.proxies.LeafAuto.delay=48;data.proxies.LeafAuto.alive=true;data.proxies.LeafAuto.extra={'https://example.test/auto':48};
+  data.proxies.LeafManual.delay=95;data.proxies.LeafManual.alive=true;data.proxies.LeafManual.extra={'https://example.test/default':95};
+  data.proxies.DIRECT.delay=2;data.proxies.DIRECT.alive=true;
+
+  assert.equal(delay(data,'Auto','Policy'),48);
+  assert.equal(delay(data,'Manual','Policy'),95);
+  assert.equal(delay(data,'Nested','Policy'),95);
+  assert.equal(state(data,'Auto','Policy'),'online');
+  assert.equal(state(data,'Nested','Policy'),'online');
+  assert.deepEqual(members(data,'Policy',{sort:'latAsc'},prefs),['DIRECT','Auto','Manual','Nested','Blocked','REJECT']);
 });

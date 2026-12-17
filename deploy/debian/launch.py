@@ -40,6 +40,7 @@ def main():
         sys.exit('Set a dashboard password of at least 8 characters.')
     os.environ.setdefault('PPGW_SUB_CACHE_DIR', '/var/lib/paopaogw/subscriptions')
     os.environ.setdefault('SNIFFBOX_CLIENT_REMARKS', '/var/lib/paopaogw/client-remarks.json')
+    os.environ.setdefault('SNIFFBOX_SMART_HISTORY', '/var/lib/paopaogw/smart-history.json')
     os.environ['cloudflared_token'] = ''
     os.environ.setdefault('TZ', 'Asia/Shanghai')
     os.umask(0o077)

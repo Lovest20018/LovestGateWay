@@ -29,6 +29,7 @@ pub mod reload;
 pub mod resolver;
 pub mod runtime;
 pub mod smart_fixed;
+pub mod smart_history;
 pub mod smart_speed;
 pub mod steering;
 pub mod sysinfo;
@@ -497,6 +498,7 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
     let smart_stats = Arc::new(smart_speed::SmartStats::default());
 
     let smart_fixed = smart_fixed::SmartFixed::load(smart_fixed::state_path());
+    let smart_history = smart_history::SmartHistory::load(smart_history::state_path());
     start_housekeeping(&shared, shutdown_rx.clone());
 
     if cfg.outbound.mode.via_clash() {
@@ -512,6 +514,7 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             cfg.web.clash_sock.clone(),
             Arc::clone(&smart_stats),
             Arc::clone(&smart_fixed),
+            Arc::clone(&smart_history),
             shutdown_rx.clone(),
         );
     } else {
