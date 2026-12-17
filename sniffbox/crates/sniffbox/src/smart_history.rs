@@ -767,7 +767,7 @@ impl SmartHistory {
                     .iter()
                     .map(|(k, v)| (k.clone(), v.newest_sec()))
                     .collect();
-                order.sort_by_key(|&(_, ts)| ts);
+                order.sort_by_key(|item| item.1);
                 let drop_n = g.entries.len() - MAX_ENTRIES;
                 for (k, _) in order.into_iter().take(drop_n) {
                     g.entries.remove(&k);
@@ -1063,7 +1063,7 @@ mod tests {
     fn persistence_roundtrips_and_degrades_on_corrupt_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("smart-history.json");
-        let t0 = HISTORY_EPOCH + 10 * HOUR_SPAN;
+        let t0 = now_unix_secs() - 600;
         let h = SmartHistory::load(path.clone());
         // Override grace_until for deterministic test
         h.lock().grace_until = 0;

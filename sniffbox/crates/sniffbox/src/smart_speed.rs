@@ -146,6 +146,7 @@ impl SmartStats {
         self.lock().get(group).cloned()
     }
 
+    #[cfg(test)]
     fn publish(&self, group: &str, hist: &HashMap<String, NodeHist>) {
         self.publish_with(group, hist, &HashMap::new(), &HashSet::new());
     }
@@ -169,6 +170,7 @@ impl SmartStats {
         self.lock().insert(group.to_string(), Value::Object(obj));
     }
 
+    #[cfg(test)]
     fn publish_node(&self, group: &str, name: &str, h: &NodeHist) {
         self.publish_node_with(group, name, h, None, false);
     }
@@ -401,6 +403,16 @@ impl GroupState {
             .get(node)
             .map(|h| h.samples.iter().copied().collect())
             .unwrap_or_default()
+    }
+
+    fn gate_healthy(&self, node: &str, use_long: bool) -> bool {
+        if use_long
+            && let Some(s) = self.long_stats.get(node)
+            && s.tests > 0
+        {
+            return s.availability >= 0.9;
+        }
+        self.hist.get(node).is_some_and(|h| !h.has_failures())
     }
 }
 
@@ -869,22 +881,41 @@ fn evaluate_pool(
     let mut global_limit = u32::MAX;
     let mut sub_limits: HashMap<&str, u32> = HashMap::new();
     if per_sub {
-        let mut by_sub: HashMap<&str, Vec<u32>> = HashMap::new();
+        let mut by_sub_healthy: HashMap<&str, Vec<u32>> = HashMap::new();
+        let mut by_sub_all: HashMap<&str, Vec<u32>> = HashMap::new();
         for m in &alive {
             if let Some(d) = st.latest_delay(&m.name) {
                 let key = subscription_of(&m.name, known_subs).unwrap_or("");
-                by_sub.entry(key).or_default().push(d);
+                by_sub_all.entry(key).or_default().push(d);
+                if st.gate_healthy(&m.name, use_long) {
+                    by_sub_healthy.entry(key).or_default().push(d);
+                }
             }
         }
-        for (sub, delays) in by_sub {
-            sub_limits.insert(sub, smart_gate_limit(&delays, level));
+        for (sub, all_delays) in by_sub_all {
+            let delays = by_sub_healthy
+                .get(sub)
+                .filter(|v| !v.is_empty())
+                .map(Vec::as_slice)
+                .unwrap_or(&all_delays);
+            sub_limits.insert(sub, smart_gate_limit(delays, level));
         }
     } else {
-        let delays: Vec<u32> = alive
+        let healthy_delays: Vec<u32> = alive
+            .iter()
+            .filter(|m| st.gate_healthy(&m.name, use_long))
+            .filter_map(|m| st.latest_delay(&m.name))
+            .collect();
+        let all_delays: Vec<u32> = alive
             .iter()
             .filter_map(|m| st.latest_delay(&m.name))
             .collect();
-        global_limit = smart_gate_limit(&delays, level);
+        let delays = if !healthy_delays.is_empty() {
+            &healthy_delays
+        } else {
+            &all_delays
+        };
+        global_limit = smart_gate_limit(delays, level);
     }
 
     let mut gated = HashSet::new();
@@ -2898,6 +2929,25 @@ mod tests {
         let d = pick_best_member(&members, &cfg, &[], &st, "A", false);
         assert!(!d.switched, "105 vs 100 is within 1.15x tolerance");
         assert_eq!(d.selected, "A");
+    }
+
+    #[test]
+    fn lossy_recovering_node_does_not_poison_p25_gate_baseline() {
+        let members = vec![member("Stable"), member("Lossy")];
+        let mut st = GroupState::default();
+        for _ in 0..4 {
+            st.push("Stable", Some(150));
+        }
+        for d in [Some(5), None, None, Some(5), Some(5)] {
+            st.push("Lossy", d);
+        }
+        let cfg = SmartGroup::new("G", "http://t/");
+        let d = pick_best_member(&members, &cfg, &[], &st, "Stable", false);
+        assert!(
+            !d.switched && d.selected == "Stable",
+            "a 40%-loss recovering node must not gate out a healthy current node"
+        );
+        assert!(!d.gated.contains("Stable"));
     }
 
     #[tokio::test]

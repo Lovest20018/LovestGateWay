@@ -292,6 +292,7 @@ async function main() {
     await proxyUser.fill('reload-draft');
     const proxyReload=page.waitForResponse(response=>new URL(response.url()).pathname==='/sniffbox/settings/config');
     await page.locator('#reload').click();await page.getByRole('dialog',{name:'刷新配置'}).getByRole('button',{name:'放弃并刷新'}).click();await proxyReload;
+    await page.waitForFunction(()=>!document.querySelector('#reload')?.disabled&&document.querySelector('#setting-proxy-username')?.value==='fixture-user');
     assert.equal(await proxyUser.inputValue(),'fixture-user');assert.equal(await proxyPassword.inputValue(),'');
     await proxyToggle.uncheck();
     await page.getByRole('button',{name:'清除已保存的代理账号',exact:true}).click();
