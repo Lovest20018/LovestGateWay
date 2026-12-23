@@ -37,26 +37,26 @@
   - 底层转发核心与初始框架源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)（GPL-3.0），保留上游版权声明与许可协议。[历史差异记录](docs/project-differences-and-web-settings.md)
   - 智能测速的 7 天位压缩小时历史、12 小时半衰期稳定度评分、贝叶斯小样本收缩、10 秒全败断网聚簇过滤与 P25 非对称滞回门控思路借鉴自 [Bettbox](https://github.com/appshubcc/Bettbox)（GPL-3.0），在 LovestGateWay 中以 Rust 独立实现并扩展了多订阅分范围判定与单订阅主力兜底。
 
-## v0.2.19
+## v0.2.20
 
-- 侧栏与 LovestDNS 采用相同的分组方式。连接、流量和区域检测集中在「观测与检测」，实时日志和操作记录移至「诊断与维护」。
-- 概览显示网关健康状态和告警，点击提示即可前往核对配置或处理待恢复任务。
-- 系统设置支持跨分栏搜索。订阅编辑器的工具栏随滚动保持可见，侧栏提示哪些草稿待保存。
+- 活动连接和流量汇总表格适应窄屏，横向滚动时仍可关闭连接或展开详情。
+- 代理页的手风琴设置覆盖策略组和原始顺序视图。延迟曲线可按百分比调节，UDP 标记独立显示。
+- 页面设置同步一键隐藏状态，实时校验测速地址，支持将各组排序恢复为跟随页面。
 
-升级后请刷新管理页面。 [v0.2.19 发布说明](docs/releases/0.2.19.md)
+升级后请刷新管理页面。已有的延迟曲线偏好会自动沿用，无需重新设置。 [v0.2.20 发布说明](docs/releases/0.2.20.md)
 
 ## 界面预览
 
-以下为 v0.2.19 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
+以下为 v0.2.20 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
 
-![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/overview.png)
+![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@18ba711b519aed05c3ba88ac6e336dc3ea6b9669/docs/images/overview.png)
 
 <details>
 <summary>查看代理页面与暗色手机界面</summary>
 
-![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/proxies.png)
+![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@18ba711b519aed05c3ba88ac6e336dc3ea6b9669/docs/images/proxies.png)
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@18ba711b519aed05c3ba88ac6e336dc3ea6b9669/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
 
 </details>
 
