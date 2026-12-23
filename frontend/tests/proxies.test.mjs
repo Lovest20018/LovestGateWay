@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,members,delay,state,nodeLabel,testTarget,groupTestPlan,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,curveSamples,members,delay,state,nodeLabel,testTarget,groupTestPlan,testPlan,testPath,testUrl,segment,usage,informationNode,automatic,lockable} from '../src/proxy-model.js';
 
 const raw={mode:'rule',testUrl:'https://example.test/default',subs:[],proxies:{
   GLOBAL:{type:'Selector',all:['Auto','Main','A','DIRECT','REJECT'],now:'Main'},
@@ -160,4 +160,19 @@ test('policy group tests resolve subgroups to landing leaves, preserve automatic
   assert.equal(state(data,'Auto','Policy'),'online');
   assert.equal(state(data,'Nested','Policy'),'online');
   assert.deepEqual(members(data,'Policy',{sort:'latAsc'},prefs),['DIRECT','Auto','Manual','Nested','Blocked','REJECT']);
+});
+
+test('curves prefer smart samples, then compact and detailed history, then the landing node',()=>{
+  const data=snapshot(raw),{Main,Auto,A}=data.proxies;
+  Main.smart=true;Main.scores={Auto:{samples:[18,20]}};
+  Auto.hist=[15,17];Auto.history=[{delay:12},{delay:13}];
+  Auto.smart=true;Auto.now='A';Auto.scores.A.samples=[40,null,30];
+  A.hist=[1,2,3,4,5,6,7,8,9];
+  const samples=()=>curveSamples(data,Main,'Auto',resolvedNode(data,'Auto','Main'));
+  assert.deepEqual(samples(),[18,20]);
+  Main.scores.Auto.samples=[18];assert.deepEqual(samples(),[15,17]);
+  Auto.hist=[];assert.deepEqual(samples(),[12,13]);
+  Auto.history=[];assert.deepEqual(samples(),[40,null,30]);
+  Auto.smart=false;assert.deepEqual(samples(),[2,3,4,5,6,7,8,9]);
+  Auto.now='Auto';assert.deepEqual(samples(),[]);
 });

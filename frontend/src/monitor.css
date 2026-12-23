@@ -48,20 +48,38 @@
 .monitor-inline-stat strong{font-size:var(--ui-text-body);font-weight:600;color:var(--text);overflow-wrap:anywhere}
 
 /* Tables and paging. */
-.monitor-table-wrap{overflow:auto;max-width:100%;border:1px solid var(--edge);border-radius:10px}
+.monitor-table-wrap{overflow:auto;max-width:100%;max-height:clamp(360px,68vh,760px);max-height:clamp(360px,68dvh,760px);container-type:inline-size;border:1px solid var(--edge);border-radius:10px}
 .monitor-table-wrap table{width:100%;border-collapse:collapse;font-size:var(--ui-text-control);text-align:left;white-space:nowrap}
-.monitor-table-wrap th,.monitor-table-wrap td{padding:10px 12px;border-bottom:1px solid var(--edge);max-width:420px;overflow:hidden;text-overflow:ellipsis}
+.monitor-table-wrap th,.monitor-table-wrap td{padding:10px;border-bottom:1px solid var(--edge);max-width:420px;overflow:hidden;text-overflow:ellipsis}
 .monitor-table-wrap th{background:var(--panel);font-weight:600}
 .monitor-table-wrap tbody tr:last-child td{border-bottom:0}
 .monitor-table-wrap tbody tr:hover{background:var(--row-hover)}
 .monitor-table-wrap .num{text-align:right;font-variant-numeric:tabular-nums}
-.monitor-sort,.monitor-cell-button{border:0;background:transparent;color:inherit;padding:0;font:inherit;cursor:pointer;max-width:400px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.monitor-sort,.monitor-cell-button{border:0;background:transparent;color:inherit;padding:0;font:inherit;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
+.monitor-cell-button{display:inline-block}
 .monitor-sort::after{content:' ↕';color:var(--text-3)}
 .monitor-table-wrap th[aria-sort=ascending] .monitor-sort::after{content:' ↑'}
 .monitor-table-wrap th[aria-sort=descending] .monitor-sort::after{content:' ↓'}
-.monitor-filter-row th{padding:6px 8px 10px;background:var(--panel)}
+.monitor-filter-row th{position:static;padding:6px 8px 10px;background:var(--panel)}
 .monitor-filter-row input{width:100%;min-width:96px;max-width:180px;padding:5px 8px;font-size:var(--ui-text-control)}
 .monitor-filter-row[hidden]{display:none}
+.monitor-table-wrap :is(th,td)[data-column=host]{max-width:clamp(136px,calc(31cqi - 116px),350px)}
+.monitor-table-wrap :is(th,td)[data-column=chains]{max-width:clamp(140px,calc(33cqi - 123px),370px)}
+.monitor-table-wrap :is(th,td)[data-column=rule]{max-width:clamp(92px,calc(16cqi - 58px),185px)}
+.monitor-table-wrap :is(th,td)[data-column=source]{max-width:clamp(126px,calc(20cqi - 73px),210px)}
+.monitor-table-wrap :is(th,td)[data-column=domain]{max-width:clamp(160px,24cqi,360px)}
+.monitor-table-wrap :is(th,td)[data-column=client]{max-width:clamp(120px,16cqi,210px)}
+.monitor-table-wrap :is(th,td)[data-column=inbound]{max-width:clamp(90px,10cqi,150px)}
+.monitor-table-wrap td[data-column=host] .monitor-cell-button{max-width:clamp(116px,calc(31cqi - 136px),330px)}
+.monitor-table-wrap td[data-column=chains] .monitor-cell-button{max-width:clamp(120px,calc(33cqi - 143px),350px)}
+.monitor-table-wrap td[data-column=rule] .monitor-cell-button{max-width:clamp(72px,calc(16cqi - 78px),165px)}
+.monitor-table-wrap td[data-column=source] .monitor-cell-contents,.monitor-table-wrap td[data-column=source] .monitor-source-endpoint{max-width:clamp(106px,calc(20cqi - 93px),190px)}
+.monitor-table-wrap td[data-column=inbound] .monitor-cell-button{max-width:clamp(70px,calc(10cqi - 20px),130px)}
+.monitor-table-wrap :is(th,td):is([data-column=actions],[data-column=details]){position:sticky;right:0;text-align:center;background:var(--panel);box-shadow:-1px 0 0 var(--edge)}
+.monitor-table-wrap thead th:is([data-column=actions],[data-column=details]){z-index:4;background:var(--panel-solid)}
+.monitor-table-wrap tbody td:is([data-column=actions],[data-column=details]){z-index:1}
+.monitor-table-wrap tbody tr:hover td:is([data-column=actions],[data-column=details]){background:var(--row-hover)}
+.monitor-table-wrap .monitor-expanded td{max-width:none;white-space:normal}
 .monitor-empty{text-align:center;color:var(--text-2)}
 .monitor-pager{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:8px;padding-top:12px;font-size:var(--ui-text-control);color:var(--text-2)}
 .monitor-pager select{padding:4px 8px}

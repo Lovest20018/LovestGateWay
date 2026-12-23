@@ -3,7 +3,7 @@ import {confirmAction,showDialog} from './dialog.js';
 import {icon} from './icons.js';
 import {formatBytes} from './format.js';
 import {createProgressTask,showToast} from './feedback.js';
-import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testTarget,groupTestPlan,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
+import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,curveSamples,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testTarget,groupTestPlan,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
 
 const make=(tag,text,className)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(className)node.className=className;return node;};
 const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
@@ -11,7 +11,7 @@ const button=(label,callback)=>{const node=make('button',label,'btn');node.type=
 const label=(text,input)=>{const node=make('label');node.append(make('span',text),input);return node;};
 const typeLabel=node=>node?.smart?'智能测速':node?.type==='Selector'&&node.failover===true?'手动 · 故障转移':({Selector:'手动选择',URLTest:'测速模式',Fallback:'故障转移',LoadBalance:'负载均衡',Relay:'中继',Direct:'直连',Reject:'拒绝',RejectDrop:'丢弃'})[node?.type]||node?.type||'未知';
 const filters=new Map();
-const filterFor=name=>{if(!filters.has(name))filters.set(name,{query:'',region:'',status:'',sort:'',url:''});return filters.get(name);};
+const filterFor=name=>{if(!filters.has(name))filters.set(name,{query:'',region:'',status:'',url:''});return filters.get(name);};
 const time=value=>{const date=new Date(typeof value==='number'?value*1000:value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN'):'—';};
 const latencyText=value=>value===null?'—':value===0?'超时':value+' ms';
 
@@ -50,22 +50,55 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const settingsClose=button('关闭',()=>settingsDialog.close());settingsClose.classList.add('btn-ghost');
   settingsHeader.append(settingsTitle,settingsClose);
   const settingsBody=make('div',undefined,'ui-dialog-body proxy-settings-body');
-  settingsBody.append(make('p','以下显示偏好与默认测速地址适用于全部节点组；组内筛选与测速地址在各组单独设置。','proxy-preferences-hint'));
-  const input=make('input');input.type='url';input.placeholder='留空使用网关默认 test_node_url';input.value=prefs.testUrl;input.addEventListener('input',()=>{prefs.testUrl=input.value;save();updateUrls();});settingsBody.append(label('测速 URL',input));
-  const globalSort=make('select');for(const [value,text]of sorts.filter(([key])=>key!=='scoreAsc')){const option=make('option',text);option.value=value;globalSort.append(option);}globalSort.value=prefs.sort;globalSort.addEventListener('change',()=>{prefs.sort=globalSort.value;save();render();});settingsBody.append(label('组内排序',globalSort));
+  settingsBody.append(make('p','以下显示偏好适用于全部节点组；各组可在筛选栏单独覆盖排序、筛选与手动组测速地址。','proxy-preferences-hint'));
+  const input=make('input');input.type='url';input.placeholder='留空使用网关默认 test_node_url';input.value=prefs.testUrl;
+  const urlNote=make('p',undefined,'proxy-setting-note');urlNote.hidden=true;
+  input.addEventListener('input',()=>{prefs.testUrl=input.value;save();updateUrls();syncSettingsUI();});
+  settingsBody.append(label('测速 URL',input),urlNote);
+  const globalSort=make('select');for(const [value,text]of sorts.filter(([key])=>key!=='scoreAsc')){const option=make('option',text);option.value=value;globalSort.append(option);}globalSort.value=prefs.sort;globalSort.addEventListener('change',()=>{prefs.sort=globalSort.value;save();render();});
+  const sortNote=make('div',undefined,'proxy-setting-note proxy-sort-override');sortNote.hidden=true;
+  const sortNoteText=make('span'),resetSort=button('恢复跟随',()=>{
+    prefs.gsort=Object.create(null);
+    for(const view of views.values())view.order.value='';
+    save();render();showToast('已重置各组单独排序，全部跟随全局排序。',{tone:'success'});
+  });
+  resetSort.classList.add('btn-ghost','proxy-note-action');sortNote.append(sortNoteText,resetSort);
+  settingsBody.append(label('组内排序',globalSort),sortNote);
+  const prefControls=new Map();
   for(const [key,text]of [['optimize','优化节点名标签显示'],['hideUnavail','隐藏不可用代理'],['hideInfoNodes','隐藏疑似订阅说明节点（仅影响展示）'],['autoClose','切换后关闭旧连接'],['showUdp','显示 UDP 标记'],['accordion','单组展开（手风琴）']]){
     const check=make('input');check.type='checkbox';check.setAttribute('role','switch');check.className='ui-switch';check.checked=prefs[key];check.dataset.preference=key;
+    prefControls.set(key,check);
     check.addEventListener('change',()=>{
       prefs[key]=check.checked;
-      if(key==='accordion'&&check.checked){
-        const opened=tiers.nodeGroups.filter(name=>groupOpen(data,name,tiers,prefs));
-        for(const name of opened.slice(1))prefs.gcollapse[name]=true;
-      }
+      if(key==='accordion')applyAccordion();
       save();render();
     });
     settingsBody.append(label(text,check));
   }
-  const curve=make('input');curve.type='range';curve.min='0';curve.max='100';curve.value=String(prefs.curve);curve.addEventListener('input',()=>{prefs.curve=Number(curve.value);save();render();});settingsBody.append(label('延迟曲线背景（100 为关闭）',curve));
+  const curve=make('input');curve.type='range';curve.min='0';curve.max='100';curve.value=String(100-prefs.curve);
+  const curveValue=make('span',undefined,'proxy-setting-value'),curveLabel=make('label',undefined,'proxy-range-field'),curveHead=make('span',undefined,'proxy-setting-row');
+  curveHead.append(make('span','延迟曲线背景'),curveValue);curveLabel.append(curveHead,curve);
+  curve.addEventListener('input',()=>{prefs.curve=100-Number(curve.value);save();render();});
+  settingsBody.append(curveLabel);
+  function syncSettingsUI(){
+    for(const [key,control]of prefControls)control.checked=Boolean(prefs[key]);
+    globalSort.value=prefs.sort;
+    const intensity=Math.max(0,Math.min(100,Math.round(100-prefs.curve)));
+    curve.value=String(intensity);curveValue.textContent=intensity===0?'0%（已关闭）':intensity+'%';
+    const overridden=Object.entries(prefs.gsort).filter(([name,val])=>Boolean(val)&&isGroup(data.proxies[name])).length;
+    sortNote.hidden=!overridden;
+    if(overridden)sortNoteText.textContent='有 '+overridden+' 个组设置了单独排序，将优先于此项。';
+    let urlError='';
+    if(prefs.testUrl.trim()){try{testUrl(data,'',prefs);}catch(error){urlError=error.message;}}
+    input.setAttribute('aria-invalid',String(Boolean(urlError)));
+    if(urlError){urlNote.textContent=urlError;urlNote.dataset.tone='error';urlNote.hidden=false;}
+    else{
+      const fixedAuto=Object.values(data.proxies).filter(node=>isGroup(node)&&automatic(node)&&node.testUrl).length;
+      if(fixedAuto>0){urlNote.textContent='适用于手动选择组与代理集合；当前有 '+fixedAuto+' 个自动/智能测速组固定使用配置自带测速地址。';delete urlNote.dataset.tone;urlNote.hidden=false;}
+      else{urlNote.textContent='';delete urlNote.dataset.tone;urlNote.hidden=true;}
+    }
+  }
+  syncSettingsUI();
   const hiddenSettings=make('section',undefined,'proxy-hidden-settings'),hiddenHeading=make('h2','自定义隐藏'),hiddenHelp=make('p','可按完整节点名或关键词添加；关键词不区分大小写，按普通文字匹配。仅在当前浏览器生效，不修改配置、当前选择或测速范围，节点组仍会显示。');
   const hiddenForm=make('form',undefined,'proxy-hidden-form');hiddenForm.setAttribute('aria-label','添加隐藏规则');
   const hiddenType=make('select');hiddenType.setAttribute('aria-label','匹配方式');for(const [value,text]of [['hiddenKeywords','名称包含关键词'],['hiddenNames','完整名称匹配']]){const option=make('option',text);option.value=value;hiddenType.append(option);}
@@ -78,6 +111,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   settingsDialog.addEventListener('close',()=>settingsButton.setAttribute('aria-expanded','false'));
   function openSettings(){
     if(disposed||settingsDialog.open)return;
+    syncSettingsUI();
     settingsButton.setAttribute('aria-expanded','true');
     showDialog(settingsDialog,settingsButton);
   }
@@ -87,7 +121,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const tabs=make('nav',undefined,'page-tabs proxy-tabs'),tabButtons=new Map();
   tabs.setAttribute('aria-label','节点组视图');
   for(const [key,title] of [['tiered','分层视图'],['policy','策略组'],['nodes','节点组'],['original','原始顺序']]){
-    const tab=button(title,()=>{prefs.viewMode=key;save();render();});tabs.append(tab);tabButtons.set(key,tab);
+    const tab=button(title,()=>{prefs.viewMode=key;applyAccordion();save();render();});tabs.append(tab);tabButtons.set(key,tab);
   }
   const globalSearch=make('input');globalSearch.type='search';globalSearch.placeholder='搜索全部组和节点';globalSearch.setAttribute('aria-label',globalSearch.placeholder);
   globalSearch.addEventListener('input',()=>{searchTerm=globalSearch.value.trim().toLocaleLowerCase();render();});
@@ -215,6 +249,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     data=snapshot(value);tiers=classifyGroups(data);
     const names=new Set(Object.keys(data.proxies));for(const node of Object.values(data.proxies))if(isGroup(node))for(const name of node.all)names.add(name);
     for(const name of labels.keys())if(!names.has(name))labels.delete(name);
+    if(!loaded)applyAccordion();
     loaded=true;render();
   }
   async function perform(description,work){
@@ -452,11 +487,19 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     })();
   }
   function externalProviders(){return Object.keys(data.providers).filter(name=>name!=='default'&&data.providers[name].vehicleType!=='Compatible');}
+  function applyAccordion(opened){
+    if(!prefs.accordion)return;
+    const scopes=tiers.hasTiers&&data.mode!=='global'&&prefs.viewMode!=='original'
+      ?[tiers.policyGroups,tiers.nodeGroups]:[groups(data)];
+    for(const scope of scopes){
+      if(opened!==undefined&&!scope.includes(opened))continue;
+      const keep=opened??scope.find(name=>groupOpen(data,name,tiers,prefs));
+      for(const other of scope)if(other!==keep&&groupOpen(data,other,tiers,prefs))prefs.gcollapse[other]=true;
+    }
+  }
   function rememberOpen(name,open){
     prefs.gcollapse[name]=!open;
-    if(open&&prefs.accordion&&tiers.nodeGroups.includes(name)){
-      for(const other of tiers.nodeGroups)if(other!==name)prefs.gcollapse[other]=true;
-    }
+    if(open)applyAccordion(name);
     save();
   }
   function jumpTo(name){
@@ -476,8 +519,13 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   }
   function renderChain(view,node){
     if(!view.policy){
-      const signature=JSON.stringify([node.now]);
-      if(view.chainSignature!==signature){view.chainSignature=signature;view.now.title=node.now||'';view.now.replaceChildren(node.now?'当前：'+node.now:'');}
+      const signature=JSON.stringify([node.now,prefs.optimize]);
+      if(view.chainSignature!==signature){
+        view.chainSignature=signature;view.now.title=node.now||'';
+        const current=node.now?labelFor(node.now,prefs.optimize):null;
+        const text=current?[current.flag,current.display].filter(Boolean).join(' '):'';
+        view.now.replaceChildren(text?'当前：'+text:'');
+      }
       setGroupLatency(view,delay(data,view.name,view.name));
       return;
     }
@@ -529,7 +577,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     const resultNode=make('span',undefined,'proxy-group-result');resultNode.hidden=true;resultNode.setAttribute('role','status');
     const test=button('组测速',event=>{event.preventDefault();event.stopPropagation();const run=groupRuns.get(name);if(run){run.controller.abort();return;}testGroup(name);});
     test.className='btn btn-ghost proxy-group-test';test.dataset.action='group-test';
-    const filterToggle=button('',event=>{event.preventDefault();event.stopPropagation();view.showTools=!view.showTools;if(view.showTools&&!view.section.open){rememberOpen(name,true);view.expectedOpen=true;view.section.open=true;}renderGroup(view);if(view.showTools)view.tools.querySelector('input[type="search"]')?.focus({preventScroll:true});});
+    const filterToggle=button('',event=>{event.preventDefault();event.stopPropagation();view.showTools=!view.showTools;if(view.showTools&&!view.section.open){rememberOpen(name,true);render();}else renderGroup(view);if(view.showTools)view.tools.querySelector('input[type="search"]')?.focus({preventScroll:true});});
     filterToggle.className='btn btn-ghost btn-icon proxy-group-filter';filterToggle.append(icon('filter'));filterToggle.setAttribute('aria-label','筛选 '+name);filterToggle.title='组内筛选与测速设置';filterToggle.setAttribute('aria-expanded','false');
     const unlock=button('解除锁定',event=>{event.preventDefault();event.stopPropagation();fixed(name,data.proxies[name].fixed);});unlock.className='btn btn-ghost proxy-group-unlock';unlock.dataset.action='unlock';
     actionsWrap.append(resultNode,test,filterToggle,unlock);
@@ -537,16 +585,16 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     const progress=make('span',undefined,'proxy-group-progress');progress.setAttribute('aria-hidden','true');progress.hidden=true;
     const progressFill=make('span',undefined,'proxy-group-progress-fill');progress.append(progressFill);
     head.append(nameNode,kind,count,actionsWrap,meta,progress);
-    const body=make('div',undefined,'proxy-group-body'),tools=make('div',undefined,'proxy-group-tools layout-toolbar'),search=make('input'),advanced=make('details',undefined,'proxy-group-options'),advancedTitle=make('summary','组内筛选与测速设置'),advancedBody=make('div',undefined,'proxy-group-option-fields');advanced.open=filter.advanced??!!(filter.status||filter.region||filter.sort||filter.url);advanced.append(advancedTitle,advancedBody);advanced.addEventListener('toggle',()=>{filter.advanced=advanced.open;});search.type='search';search.placeholder='搜索本组节点';search.value=filter.query;search.setAttribute('aria-label',name+' 搜索节点');
+    const body=make('div',undefined,'proxy-group-body'),tools=make('div',undefined,'proxy-group-tools layout-toolbar'),search=make('input'),advanced=make('details',undefined,'proxy-group-options'),advancedTitle=make('summary','组内筛选与测速设置'),advancedBody=make('div',undefined,'proxy-group-option-fields');advanced.open=filter.advanced??!!(filter.status||filter.region||prefs.gsort[name]||filter.url);advanced.append(advancedTitle,advancedBody);advanced.addEventListener('toggle',()=>{filter.advanced=advanced.open;});search.type='search';search.placeholder='搜索本组节点';search.value=filter.query;search.setAttribute('aria-label',name+' 搜索节点');
     search.addEventListener('input',()=>{filter.query=search.value;renderGroup(view);});tools.append(search);
     const statusSelect=fieldSelect('状态',[['','全部状态'],['online','在线'],['offline','离线'],['unknown','未测速']],filter.status,value=>{filter.status=value;renderGroup(view);});advancedBody.append(statusSelect.node);
     const region=fieldSelect('区域',[['','全部区域']],filter.region,value=>{filter.region=value;renderGroup(view);});advancedBody.append(region.node);
-    const order=fieldSelect('排序',[['','跟随页面'],...sorts],prefs.gsort[name]||filter.sort,value=>{filter.sort=value;prefs.gsort[name]=value;save();renderGroup(view);});advancedBody.append(order.node);
+    const order=fieldSelect('排序',[['','跟随页面'],...sorts],prefs.gsort[name]||'',value=>{prefs.gsort[name]=value;save();syncSettingsUI();renderGroup(view);});advancedBody.append(order.node);
     const url=make('input');url.type='url';url.placeholder='使用页面测速 URL';url.value=filter.url;url.addEventListener('input',()=>filter.url=url.value);url.setAttribute('aria-label',name+' 测速 URL');
     advancedBody.append(label('测速 URL',url));tools.append(advanced);
     const info=make('p',undefined,'proxy-group-info'),grid=make('div',undefined,'proxy-node-grid'),moreButton=button('显示更多',()=>{view.limit+=batchSize;renderGroup(view);});
     body.append(tools,info,grid,moreButton);section.append(head,body);
-    const view={name,section,kind,now,count,latency:groupLatency,body,grid,region:region.control,url,unlock,info,more:moreButton,tools,advanced,test,filterToggle,resultNode,progress,progressFill,limit:batchSize,cards:new Map(),showTools:Boolean(filter.advanced??((filter.status||filter.region||filter.sort||filter.url)?true:false)),resultTimer:null,chainSignature:null};
+    const view={name,section,kind,now,count,latency:groupLatency,body,grid,region:region.control,order:order.control,url,unlock,info,more:moreButton,tools,advanced,test,filterToggle,resultNode,progress,progressFill,limit:batchSize,cards:new Map(),showTools:Boolean(filter.advanced??((filter.status||filter.region||prefs.gsort[name]||filter.url)?true:false)),resultTimer:null,chainSignature:null};
     resultNode.addEventListener('pointerenter',()=>{if(view.resultTimer){clearTimeout(view.resultTimer);view.resultTimer=null;}});
     resultNode.addEventListener('pointerleave',()=>{if(!resultNode.hidden)armGroupResult(view);});
     section.addEventListener('toggle',()=>{
@@ -571,25 +619,27 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     latency.append(latencyTextNode,refresh);
     latency.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();startNodeTest(view,name);});
     top.append(choice,latency);
-    const footer=make('div',undefined,'proxy-node-footer'),badges=make('span',undefined,'proxy-node-tags'),actionWrap=make('div',undefined,'proxy-node-actions');
+    const footer=make('div',undefined,'proxy-node-footer'),badges=make('span',undefined,'proxy-node-tags'),udpBadge=make('span','UDP','proxy-udp-badge'),actionWrap=make('div',undefined,'proxy-node-actions');
+    udpBadge.hidden=true;
     const details=button('',event=>openDetails(name,view.name,event.currentTarget));details.className='btn btn-ghost btn-icon proxy-node-action';details.setAttribute('aria-label','详情');details.title='详情';details.append(icon('activity'));
     const lock=button('',()=>fixed(view.name,name));lock.className='btn btn-ghost btn-icon proxy-node-action proxy-node-lock';lock.dataset.action='lock';lock.setAttribute('aria-label','锁定');lock.title='锁定';lock.append(icon('lock'));
-    actionWrap.append(details,lock);footer.append(badges,actionWrap);
+    actionWrap.append(details,lock);footer.append(badges,udpBadge,actionWrap);
     row.append(curve,top,footer);
     let press=null,suppress=false;const clearPress=()=>{clearTimeout(press);press=null;};const clear=()=>{clearPress();if(card.flashTimer){clearTimeout(card.flashTimer);card.flashTimer=null;}row.classList.remove('is-flash');};choice.addEventListener('pointerdown',event=>{if(event.button!==0||!lockable(data.proxies[view.name])||busy||paused)return;suppress=false;press=setTimeout(()=>{suppress=true;openLock(view.name,name,choice);},650);});
     for(const type of ['pointerup','pointercancel','pointerleave'])choice.addEventListener(type,clearPress);
     choice.addEventListener('click',event=>{if(suppress){event.preventDefault();suppress=false;}},true);
     choice.addEventListener('contextmenu',event=>{if(lockable(data.proxies[view.name])){event.preventDefault();clearPress();openLock(view.name,name,choice);}});
-    const card={row,choice,display,dot,latency,latencyText:latencyTextNode,badges,lock,details,curve,clear,flashTimer:null,signature:null};
+    const card={row,choice,display,dot,latency,latencyText:latencyTextNode,badges,udp:udpBadge,lock,details,curve,clear,flashTimer:null,signature:null};
     return card;
   }
   function updateCard(view,key,card){
     const node=data.proxies[view.name];if(!node)return;
     const child=data.proxies[key],resolved=view.policy&&isGroup(child)?resolvedNode(data,key,view.name):null;
     const latency=delay(data,key,view.name),online=state(data,key,view.name),score=node.scores?.[key]?.score,gated=node.scores?.[key]?.gated===true;
-    const history=node.smart?node.scores?.[key]?.samples:child?.hist||child?.history?.map(item=>item.delay),samples=Array.isArray(history)?history.slice(-8):[];
+    const samples=prefs.curve<100?curveSamples(data,node,key,resolved):[];
+    const hasUdp=((resolved?.leaf?data.proxies[resolved.leaf]?.udp:undefined)??child?.udp)===true;
     const spinning=isSpinning(key);
-    const signature=JSON.stringify([Boolean(child),child?.type,child?.smart,child?.failover===true,child?.udp,latency,online,resolved?.leaf,view.policy,score,gated,node.type,node.smart,node.failover===true,node.now===key,node.fixed===key,prefs.optimize,prefs.showUdp,prefs.curve,samples,busy,paused,spinning]);
+    const signature=JSON.stringify([Boolean(child),child?.type,child?.smart,child?.failover===true,hasUdp,latency,online,resolved?.leaf,view.policy,score,gated,node.type,node.smart,node.failover===true,node.now===key,node.fixed===key,prefs.optimize,prefs.showUdp,prefs.curve,samples,busy,paused,spinning]);
     if(card.signature!==signature){
       const info=labelFor(key,prefs.optimize);
       card.display.textContent=view.policy?key:[info.flag,info.display].filter(Boolean).join(' ');card.display.title=key;
@@ -601,8 +651,9 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       card.choice.dataset.unavailable=String(!child||node.type!=='Selector'&&!lockable(node));
       const metaParts=[typeLabel(child)];
       if(resolved?.leaf){const leaf=labelFor(resolved.leaf,prefs.optimize);const leafText=[leaf.flag,leaf.display].filter(Boolean).join(' ');if(leafText)metaParts.push('→ '+leafText);}
-      metaParts.push(info.tag,info.dns?'@'+info.dns:'',prefs.showUdp&&child?.udp?'UDP':'',typeof score==='number'?'打分 '+score:'',gated?'门控':'');
+      metaParts.push(info.tag,info.dns?'@'+info.dns:'',typeof score==='number'?'打分 '+score:'',gated?'门控':'');
       card.badges.textContent=metaParts.filter(Boolean).join(' · ');
+      card.udp.hidden=!(prefs.showUdp&&hasUdp);
       card.latencyText.textContent=spinning?'':latencyText(latency);
       card.latency.classList.toggle('is-testing',spinning);
       card.latency.disabled=spinning||rejected(key)||!child||busy||paused;
@@ -616,7 +667,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
         if(!card.line){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');card.line=document.createElementNS(svg.namespaceURI,'polyline');svg.setAttribute('viewBox','0 0 100 40');svg.setAttribute('preserveAspectRatio','none');svg.append(card.line);card.curve.append(svg);}
         const points=samples.map((value,index)=>index/(samples.length-1)*100+','+(typeof value==='number'&&value>0?4+(1-value/max)*32:39)).join(' ');
         if(card.line.getAttribute('points')!==points)card.line.setAttribute('points',points);
-        card.curve.style.opacity=String((100-prefs.curve)/100*0.35);
+        card.curve.style.opacity=String(0.18+(100-prefs.curve)/100*0.42);
       }
       card.signature=signature;
     }
@@ -626,13 +677,13 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     updateGroupHeader(view);
     view.tools.hidden=!view.showTools;
     view.filterToggle.setAttribute('aria-expanded',String(view.showTools));
-    view.filterToggle.classList.toggle('is-active',view.showTools||Boolean(filter.status||filter.region||filter.sort||filter.url));
+    view.filterToggle.classList.toggle('is-active',view.showTools||Boolean(filter.status||filter.region||prefs.gsort[name]||filter.url));
     updateGroupTestUI(view);
     if(!section.open)return;
     const codes=[...new Set(node.all.map(name=>labelFor(name).code).filter(Boolean))].sort(),regionSignature=JSON.stringify(codes);
     if(view.regionSignature!==regionSignature){const regionValue=filter.region;view.region.replaceChildren(...[['','全部区域'],...codes.map(code=>[code,code])].map(([value,text])=>{const option=make('option',text);option.value=value;return option;}));view.region.value=regionValue;view.regionSignature=regionSignature;}
     if(!codes.includes(filter.region)&&filter.region){filter.region='';view.region.value='';}
-    const activeFilter=searchTerm?{sort:filter.sort,query:name.toLocaleLowerCase().includes(searchTerm)?'':searchTerm}:filter;
+    const activeFilter=searchTerm?{query:name.toLocaleLowerCase().includes(searchTerm)?'':searchTerm}:filter;
     const matches=members(data,name,activeFilter,prefs,labelFor),visible=matches.slice(0,view.limit),keep=new Set(visible);view.more.hidden=matches.length<=visible.length;setText(view.more,'显示更多（剩余 '+Math.max(0,matches.length-visible.length)+' 个）');
     for(const [key,card]of view.cards)if(!keep.has(key)){card.clear();card.row.remove();view.cards.delete(key);}
     for(const [index,key]of visible.entries()){
@@ -674,6 +725,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   }
   function render(){
     if(disposed)return;
+    syncSettingsUI();
     const leaves=Object.keys(data.proxies).filter(name=>!isGroup(data.proxies[name])),infoNames=leaves.filter(informationNode),customNames=leaves.filter(name=>customHiddenNode(name,prefs));
     renderInfoBar(infoNames,customNames);
     const ordered=groups(data);summary.textContent=ordered.length+' 个节点组';

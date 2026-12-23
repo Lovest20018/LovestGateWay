@@ -92,6 +92,17 @@ export function resolvedNode(data,name,parent){
   const leaf=isGroup(data.proxies[last])?null:last;
   return {chain,leaf,latency:leaf===null?null:directDelay(data,leaf,chain.at(-2)??(chain.length?name:parent))};
 }
+export function curveSamples(data,node,key,resolved){
+  const pick=list=>Array.isArray(list)&&list.length>=2?list.slice(-8):null;
+  const samples=(parent,name)=>{
+    const child=data.proxies[name];
+    return (parent?.smart&&pick(parent.scores?.[name]?.samples))||pick(child?.hist)||
+      pick(child?.history)?.map(item=>item?.delay);
+  };
+  const own=samples(node,key);
+  if(own||!resolved?.leaf)return own||[];
+  return samples(data.proxies[resolved.chain.at(-2)??key],resolved.leaf)||[];
+}
 export function delay(data,name,group){
   const node=data.proxies[name];
   if(!node)return null;

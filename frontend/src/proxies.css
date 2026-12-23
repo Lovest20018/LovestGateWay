@@ -39,6 +39,12 @@
 .proxy-settings-body>label{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px;font-size:var(--ui-text-control);color:var(--text)}
 .proxy-settings-body>label:has(input[type=url]),.proxy-settings-body>label:has(input[type=range]){flex-direction:column;align-items:stretch;gap:6px;color:var(--text-2)}
 .proxy-settings-body>label:has(input[type=url]) input{width:100%}
+.proxy-setting-row{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--text)}
+.proxy-setting-value{font-size:var(--ui-text-badge);font-weight:600;font-variant-numeric:tabular-nums;color:var(--brand-text)}
+.proxy-setting-note{margin:-8px 0 0;font-size:var(--ui-text-badge);line-height:1.55;color:var(--text-2);overflow-wrap:anywhere}
+.proxy-setting-note[data-tone=error]{color:var(--ui-error)}
+.proxy-sort-override{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.proxy-note-action{flex:none;min-height:26px;padding:2px 8px;font-size:var(--ui-text-badge);color:var(--brand-text)}
 .proxy-settings-body .ui-switch{margin-left:auto}
 .proxy-hidden-settings{min-width:0;border-top:1px solid var(--edge);padding-top:14px}
 .proxy-hidden-settings h2{font-size:var(--ui-text-section);font-weight:var(--ui-weight-section);margin:0 0 8px;color:var(--text)}
@@ -134,6 +140,7 @@
 @keyframes proxy-spin{to{transform:rotate(360deg)}}
 .proxy-node-footer{display:flex;align-items:center;gap:6px}
 .proxy-node-tags{flex:1;min-width:0;font-size:var(--ui-text-control);line-height:1.5;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proxy-udp-badge{flex:none;padding:0 5px;border-radius:4px;background:var(--brand-soft);color:var(--brand-text);font-size:11px;font-weight:600;line-height:1.65;letter-spacing:.02em;white-space:nowrap}
 .proxy-node-actions{display:inline-flex;align-items:center;gap:2px;flex:none;margin-left:auto}
 .proxy-node-actions .btn{width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-2);opacity:.35;transition:opacity var(--t-fast) ease,background var(--t-fast) ease,color var(--t-fast) ease}
 .proxy-node-actions .btn .shell-icon{width:15px;height:15px}
@@ -142,9 +149,9 @@
 .proxy-node-actions .btn[aria-pressed=true]{opacity:1;color:var(--brand-text);background:var(--brand-soft)}
 .proxy-node.is-flash{animation:proxy-node-flash .9s ease-out}
 @keyframes proxy-node-flash{0%{box-shadow:0 0 0 2px color-mix(in srgb,var(--brand) 45%,transparent)}100%{box-shadow:0 0 0 0 transparent}}
-.proxy-sparkline{position:absolute;inset:auto 0 0 0;height:14px;display:flex;align-items:flex-end;pointer-events:none;z-index:0}
+.proxy-sparkline{position:absolute;inset:auto 0 0 0;height:24px;display:flex;align-items:flex-end;pointer-events:none;z-index:0}
 .proxy-sparkline svg{width:100%;height:100%;display:block}
-.proxy-sparkline polyline{fill:none;stroke:var(--lat-good,var(--brand));stroke-width:1;vector-effect:non-scaling-stroke}
+.proxy-sparkline polyline{fill:none;stroke:var(--lat-good,var(--brand));stroke-width:1.5;vector-effect:non-scaling-stroke}
 
 /* Minimal jump labels. */
 .proxy-jumps{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0}

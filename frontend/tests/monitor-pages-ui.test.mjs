@@ -56,3 +56,12 @@ test('traffic and distribution hide the stream badge when traffic collection is 
   }
   assert.match(source('traffic.js'), /if\(ratesOpen\)graphs\.replaceChildren\(/);
 });
+
+test('monitor tables constrain wide text columns and keep action columns visible', () => {
+  const css = source('monitor.css');
+  assert.match(css, /\.monitor-table-wrap\{[^}]*container-type:inline-size/);
+  assert.match(css, /\.monitor-table-wrap\{[^}]*max-height:/);
+  assert.match(css, /\[data-column=host\]\{max-width:clamp\(/);
+  assert.match(css, /\[data-column=chains\]\{max-width:clamp\(/);
+  assert.match(css, /\[data-column=actions\],\[data-column=details\]\)\{position:sticky;right:0/);
+});

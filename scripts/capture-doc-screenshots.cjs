@@ -2,8 +2,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
 const root=path.resolve(__dirname,'..');
 const ui=path.resolve(process.argv[2]||path.join(root,'dist/docs-ui'));
@@ -24,7 +23,7 @@ const historyPoints=Array.from({length:288},(_,i)=>{
     download_rate:download,upload_rate:upload,cpu_percent:12+Math.sin(i*.2)*4,memory_bytes:(1.1+Math.sin(i*.1)*.05)*1024**3,
     connected:120,failed:i%11===0?1:0,failure_percent:i%11===0?100/121:0,latency_ms:28+Math.sin(i*.15)*5,gaps:0};
 });
-const info={version:'0.2.19 · 演示',clash_version:'v1.19.34',clash_meta:true,mode:'suburl',kernel:'6.1',
+const info={version:'0.2.20 · 演示',clash_version:'v1.19.34',clash_meta:true,mode:'suburl',kernel:'6.1',
   timestamp:demoAt,uptime:90061,integration:{data:{boot_id:'documentation-demo'}},
   memory:{total:4*1024**3,available:2.9*1024**3,sniffbox_rss:42*1024**2,sniffbox_uptime:90000,clash_rss:86*1024**2,clash_uptime:90000},
   cpu:{model:'4 核虚拟处理器',cores:4,freq_min:800,freq_max:3200,usage:12.5,per_core:[10,15,20,5],freq:2400,temp:46.5,sniffbox:2.5,clash:3.5},
@@ -38,7 +37,7 @@ const info={version:'0.2.19 · 演示',clash_version:'v1.19.34',clash_meta:true,
 
 (async()=>{
   await fs.mkdir(destination,{recursive:true});
-  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const browser=await launchFixtureBrowser();
   try{
     const context=await browser.newContext({viewport:{width:1440,height:1000},deviceScaleFactor:1,reducedMotion:'reduce',locale:'zh-CN',timezoneId:'Asia/Shanghai'});
     const page=await context.newPage(),errors=[],unexpected=[];

@@ -1,8 +1,7 @@
 const {setAppearance}=require('./browser-appearance-fixture.cjs');
-const {sessionFixture}=require('./browser-session-fixture.cjs');
+const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Five maintained pages against a loopback fixture; no external API is contacted. */
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs/promises'),path=require('node:path');
-const {chromium}=require(process.env.PPGW_PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||'dist/runtime-five-source-20261106/source-ui'),evidence=path.resolve(process.argv[3]||'dist/runtime-five-source-20261106'),baseline=process.argv.includes('--baseline');
 const routes=['connections','traffic','distribution','logs','region'];
 const remarksPath='/sniffbox/client-remarks',clientIp='192.0.2.10',duplicateIp='192.0.2.11',v6='2001:db8::2',offlineIp='2001:db8::feed';
@@ -117,7 +116,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
  server.on('connection',socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='http://127.0.0.1:'+server.address().port;
  const heartbeat=setInterval(()=>{for(const set of streams.values())for(const response of set)response.write(': heartbeat\n\n');},5000);
  let browser;try{
-  browser=await chromium.launch({channel:'chrome',headless:true,...(process.platform==='win32'?{args:['--disable-gpu']}:{})});const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce',acceptDownloads:true}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
+  browser=await launchFixtureBrowser({...(process.platform==='win32'?{args:['--disable-gpu']}:{})});const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce',acceptDownloads:true}),page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   await page.addInitScript(()=>{if(!localStorage.getItem('PaoPaoGateWay'))localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]}));localStorage.setItem('conns_cols',JSON.stringify({future:true}));localStorage.setItem('traffic_cols',JSON.stringify({future:true}));});
   const writes=()=>requests.filter(row=>row.method!=='GET'),probes=()=>requests.filter(row=>row.target==='/sniffbox/probe');
@@ -152,6 +151,25 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   const filterChoices=control=>control.evaluate(input=>Object.fromEntries([...input.list.options].map(option=>[option.value,option.label])));
   if(baseline){for(const key of routes){await go(key);await page.waitForTimeout(300);await capture(key,'baseline-desktop');await page.setViewportSize({width:320,height:900});await capture(key,'baseline-mobile-320');await page.setViewportSize({width:1440,height:1000});}console.log('Saved five-page unchanged baseline');return;}
   await go('connections');const conn=page.locator('#connections-page');await page.waitForFunction(()=>document.querySelector('#connections-page tbody tr')?.textContent.includes('host-'));assert.equal(await conn.locator('tbody tr').count(),100);assert.equal(writes().length,0);
+  async function checkSticky(scope,column){
+    const wrap=scope.locator('.monitor-table-wrap');
+    await page.setViewportSize({width:320,height:800});
+    await wrap.evaluate(node=>{node.scrollLeft=0;node.scrollTop=0;});
+    const verify=()=>wrap.evaluate((node,column)=>{
+      const rect=node.getBoundingClientRect(),right=rect.left+node.clientLeft+node.clientWidth;
+      const visible=selector=>{
+        const cell=node.querySelector(selector+'[data-column='+column+']'),box=cell.getBoundingClientRect();
+        return getComputedStyle(cell).position==='sticky'&&box.width>0&&Math.abs(box.right-right)<2;
+      };
+      return node.scrollWidth>node.clientWidth&&visible('thead th')&&visible('tbody td')&&document.documentElement.scrollWidth<=innerWidth;
+    },column);
+    assert.ok(await verify(),column+' visible before horizontal scroll');
+    await wrap.evaluate(node=>{node.scrollLeft=(node.scrollWidth-node.clientWidth)/2;});
+    assert.ok(await verify(),column+' visible during horizontal scroll');
+    await wrap.evaluate(node=>{node.scrollLeft=0;});
+    await page.setViewportSize({width:1440,height:1000});
+  }
+  await checkSticky(conn,'actions');
   await conn.getByLabel('搜索连接',{exact:true}).fill('host-249.');assert.equal(await conn.locator('tbody tr').count(),1);await page.waitForTimeout(1200);assert.equal(await conn.getByLabel('搜索连接',{exact:true}).inputValue(),'host-249.');await conn.getByLabel('搜索连接',{exact:true}).fill('');
   connections=connections.slice(1);await page.waitForTimeout(1100);
   const activeTab=conn.getByRole('tab',{name:/活动（/}),closedTab=conn.getByRole('tab',{name:/已关闭（/});
@@ -354,6 +372,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.equal(perIp.length,1);assert.deepEqual(perIp[0].clients.sort(),[clientIp,v6]);assert.equal(perIp[0].client_remark,updatedTv);assert.equal(perIp[0].conns,count);
   await flow.locator('th[data-column=client] button').click();assert.equal(await flow.locator('th[data-column=client]').getAttribute('aria-sort'),'descending');
   await flowView.getByRole('tab',{name:'按域名'}).click();await flowSearch.fill('host-9.');
+  await checkSticky(flow,'details');
   await flow.getByRole('button',{name:'展开 host-9.example.com',exact:true}).click();
   const badge=flow.locator('.monitor-client-badge');assert.equal(await badge.count(),1);
   assert.equal(await badge.getByText(updatedTv,{exact:true}).getAttribute('title'),bothIps);
