@@ -168,7 +168,8 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
       denied='/sniffbox/settings/status';await page.getByRole('button',{name:'重新登录',exact:true}).waitFor();denied='';
       const resumed=page.waitForResponse(response=>response.url().endsWith('/settings/status')&&response.status()===200);await reauthenticate();await resumed;
       assert.equal(await rollback.isDisabled(),true);assert.equal(await check.isDisabled(),true);
-      await page.locator('#shell-nav [data-route=overview]').click();assert.ok(page.url().endsWith('#/settings'));
+      const beforeNav=page.url();
+      await page.locator('#shell-nav [data-route=overview]').click();assert.equal(page.url(),beforeNav);
       assert.equal(writes.filter(row=>row.target.includes('/core/')).length,coreWritesBefore+(reject?2:1));
       release();
       if(reject){await page.getByText('登录状态已更新，请重新预览后再提交。',{exact:true}).waitFor();}

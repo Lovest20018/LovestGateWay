@@ -23,7 +23,8 @@ HEX = re.compile(r'^[0-9a-f]{64}$')
 BACKUP_ID = re.compile(r'^[0-9]{14}-[0-9a-f]{12}$')
 KINDS = {'manual', 'config', 'deploy', 'restore-rescue', 'asset', 'policy', 'policy-reset', 'subscription'}
 OP_KINDS = {'config', 'policy', 'policy_reset', 'asset', 'backup', 'restore', 'recover',
-            'check', 'update', 'rollback', 'install-local', 'scheduled', 'apply', 'gateway_check', 'gateway_update'}
+            'check', 'update', 'rollback', 'install-local', 'scheduled', 'apply', 'refresh_nodes',
+            'gateway_check', 'gateway_update'}
 STATUSES = {'queued', 'running', 'applying', 'succeeded', 'failed', 'interrupted',
             'applied', 'unchanged', 'complete'}
 PHASES = {'checking', 'downloading', 'queued', 'prepared', 'validating', 'saving', 'applying', 'verifying', 'rolling_back',

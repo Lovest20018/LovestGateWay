@@ -1,6 +1,7 @@
 import {clone,documentModel,exported,move,groupRole,hasNodeFilters,setGroupRole,groupMode,setGroupMode,setGroupFailover,setSmartScope,ruleType,setRuleType,ruleSetDefaults} from './model.js';
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
+import {showToast} from './feedback.js';
 import {mountPpsubPanel} from './ppsub-panel.js';
 
 export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}) {
@@ -12,7 +13,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
   const button=(text,onclick)=>el('button',{type:'button',class:'btn',text,onclick:event=>{if(event.currentTarget.closest('summary'))event.preventDefault();onclick(event);}});
   const root=el('section',{class:'source-editor layout-page','aria-label':'订阅与策略编辑器'}),header=el('header',{class:'phead layout-toolbar layout-toolbar--panel'}),body=el('div',{class:'editor-body'});
   const menu=(text,action)=>el('span',{class:'menuwrap'},[button(text,action)]);
-  const download=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=el('a',{href:url,download:'lovestsub.json'});a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  const download=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}));const a=el('a',{href:url,download:'lovestsub.json'});a.click();showToast('已导出 LovestSub 配置。',{tone:'success'});setTimeout(()=>URL.revokeObjectURL(url),1000);};
   const upload=el('input',{type:'file',accept:'.json,application/json',hidden:''});
   const importStatus=el('p',{'data-import-status':'',role:'status','aria-live':'polite',hidden:''});
   function importNotice(text){importStatus.textContent=text;importStatus.hidden=!text;}
@@ -33,8 +34,8 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
       if(stopped||sequence!==importSequence)return;
       if(revision!==editRevision||baseline!==JSON.stringify(doc)){importNotice('编辑内容或操作已变化，已取消迟到的导入。请重新选择文件。');return;}
       const value=JSON.parse(raw);if(!value||typeof value!=='object'||Array.isArray(value))throw Error('请选择 LovestSub JSON 配置');
-      importConfig(value);importNotice('已导入编辑器，保存并应用后生效。');root.dispatchEvent(new Event('input',{bubbles:true}));
-    }catch(error){if(!stopped&&sequence===importSequence)importNotice('导入失败：'+error.message);}
+      importConfig(value);importNotice('已导入编辑器，保存并应用后生效。');showToast('已导入编辑器，保存并应用后生效。',{tone:'success'});root.dispatchEvent(new Event('input',{bubbles:true}));
+    }catch(error){if(!stopped&&sequence===importSequence){importNotice('导入失败：'+error.message);showToast('导入失败：'+error.message,{tone:'error'});}}
     finally{if(!stopped&&sequence===importSequence)upload.value='';}
   };
   const importMenu=menu('导入 LovestSub',()=>upload.click());
@@ -42,7 +43,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
   const skeleton=el('div',{class:'editor-skeleton',role:'status',text:'正在读取配置…'});body.hidden=true;root.append(header,importStatus,skeleton,body);host.append(root);
   function field(row,key,label,type='text',options={}) {
     const id='editor-field-'+(++serial),wrap=el('label',{class:'editor-field'+(type==='checkbox'?' editor-check':''),for:id}),input=el(type==='lines'||type==='textarea'?'textarea':type==='select'?'select':'input',{id,'data-field':key});
-    wrap.append(el('span',{text:label}),input);input.className=type==='checkbox'?'ui-switch':'input';
+    wrap.append(el('span',{text:label}),input);input.className=type==='checkbox'?'ui-switch':'input';if(type==='checkbox')input.setAttribute('role','switch');
     if(type==='select') for(const [value,title]of options.choices)input.append(el('option',{value,text:title}));
     else if(type!=='textarea'&&type!=='lines')input.type=type;
     if(type==='checkbox')input.checked=!!row[key];else input.value=type==='lines'?(Array.isArray(row[key])?row[key].join('\n'):key==='fixrule'&&typeof row.content==='string'?row.content:''):row[key]??options.default??'';

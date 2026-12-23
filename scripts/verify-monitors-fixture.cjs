@@ -121,7 +121,26 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await context.route('**/*',route=>route.request().url().startsWith(origin+'/')?route.continue():route.abort());
   await page.addInitScript(()=>{if(!localStorage.getItem('PaoPaoGateWay'))localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]}));localStorage.setItem('conns_cols',JSON.stringify({future:true}));localStorage.setItem('traffic_cols',JSON.stringify({future:true}));});
   const writes=()=>requests.filter(row=>row.method!=='GET'),probes=()=>requests.filter(row=>row.target==='/sniffbox/probe');
-  async function go(key){if(!page.url().startsWith(origin))await page.goto(origin+'/ui/#/'+key);else{if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route='+key+']').click();}await page.locator(baseline?'#runtime-panel h1':'#'+key+'-page h1').first().waitFor();}
+  async function go(key){
+    if(baseline||!page.url().startsWith(origin))await page.goto(origin+'/ui/#/'+key);
+    else if(['connections','traffic','distribution','region'].includes(key)){
+      if(!await page.locator('#shell-section-tabs a[href="#/observe?tab='+key+'"]').isVisible()){
+        if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();
+        await page.locator('#shell-nav [data-route=observe]').click();
+      }
+      await page.locator('#shell-section-tabs a[href="#/observe?tab='+key+'"]').click();
+    }else if(key==='logs'){
+      if(!await page.locator('#shell-section-tabs a[href="#/diagnostics?tab=logs"]').isVisible()){
+        if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();
+        await page.locator('#shell-nav [data-route=diagnostics]').click();
+      }
+      await page.locator('#shell-section-tabs a[href="#/diagnostics?tab=logs"]').click();
+    }else{
+      if(await page.locator('#shell-menu').isVisible())await page.locator('#shell-menu').click();
+      await page.locator('#shell-nav [data-route='+key+']').click();
+    }
+    await page.locator(baseline?'#runtime-panel h1':'#'+key+'-page h1').first().waitFor();
+  }
   async function hidden(value){await page.evaluate(value=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>value});document.dispatchEvent(new Event('visibilitychange'));},value);await page.waitForTimeout(150);}
   async function capture(key,suffix){await page.screenshot({path:path.join(evidence,key+'-'+suffix+'.png'),timeout:45000});}
   const manager=page.locator('dialog.client-remarks-dialog').filter({has:page.locator('.client-remarks-list')}),editor=page.getByRole('dialog',{name:'编辑设备备注',exact:true});
@@ -166,6 +185,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.equal((await filterChoices(sourceFilter))[clientIp],`${tv} (${clientIp})`);
   assert.equal((await filterChoices(sourceFilter))[duplicateIp],`${tv} (${duplicateIp})`);
   for(const query of [tv,clientIp]){await connSearch.fill(query);await tvCell.waitFor();}
+  await conn.getByRole('button',{name:'列筛选',exact:true}).click();
   await connSearch.fill(tv);await sourceFilter.fill(clientIp);
   assert.ok((await conn.locator('tbody td[data-column=source]').evaluateAll(cells=>cells.map(cell=>cell.title))).every(title=>title.startsWith(`${tv} · ${clientIp}:`)));
   await sourceFilter.fill('');await connSearch.fill('host-249.');
@@ -318,7 +338,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await page.setViewportSize({width:1440,height:1000});
   checks.push('device management: one save, cancel, automatic IPv6, search, staged detach, narrow layout');
 
-  await go('traffic');const flow=page.locator('#traffic-page');await flow.locator('tbody tr').filter({hasText:'.example.com'}).first().waitFor();await flow.getByLabel('流量视图',{exact:true}).selectOption('client');assert.equal(await flow.locator('tbody tr').count(),20);
+  await go('traffic');const flow=page.locator('#traffic-page');await flow.locator('tbody tr').filter({hasText:'.example.com'}).first().waitFor();await flow.getByLabel('流量视图',{exact:true}).getByRole('tab',{name:'按设备'}).click();assert.equal(await flow.locator('tbody tr').count(),20);
   const flowSearch=flow.getByLabel('搜索流量记录',{exact:true}),flowView=flow.getByLabel('流量视图',{exact:true});
   const bothIps=`${clientIp} · ${v6}`;
   for(const [query,title] of [[updatedTv,bothIps],[clientIp,clientIp],[v6,v6]]){
@@ -333,14 +353,15 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   const perIp=JSON.parse(await fs.readFile(await (await aggregateDownload).path(),'utf8'));
   assert.equal(perIp.length,1);assert.deepEqual(perIp[0].clients.sort(),[clientIp,v6]);assert.equal(perIp[0].client_remark,updatedTv);assert.equal(perIp[0].conns,count);
   await flow.locator('th[data-column=client] button').click();assert.equal(await flow.locator('th[data-column=client]').getAttribute('aria-sort'),'descending');
-  await flowView.selectOption('domain');await flowSearch.fill('host-9.');
+  await flowView.getByRole('tab',{name:'按域名'}).click();await flowSearch.fill('host-9.');
   await flow.getByRole('button',{name:'展开 host-9.example.com',exact:true}).click();
   const badge=flow.locator('.monitor-client-badge');assert.equal(await badge.count(),1);
   assert.equal(await badge.getByText(updatedTv,{exact:true}).getAttribute('title'),bothIps);
   assert.equal(await flow.locator('tbody td[data-column=clients]').textContent(),'1');
   await badge.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();await editor.getByRole('button',{name:'取消',exact:true}).click();
-  await flowView.selectOption('full');assert.equal(await flow.locator('tbody tr').count(),2);
+  await flowView.getByRole('tab',{name:'完整记录'}).click();assert.equal(await flow.locator('tbody tr').count(),2);
   const clientFilter=flow.getByLabel('筛选 客户端',{exact:true});assert.equal((await filterChoices(clientFilter))[clientIp],`${updatedTv} (${clientIp})`);
+  await flow.getByRole('button',{name:'列筛选',exact:true}).click();
   await clientFilter.fill(v6);assert.equal(await flow.locator('tbody td[data-column=client]').getAttribute('title'),v6);await clientFilter.fill('');
   await flowSearch.fill('host-249.');assert.equal(await flow.locator('tbody tr').count(),1);
   for(const filter of [updatedTv,clientIp,'']){await clientFilter.fill(filter);assert.equal(await flow.locator('tbody td[data-column=client]').textContent(),updatedTv);}
@@ -362,7 +383,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   }
   await clientRank.getByRole('button',{name:`编辑设备备注 ${clientIp}`,exact:true}).click();await editor.getByRole('button',{name:'取消',exact:true}).click();
   checks.push('device remarks: dual-stack aggregation in traffic and all client rankings, one badge per device, exact IP filters, view-aligned JSON and CSV exports');
-  await go('logs');const logs=page.locator('#logs-page');await logs.getByText(/Fixture core <img/).waitFor();assert.equal(await logs.locator('img').count(),0);await page.setViewportSize({width:1120,height:1000});const toolbarBounds=await logs.locator('.monitor-log-toolbar').first().evaluate(node=>[...node.children].map(child=>child.getBoundingClientRect().top));assert.ok(Math.abs(toolbarBounds[0]-toolbarBounds[1])<6,'log search and controls share one desktop row');await page.setViewportSize({width:1440,height:1000});await logs.getByLabel('日志视图',{exact:true}).selectOption('both');await logs.getByText('Green terminal',{exact:true}).waitFor();await logs.getByText('Fixture live terminal',{exact:true}).waitFor();await logs.getByRole('button',{name:'纵向分屏',exact:true}).click();
+  await go('logs');const logs=page.locator('#logs-page');await logs.getByText(/Fixture core <img/).waitFor();assert.equal(await logs.locator('img').count(),0);await page.setViewportSize({width:1120,height:1000});const toolbarBounds=await logs.getByLabel('搜索核心日志',{exact:true}).evaluate(input=>[input,input.parentElement.querySelector('.monitor-log-actions')].map(child=>child.getBoundingClientRect().top));assert.ok(Math.abs(toolbarBounds[0]-toolbarBounds[1])<6,'log search and controls share one desktop row');await page.setViewportSize({width:1440,height:1000});await logs.getByLabel('日志视图',{exact:true}).selectOption('both');await logs.getByText('Green terminal',{exact:true}).waitFor();await logs.getByText('Fixture live terminal',{exact:true}).waitFor();await logs.getByRole('button',{name:'纵向分屏',exact:true}).click();
   const core=logs.locator('.monitor-log-pane').first();await core.getByRole('button',{name:'暂停',exact:true}).click();publishLog({source:'sniffbox',level:'warn',msg:'Paused fixture line'});await page.waitForTimeout(300);assert.equal(await core.getByText('Paused fixture line',{exact:true}).count(),0);await core.getByRole('button',{name:'恢复',exact:true}).click();await core.getByText('Paused fixture line',{exact:true}).waitFor();await logs.getByLabel('搜索核心日志',{exact:true}).fill('Paused fixture');assert.equal(await core.locator('.monitor-log-line').count(),1);await logs.getByLabel('搜索核心日志',{exact:true}).fill('');
   const rawFlow=`${clientIp} UDP -> [${v6}]:443`,clashSource='[2001:DB8::2]:51432';
   publishLog({source:'sniffbox',msg:`\x1b[33m${clientIp}\x1b[0m \x1b[90mUDP ->\x1b[0m [${v6}]:443`});
@@ -419,10 +440,10 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   assert.equal(await core.getByText('Lost before reconnect',{exact:true}).count(),0);
   for(let i=0;i<2100;i++)publishLog({msg:'Bulk '+i});await core.getByText('Bulk 2099',{exact:true}).waitFor();assert.equal(await core.locator('.monitor-log-line').count(),400);await core.getByLabel('核心日志显示条数',{exact:true}).selectOption('2000');assert.equal(await core.locator('.monitor-log-line').count(),2000);const logDownload=page.waitForEvent('download');await core.getByRole('button',{name:'核心日志操作',exact:true}).click();await core.getByRole('menuitem',{name:'导出核心日志',exact:true}).click();assert.match(await fs.readFile(await (await logDownload).path(),'utf8'),/Bulk 2099/);checks.push('logs: safe ANSI, two streams, pause and filters, reconnect and overflow, preserved selection and DOM, 2000-line bound');
   await hidden(true);assert.equal(streams.get('/sniffbox/logs/sse').size,0);assert.equal(streams.get('/sniffbox/screen/sse').size,0);await hidden(false);await page.waitForTimeout(150);
-  await go('region');const region=page.locator('#region-page');assert.equal(await region.locator('[data-test]').count(),59);assert.equal(await region.locator('.monitor-progress').textContent(),'共 59 项 · 尚未检测');assert.equal(await region.locator('[data-state=waiting] .monitor-region-label').first().textContent(),'');assert.equal(await region.locator('.monitor-region-section[open]').count(),3);const foldedCategory=region.locator('.monitor-region-section').nth(3),foldedName=await foldedCategory.locator('h3').first().textContent();await region.getByLabel('搜索检测项目',{exact:true}).fill(foldedName);assert.equal(await foldedCategory.evaluate(node=>node.open),true);await region.getByLabel('搜索检测项目',{exact:true}).fill('');assert.equal(await foldedCategory.evaluate(node=>node.open),false);assert.equal(probes().length,0);probe429=1;await region.getByRole('button',{name:'检测 出口 IP',exact:true}).click();await region.getByText('本轮检测已完成。',{exact:true}).waitFor();assert.equal(probes().length,2);assert.equal(await region.locator('[data-test=ip] .monitor-region-label').innerText(),'192.0.•••.•••');await region.getByRole('button',{name:'显示 IP',exact:true}).click();assert.equal(await region.locator('[data-test=ip] .monitor-region-label').innerText(),'192.0.2.3');
+  await go('region');const region=page.locator('#region-page');assert.equal(await region.locator('[data-test]').count(),59);assert.equal(await region.locator('[data-test][data-state=waiting]').count(),59);assert.equal(await region.locator('[data-state=waiting] .monitor-region-label').first().textContent(),'');assert.equal(await region.locator('.monitor-region-section[open]').count(),3);const foldedCategory=region.locator('.monitor-region-section').nth(3),foldedName=await foldedCategory.locator('h3').first().textContent();await region.getByLabel('搜索检测项目',{exact:true}).fill(foldedName);assert.equal(await foldedCategory.evaluate(node=>node.open),true);await region.getByLabel('搜索检测项目',{exact:true}).fill('');assert.equal(await foldedCategory.evaluate(node=>node.open),false);assert.equal(probes().length,0);probe429=1;await region.getByRole('button',{name:'检测 出口 IP',exact:true}).click();await region.locator('[data-test=ip] .monitor-region-label').getByText('192.0.•••.•••',{exact:true}).waitFor();assert.equal(probes().length,2);assert.equal(await region.locator('[data-test=ip] .monitor-region-label').innerText(),'192.0.•••.•••');await region.getByRole('button',{name:'显示 IP',exact:true}).click();assert.equal(await region.locator('[data-test=ip] .monitor-region-label').innerText(),'192.0.2.3');
   await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.fixtureClipboard=text;}}}));
   const udp=region.locator('[data-test=udp-ip]');
-  await udp.getByRole('button',{name:'检测 UDP出口IP',exact:true}).click();await region.getByText('本轮检测已完成。',{exact:true}).waitFor();
+  await udp.getByRole('button',{name:'检测 UDP出口IP',exact:true}).click();await udp.locator('.monitor-region-label').getByText('2001:db8::53',{exact:true}).waitFor();
   assert.equal(await udp.locator('.monitor-region-label').textContent(),'2001:db8::53');
   await region.getByRole('button',{name:'隐藏 IP',exact:true}).click();
   assert.ok(await udp.getByRole('button',{name:'复制 IP',exact:true}).isDisabled());
@@ -434,16 +455,16 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   await page.keyboard.press('Escape');
   const reportMenu=region.getByRole('button',{name:'报告',exact:true});
   await reportMenu.click();await region.getByRole('menuitem',{name:'复制报告',exact:true}).click();
-  await region.getByText('报告已复制。',{exact:true}).waitFor();
+  await page.getByText('报告已复制。',{exact:true}).waitFor();
   const clipboard=await page.evaluate(()=>window.fixtureClipboard);
   const regionDownload=page.waitForEvent('download');await reportMenu.click();await region.getByRole('menuitem',{name:'导出报告',exact:true}).click();
   const report=await fs.readFile(await (await regionDownload).path(),'utf8');
   for(const output of [clipboard,report]){assert.doesNotMatch(output,/192\.0\.2\.3|2001:db8::53/i);assert.match(output,/192\.0\.•••\.•••/);assert.match(output,/2001:db8:••••/);}
   await region.getByRole('button',{name:'显示 IP',exact:true}).click();await udp.getByRole('button',{name:'复制 IP',exact:true}).click();
-  await region.getByText('IP 已复制。',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.fixtureClipboard),'2001:db8::53');
+  await page.getByText('IP 已复制。',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.fixtureClipboard),'2001:db8::53');
   checks.push('region: hidden IPv4 and IPv6 in tiles, structured details, raw result, clipboard and export');
-  probeDelay=40;await region.getByRole('button',{name:'检测全部',exact:true}).click();await region.getByText('本轮检测已完成。',{exact:true}).waitFor();assert.ok(probeMax<=5);assert.equal(await region.locator('[data-state=running]').count(),0);assert.equal(await region.locator('[data-state=waiting]').count(),0);
-  probeDelay=500;await region.getByRole('button',{name:'检测全部',exact:true}).click();await page.waitForTimeout(600);await region.getByRole('button',{name:'停止检测',exact:true}).click();const cancelled=probes().length;await page.waitForTimeout(600);assert.equal(probes().length,cancelled);checks.push('region: 59 definitions, no automatic probes, 429 retry, IP masking, five-request cap, queued cancellation');
+  probeDelay=40;await region.getByRole('button',{name:'检测全部',exact:true}).click();await page.locator('.ui-progress-summary').filter({hasText:'检测已完成：59 / 59'}).waitFor();assert.ok(probeMax<=5);assert.equal(await region.locator('[data-state=running]').count(),0);assert.equal(await region.locator('[data-state=waiting]').count(),0);
+  probeDelay=500;await region.getByRole('button',{name:'检测全部',exact:true}).click();await page.waitForTimeout(600);await page.getByRole('button',{name:'停止区域检测',exact:true}).click();const cancelled=probes().length;await page.waitForTimeout(600);assert.equal(probes().length,cancelled);checks.push('region: 59 definitions, no automatic probes, 429 retry, IP masking, five-request cap, queued cancellation');
   deny=true;await region.getByRole('button',{name:'检测全部',exact:true}).click();await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).waitFor();const denied=probes().length;await page.waitForTimeout(250);assert.equal(probes().length,denied);deny=false;expected=require('node:crypto').createHash('sha256').update('RegionFixturePassword8').digest('hex');await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).fill('RegionFixturePassword8');await page.locator('#reauth-panel').getByRole('button',{name:'登录',exact:true}).click();await page.locator('#reauth-panel').waitFor({state:'detached'});await page.waitForTimeout(250);assert.equal(probes().length,denied);checks.push('region: 401 stops queued probes and reauthentication never reruns a detection');
 
   for(const key of routes){

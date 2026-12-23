@@ -63,6 +63,7 @@ async function main() {
       await page.locator('#gateway-release-check').waitFor();
     };
     await open();
+    await page.getByText('暂时无法读取 Mihomo 核心状态。',{exact:true}).waitFor();
     assert.equal(await page.locator('#gateway-release-install').isDisabled(),true);
     await page.locator('#gateway-release-check').click();
     await page.waitForFunction(()=>!document.querySelector('#gateway-release-install')?.disabled);

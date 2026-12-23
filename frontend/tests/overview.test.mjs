@@ -1,9 +1,56 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {formatBytes,trafficSample,poolWindow,modeLabel} from '../src/overview.js';
+import {formatBytes,trafficSample,poolWindow,modeLabel,classifyOverviewAlerts,isRoutableIpv4,selectProxyHost} from '../src/overview.js';
 
 test('mode badges distinguish LovestSub and retain unknown modes',()=>{
  assert.equal(modeLabel({mode:'suburl'}),'订阅');assert.equal(modeLabel({mode:'suburl',ppsub:true}),'LovestSub');assert.equal(modeLabel({mode:'yaml'}),'本地 YAML');assert.equal(modeLabel({mode:'future'}),'future');
+});
+
+test('overview alerts prioritize expired verification and real mismatches over unconfirmed samples',()=>{
+  assert.deepEqual(classifyOverviewAlerts({
+    savedManagement:{management:{verification:{checked_at:1,result:'verified',current:true}}},
+    adminCidr:['192.168.1.0/24'],
+  }),[]);
+  const expiredVerified=classifyOverviewAlerts({
+    savedManagement:{management:{verification:{checked_at:1,result:'verified',current:false}}},
+    adminCidr:['192.168.1.0/24'],
+  });
+  assert.deepEqual(expiredVerified.map(i=>i.title),['运行核对已过期']);
+  for(const code of ['RUNNING_CONFIG_MISMATCH','SERVICE_ENV_MISMATCH','SERVICE_STATE_MISMATCH']){
+    const mismatch=classifyOverviewAlerts({
+      savedManagement:{management:{verification:{checked_at:1,result:'unconfirmed',error:code,current:true}}},
+      adminCidr:['192.168.1.0/24'],
+    });
+    assert.deepEqual(mismatch.map(i=>i.title),['运行配置核对存在异常'],code);
+  }
+  const unavailable=classifyOverviewAlerts({
+    savedManagement:{management:{verification:{checked_at:1,result:'unconfirmed',error:'STATE_SAMPLE_UNAVAILABLE',current:true}}},
+    adminCidr:['192.168.1.0/24'],
+  });
+  assert.deepEqual(unavailable.map(i=>i.title),['运行核对暂未确认']);
+  const retained=classifyOverviewAlerts({
+    managementReadFailed:true,
+    savedManagement:{management:{verification:{checked_at:1,result:'unconfirmed',error:'RUNNING_CONFIG_MISMATCH',current:true}}},
+    adminCidr:['192.168.1.0/24'],
+  });
+  assert.deepEqual(retained.map(i=>i.title),['管理状态暂时无法读取','运行配置核对存在异常']);
+  const disconnected=classifyOverviewAlerts({pollFailed:true,adminCidr:['192.168.1.0/24']});
+  assert.deepEqual(disconnected.map(i=>i.title),['无法连接网关状态接口']);
+});
+
+test('explicit proxy host selects only routable IPv4 addresses and ignores IPv6 or virtual interfaces',()=>{
+  assert.equal(isRoutableIpv4('192.168.1.10'),true);
+  assert.equal(isRoutableIpv4('127.0.0.1'),false);
+  assert.equal(isRoutableIpv4('0.0.0.0'),false);
+  assert.equal(isRoutableIpv4('169.254.1.2'),false);
+  assert.equal(isRoutableIpv4('224.0.0.1'),false);
+  assert.equal(isRoutableIpv4('255.255.255.255'),false);
+  assert.equal(isRoutableIpv4('fd00::1'),false);
+  assert.equal(selectProxyHost('192.168.1.10',[]),'192.168.1.10');
+  assert.equal(selectProxyHost('fd00::1',[{name:'eth0',link:false,ipv4:['10.0.0.9/24']},{name:'eth1',link:true,ipv4:['10.0.0.2/24']}]),'10.0.0.2');
+  assert.equal(selectProxyHost('fd00::1',[{name:'docker0',ipv4:['172.17.0.1/16']},{name:'tun0',ipv4:['198.18.0.1/16']},{name:'eth0',ipv4:['10.0.0.2/24']}]),'10.0.0.2');
+  assert.equal(selectProxyHost('fd00::1',[{name:'docker0',ipv4:['172.17.0.1/16']},{name:'tap0',ipv4:['10.1.0.2/24']},{name:'eth0',ipv4:['169.254.1.2/16']},{name:'lo',ipv4:['127.0.0.1/8']}]),'');
+  assert.equal(selectProxyHost('127.0.0.1',[{name:'eth0',ipv4:['192.168.50.1/24']}]),'192.168.50.1');
 });
 
 test('traffic rates require two valid monotonic samples and reset on core or counter changes',()=>{

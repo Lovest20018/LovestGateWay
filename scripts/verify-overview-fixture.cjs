@@ -59,6 +59,8 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     });
     await sessions.install(page);
     await page.goto(origin+'/ui/#/overview');const overview=page.locator('#overview-page');await overview.getByText('Fixture CPU 4-core',{exact:true}).waitFor();
+    const heroInsets=await overview.locator('.overview-hero>.glass').evaluateAll(cards=>cards.map(card=>parseFloat(getComputedStyle(card).paddingLeft)));
+    assert.ok(heroInsets.length===2&&heroInsets.every(padding=>padding>0),'both overview summary cards have inner spacing');
     assert.equal(requests.filter(row=>/\/(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\.[a-f0-9]+\.js$/.test(row.target)).length,0,'unvisited routes must not load on the overview');
     assert.equal(await overview.locator('[data-field=mode]').textContent(),'订阅');await page.evaluate(()=>window.documentIdentity='overview-source');
     assert.equal(requests.filter(row=>row.target.includes('bundle.')).length,0,'overview must not mount the compatibility runtime');
@@ -122,19 +124,23 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
           const boxes=nodes.map(node=>{
             const range=document.createRange();
             range.selectNodeContents(node);
-            const {left,right}=range.getBoundingClientRect();
-            return {left,right};
+            const {left,right,top,bottom}=range.getBoundingClientRect();
+            return {left,right,top,bottom};
           });
           return {boxes,overflow:document.documentElement.scrollWidth>innerWidth};
         }finally{nodes.forEach((node,i)=>{node.textContent=saved[i];});}
       });
       assert.equal(geometry.boxes.length,3);
-      assert.ok(geometry.boxes.every((box,i)=>box.left>=0&&box.right<=width&&(!i||geometry.boxes[i-1].right<=box.left)),JSON.stringify({width,...geometry}));
+      const nonOverlapping=geometry.boxes.every((a,i)=>a.left>=0&&a.right<=width&&geometry.boxes.slice(i+1).every(b=>{
+        const sameRow=Math.abs(a.top-b.top)<Math.min(a.bottom-a.top,b.bottom-b.top);
+        return sameRow?a.right<=b.left:a.bottom<=b.top;
+      }));
+      assert.ok(nonOverlapping,JSON.stringify({width,...geometry}));
       assert.equal(geometry.overflow,false);
 
     }
     hold=true;for(let i=0;i<100&&!releaseHeld;i++)await page.waitForTimeout(50);assert.equal(typeof releaseHeld,'function');
-    await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=connections]').click();
+    await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=observe]').click();
     await page.locator('#overview-page').waitFor({state:'detached'});hold=false;releaseHeld();await page.waitForTimeout(100);assert.equal(await page.locator('#overview-page').count(),0);assert.deepEqual(errors,[]);
     delete fixture.cpu.cloudflared;delete fixture.memory.cloudflared_rss;expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?without-cloudflared#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
     const report={syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};

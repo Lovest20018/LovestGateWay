@@ -70,15 +70,20 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     await page.locator('#overview-page').waitFor();
     await page.evaluate(()=>{window.documentIdentity='same-document';});
     const pages=[];
-    assert.equal(await page.locator('#shell-nav [data-route]>.shell-icon').count(),11);
+    assert.equal(await page.locator('#shell-nav [data-route]>.shell-icon:not(.shell-nav-chevron)').count(),7);
     const manifest=JSON.parse(await fs.readFile(path.join(output,'manifest.json'),'utf8'));
     const brandLogo=page.locator('#shell-nav .shell-brand img'),logoSrc=await brandLogo.getAttribute('src');
     assert.equal(logoSrc,'/ui/'+manifest.assets['lovestgateway.svg']);
     assert.match(logoSrc,/^\/ui\/lovestgateway\.[a-f0-9]{12}\.svg$/);
     await page.waitForFunction(()=>document.querySelector('.shell-brand img')?.naturalWidth>0);
-    for(const key of ['proxies','rules','connections','traffic','distribution','logs','region']){
-      await page.locator('#shell-nav [data-route="'+key+'"]').click();
-      await page.waitForURL('**/#/'+key);
+    for(const [navRoute,tabHref,key] of [
+      ['proxies',null,'proxies'],['rules',null,'rules'],
+      ['observe','#/observe?tab=connections','connections'],['observe','#/observe?tab=traffic','traffic'],
+      ['observe','#/observe?tab=distribution','distribution'],['observe','#/observe?tab=region','region'],
+      ['diagnostics','#/diagnostics?tab=logs','logs'],
+    ]){
+      await page.locator('#shell-nav [data-route="'+navRoute+'"]').click();
+      if(tabHref)await page.locator(`#shell-section-tabs a[href="${tabHref}"]`).click();
       const source=true,current=page.locator('#'+key+'-page');
       await current.locator('h1').first().waitFor();
       await page.waitForTimeout(80);
@@ -94,9 +99,9 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     await page.locator('#preview').click();await page.locator('#preview-dialog').waitFor({state:'visible'});
     await limit.evaluate(node=>{node.value='9011';node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));});
     await page.locator('#apply').click();await page.getByText('编辑内容已变化，请重新预览后再确认应用。',{exact:true}).waitFor();assert.equal(job,undefined);await limit.fill('9010');await limit.press('Tab');
-    const appearance=page.getByRole('group',{name:'外观',exact:true});
-    assert.deepEqual(await appearance.getByRole('button').allTextContents(),['系统']);
-    assert.equal(await appearance.locator('#shell-theme').getAttribute('data-theme-choice'),'system');
+    const appearance=page.getByRole('group',{name:'外观模式',exact:true});
+    assert.deepEqual(await appearance.getByRole('button').allTextContents(),['跟随系统','明亮','深色']);
+    assert.equal(await appearance.locator('button[data-theme-value="system"]').getAttribute('aria-pressed'),'true');
     await page.emulateMedia({colorScheme:'dark'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
     await page.emulateMedia({colorScheme:'light'});await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
     await setAppearance(page,'dark');await page.emulateMedia({colorScheme:'light'});
@@ -114,7 +119,8 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     // Changing the accepted secret forces the mounted source page to reauth.
     const password='ChangedFixturePassword8',newSecret=require('node:crypto').createHash('sha256').update(password).digest('hex');
     expectedSecret=newSecret;
-    await page.locator('#shell-nav [data-route="traffic"]').click();
+    await page.locator('#shell-nav [data-route="observe"]').click();
+    await page.locator('#shell-section-tabs a[href="#/observe?tab=traffic"]').click();
     await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).waitFor();
     await page.getByRole('button',{name:'重新登录',exact:true}).click();
     await page.locator('#reauth-panel').getByLabel('管理密码',{exact:true}).fill(password);
@@ -125,7 +131,7 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     await page.locator('#proxies-page').getByText('Fixture Main',{exact:true}).first().waitFor();
     assert.ok(requests.some(row=>row.target==='/sniffbox/proxies'&&row.auth===true),'the source proxy page must use the new secret after source reauth');
     assert.equal(await page.evaluate(()=>window.documentIdentity),'same-document','reauthentication must not reload the document');
-    await page.goBack();await page.waitForURL('**/#/traffic');await page.locator('#traffic-page h1').waitFor();
+    await page.goBack();await page.waitForURL('**/#/observe?tab=traffic');await page.locator('#traffic-page h1').waitFor();
     await page.goForward();await page.waitForURL('**/#/proxies');await page.locator('#proxies-page').getByText('Fixture Main',{exact:true}).first().waitFor();
     assert.equal(await page.evaluate(()=>window.documentIdentity),'same-document','browser Back and Forward must not reload the document');
     await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

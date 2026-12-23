@@ -89,7 +89,7 @@
 
 .editor-skeleton{box-shadow:var(--ui-card-highlight),var(--ui-shadow-sm);min-height:320px;padding:24px;border-radius:var(--r-card);background:var(--panel);border:1px solid var(--edge);color:var(--text-2)}
 .editor-dirty-state{font-size:12px;color:var(--text-2);align-self:center}
-.editor-commitbar::before{content:"";position:absolute;inset:-13px -1px 100%;pointer-events:none;background:var(--ui-bg)}
+.editor-commitbar::before{content:"";position:absolute;inset:-7px -1px 100%;pointer-events:none;background:var(--ui-bg)}
 .editor-dirty-state::before{content:"";display:inline-block;width:7px;height:7px;margin-inline-end:7px;border-radius:50%;background:var(--ui-good-dot)}
 .editor-dirty-state[data-changed=true]::before{background:var(--ui-warning-dot)}
 }

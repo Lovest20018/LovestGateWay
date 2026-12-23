@@ -4,7 +4,7 @@ import {showDialog} from './dialog.js';
 import {showToast} from './feedback.js';
 export {pendingRecoveryJob} from './recovery-job.js';
 const services={'paopaogw':'转发核心','paopaogw-settings':'管理任务服务','paopaogw-subscription':'订阅任务服务','paopaogw-api':'观测 API','paopaogw-observe':'历史采集','paopaogw-maintenance':'核心维护','paopaogw-maintenance.timer':'维护计划'};
-const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',backup:'创建完整备份'};
+const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'应用策略',refresh_nodes:'订阅更新'};
 const sections={configuration:'配置与凭据',assets:'订阅与资源',program:'管理程序与页面',services:'服务定义',runtime_data:'运行数据'};
 const phases={queued:'等待处理',prepared:'准备恢复',validating:'校验',stopping:'停止受影响服务',saving:'保存备份',restoring:'恢复文件',applying:'应用',verifying:'验证运行状态',rolling_back:'回退',rollback_verifying:'验证回退结果',rollback_unconfirmed:'回退待核实',interrupted:'任务中断',complete:'完成',rolled_back:'已回退'};
 const errors={
@@ -47,11 +47,11 @@ export function publicReport(value){
     runtime:{state:oneOf(value?.runtime?.state,['running','staged','unknown'])},
     recovery:{required:value?.recovery?.required===true,phase:oneOf(value?.recovery?.phase,[...Object.keys(phases),'none','conflict'])},
     source:{kind:oneOf(value?.source?.kind,['none','local_yaml','remote_yaml','native_ppsub']),policy_state:oneOf(value?.source?.policy_state,['none','invalid','active','source_mismatch']),overridden_sections:Number.isSafeInteger(value?.source?.overridden_sections)&&value.source.overridden_sections>=0?value.source.overridden_sections:0},
-    recent:(Array.isArray(value?.recent)?value.recent:[]).slice(0,20).map(row=>({source:oneOf(row?.source,['settings','subscription','mihomo']),kind:oneOf(row?.kind,[...Object.keys(kinds),'policy_reset','check','update','rollback','install-local','scheduled','apply']),status:oneOf(row?.status,['queued','running','applying','succeeded','failed','interrupted','applied','unchanged','complete']),phase:oneOf(row?.phase,[...Object.keys(phases),'conflict','installing']),updated_at:publicTime(row?.updated_at),recovery_required:row?.recovery_required===true,...(row?.error?{error:safeCode(row.error)}:{})})),
+    recent:(Array.isArray(value?.recent)?value.recent:[]).slice(0,20).map(row=>({source:oneOf(row?.source,['settings','subscription','mihomo','gateway']),kind:oneOf(row?.kind,[...Object.keys(kinds),'policy_reset','check','update','rollback','install-local','scheduled','apply']),status:oneOf(row?.status,['queued','running','applying','succeeded','failed','interrupted','applied','unchanged','complete']),phase:oneOf(row?.phase,[...Object.keys(phases),'conflict','installing']),updated_at:publicTime(row?.updated_at),recovery_required:row?.recovery_required===true,...(row?.error?{error:safeCode(row.error)}:{})})),
     causes:[...new Set((Array.isArray(value?.causes)?value.causes:[]).map(safeCode))]};
 }
 
-export function mountDiagnostics(root,{onUnauthorized=()=>{},onComplete=()=>{}}={}) {
+export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUnauthorized=()=>{},onComplete=()=>{}}={}) {
   const lifetime=new AbortController(),timers=new Set();
   let stopped=false,report=null,pending=pendingRecoveryJob(),preview=null,request=0,loading=false,polling=false,pollTimer=null,offset=0,notFoundId=null,reviewBusy=false;
   const status=el('div',{class:'notice',role:'status','aria-live':'polite',hidden:''}),task=el('section',{class:'card glass diagnostic-task',hidden:''});
@@ -66,11 +66,19 @@ export function mountDiagnostics(root,{onUnauthorized=()=>{},onComplete=()=>{}}=
   root.classList.add('diagnostic-page','layout-page');
   const backupPanel=el('section',{id:'diagnostic-backups',class:'card glass',role:'tabpanel','aria-labelledby':'diagnostic-tab-backups',hidden:''},[el('div',{class:'card-heading'},[el('h2',{text:'备份与事务恢复'}),el('p',{class:'subtext',text:'完整备份包含程序、配置、历史凭据和运行数据。创建或恢复时可能短暂停止转发；应用前会展示影响范围。'})]),el('div',{class:'button-row diagnostic-actions'},[backup,recover]),list]);
   const panels={overview,backups:backupPanel,recent:recentHost},tabItems=[['overview','运行诊断'],['backups','备份与恢复'],['recent','最近操作']];
-  const tabs=el('div',{class:'tabs page-tabs',role:'tablist','aria-label':'诊断与恢复分栏'},tabItems.map(([key,text],index)=>button(text,()=>selectTab(key),{id:'diagnostic-tab-'+key,role:'tab','aria-controls':panels[key].id,'aria-selected':String(key==='overview'),tabindex:key==='overview'?'0':'-1',class:key==='overview'?'active':'',onkeydown:event=>{
+  const activeInitial=['overview','backups','recent'].includes(initialTab)?initialTab:'overview';
+  const tabs=el('div',{class:'tabs suite-page-tabs',role:'tablist','aria-label':'诊断与恢复分栏'},tabItems.map(([key,text],index)=>button(text,()=>selectTab(key),{id:'diagnostic-tab-'+key,role:'tab','aria-controls':panels[key].id,'aria-selected':String(key===activeInitial),tabindex:key===activeInitial?'0':'-1',class:key===activeInitial?'active':'',onkeydown:event=>{
     const next={ArrowRight:(index+1)%tabItems.length,ArrowLeft:(index+tabItems.length-1)%tabItems.length,Home:0,End:tabItems.length-1}[event.key];if(next!==undefined){event.preventDefault();selectTab(tabItems[next][0]);}
   }})));
-  function selectTab(key){for(const [name,panel]of Object.entries(panels))panel.hidden=name!==key;for(const tab of tabs.children){const selected=tab.id==='diagnostic-tab-'+key;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;}tabs.querySelector('[aria-selected="true"]').focus({preventScroll:true});}
-  root.replaceChildren(el('header',{class:'page-head layout-heading'},[el('div',{class:'layout-title'},[el('h1',{class:'page-title',text:'诊断与恢复'})]),el('div',{class:'button-row layout-actions'},[download,refresh])]),el('p',{class:'page-description',text:'核对运行状态、配置来源和最近故障，按需备份与恢复。'}),el('div',{class:'layout-feedback'},[status]),tabs,task,overview,backupPanel,recentHost,dialog);
+  if(hideTabs)tabs.hidden=true;
+  function selectTab(key,moveFocus=false){
+    const resolved=['overview','backups','recent'].includes(key)?key:'overview';
+    for(const [name,panel]of Object.entries(panels))panel.hidden=name!==resolved;
+    for(const tab of tabs.children){const selected=tab.id==='diagnostic-tab-'+resolved;tab.classList.toggle('active',selected);tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;}
+    if(moveFocus&&!hideTabs)tabs.querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
+  }
+  selectTab(activeInitial,false);
+  root.replaceChildren(el('header',{class:'page-head layout-heading'},[el('div',{class:'layout-title'},[el('h1',{class:'page-title',text:'诊断与维护'})]),el('div',{class:'button-row layout-actions'},[download,refresh])]),el('p',{class:'page-description',text:'核对运行状态、配置来源和最近故障，按需备份与恢复。'}),el('div',{class:'layout-feedback'},[status]),tabs,task,overview,backupPanel,recentHost,dialog);
   function later(callback,ms){const id=setTimeout(()=>{timers.delete(id);if(!stopped)callback();},ms);timers.add(id);}
   function schedulePoll(ms){if(pollTimer!==null)clearTimeout(pollTimer);pollTimer=setTimeout(()=>{pollTimer=null;pollJob();},ms);}
   async function api(path,body){
@@ -192,7 +200,16 @@ export function mountDiagnostics(root,{onUnauthorized=()=>{},onComplete=()=>{}}=
     finally{polling=false;}
   }
   async function exportReport(){if(loading)return;try{const value=publicReport(await api('diagnostics'));if(stopped)return;report=value;renderReport(value);const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)+'\n'],{type:'application/json'})),link=el('a',{href:url,download:'lovestgateway-diagnostics.json'});link.click();showToast('脱敏报告已导出。',{tone:'success'});later(()=>URL.revokeObjectURL(url),1000);}catch(error){if(!stopped)notice(error.message,'error');}}
-  function allowNavigation(){if(!pending)return true;notice('任务仍在执行或等待核对，请先查询任务结果。');return false;}
+  function allowNavigation(url,type){
+    if(!pending)return true;
+    if(type!=='leave'&&url&&url.origin===location.origin&&url.pathname==='/ui/'&&/^#\/diagnostics(?:$|[?])/.test(url.hash)){
+      const q=url.hash.indexOf('?');
+      const tab=q>=0?new URLSearchParams(url.hash.slice(q+1)).get('tab')||'overview':'overview';
+      if(['overview','backups','recent'].includes(tab))return true;
+    }
+    notice('任务仍在执行或等待核对，请先查询任务结果。');
+    return false;
+  }
   if(pending){renderTask();pollJob();}else refreshAll();
-  return {allowNavigation,refresh:()=>pending?pollJob():refreshAll(),dispose(){stopped=true;++request;lifetime.abort();if(pollTimer!==null)clearTimeout(pollTimer);for(const id of timers)clearTimeout(id);timers.clear();if(dialog.open)dialog.close();dialog.remove();}};
+  return {allowNavigation,selectTab,refresh:()=>pending?pollJob():refreshAll(),dispose(){stopped=true;++request;lifetime.abort();if(pollTimer!==null)clearTimeout(pollTimer);for(const id of timers)clearTimeout(id);timers.clear();if(dialog.open)dialog.close();dialog.remove();}};
 }

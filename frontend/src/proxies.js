@@ -37,7 +37,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const modes=modeControl(next=>perform('切换模式',async()=>{await request('/configs',{method:'PATCH',body:{mode:next}});data.mode=next;if(next==='global')prefs.gcollapse.GLOBAL=false;save();})),modeButton=modes.root;
   const refreshButton=button('刷新',()=>refresh());
   const settingsButton=button('页面设置',()=>openSettings());
-  refreshButton.prepend(icon('history'));settingsButton.prepend(icon('settings'));settingsButton.setAttribute('aria-expanded','false');settingsButton.setAttribute('aria-controls','proxy-preferences');
+  refreshButton.prepend(icon('refresh'));settingsButton.prepend(icon('settings'));settingsButton.setAttribute('aria-expanded','false');settingsButton.setAttribute('aria-controls','proxy-preferences');
   titles.append(title,summary);actions.append(modeButton,refreshButton,settingsButton);heading.append(titles,actions);
   const status=make('p',undefined,'proxies-status');status.setAttribute('role','status');status.hidden=true;
   const modeNotice=make('p',undefined,'proxies-notice');modeNotice.hidden=true;
@@ -54,7 +54,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const input=make('input');input.type='url';input.placeholder='留空使用网关默认 test_node_url';input.value=prefs.testUrl;input.addEventListener('input',()=>{prefs.testUrl=input.value;save();updateUrls();});settingsBody.append(label('测速 URL',input));
   const globalSort=make('select');for(const [value,text]of sorts.filter(([key])=>key!=='scoreAsc')){const option=make('option',text);option.value=value;globalSort.append(option);}globalSort.value=prefs.sort;globalSort.addEventListener('change',()=>{prefs.sort=globalSort.value;save();render();});settingsBody.append(label('组内排序',globalSort));
   for(const [key,text]of [['optimize','优化节点名标签显示'],['hideUnavail','隐藏不可用代理'],['hideInfoNodes','隐藏疑似订阅说明节点（仅影响展示）'],['autoClose','切换后关闭旧连接'],['showUdp','显示 UDP 标记'],['accordion','单组展开（手风琴）']]){
-    const check=make('input');check.type='checkbox';check.className='ui-switch';check.checked=prefs[key];check.dataset.preference=key;
+    const check=make('input');check.type='checkbox';check.setAttribute('role','switch');check.className='ui-switch';check.checked=prefs[key];check.dataset.preference=key;
     check.addEventListener('change',()=>{
       prefs[key]=check.checked;
       if(key==='accordion'&&check.checked){

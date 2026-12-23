@@ -2,7 +2,7 @@
 
 这是供第三方客户端按需使用的独立观测接口，默认关闭；Web 管理、订阅和代理转发不依赖它。当前契约修订 1.3，HTTP 契约为 [openapi-v1.json](openapi-v1.json)，确定性样例位于 `integration/fixtures/`。
 
-在“网关设置 → 维护与 API”开启“启用对外观测 API”，或通过脚本将 `api.enabled` 设置为 `true`；关闭时不监听端口，并停止 API 历史采集。旧配置没有该字段时按关闭处理，升级会取消相关服务自启。启停不重启转发核心。
+在“系统设置 → 维护与 API”开启“启用对外观测 API”，或通过脚本将 `api.enabled` 设置为 `true`；关闭时不监听端口，并停止 API 历史采集。旧配置没有该字段时按关闭处理，升级会取消相关服务自启。启停不重启转发核心。
 
 实例默认 `name` 为 LovestGateWay；`kind="paopaogateway"`、实例 UUID、认证和 API 路径保持稳定，供通用观测客户端使用。
 

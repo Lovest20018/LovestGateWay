@@ -2,7 +2,7 @@
 
 README 使用真实前端源码和完全虚构的演示数据生成截图，不连接运行中的网关。节点名称、统计值、版本显示及文档示例地址均不代表真实部署或性能结果。
 
-- `overview.png` 展示 v0.2.14 的亮色桌面概览与近 24 小时运行历史。
+- `overview.png` 展示 v0.2.19 的亮色桌面概览与近 24 小时运行历史。
 - `proxies.png`：桌面代理页面，亮色。
 - `mobile-dark.png`：390px 手机代理页面，暗色。
 - `device-remarks.png` 展示设备管理中的自动识别、MAC 与近期活动，取自 `scripts/verify-monitors-fixture.cjs` 生成的 `connections-device-manager-desktop.png`。

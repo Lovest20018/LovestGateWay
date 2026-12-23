@@ -115,17 +115,14 @@ async function exercise(browser) {
     await page.locator('.groups').getByRole('button', {name:'删除',exact:true}).last().waitFor();
     await page.waitForFunction(() => document.querySelector('.source-editor')?.dataset.editorState==='loaded');
     const pageTabs=page.getByRole('tablist',{name:'订阅与策略分栏',exact:true});
-    assert.deepEqual(await pageTabs.getByRole('tab').allTextContents(),['策略编辑','配置来源','最近操作']);
+    assert.deepEqual(await pageTabs.getByRole('tab').allTextContents(),['策略编辑','配置来源']);
     const groupName=page.locator('.groups > .item [data-field=name]').first(),savedName=await groupName.inputValue();
     await groupName.fill(savedName+' tab draft');await groupName.press('Tab');
     await pageTabs.getByRole('tab',{name:'配置来源',exact:true}).click();
     assert.equal(await page.locator('#source-type').isVisible(),false);await page.getByRole('button',{name:'切换配置来源',exact:true}).click();assert.equal(await page.locator('#source-type').isVisible(),true);
     assert.equal(await page.locator('.source-switch summary').count(),0);
     assert.equal(await page.locator('.ppgw-subscription-editor').isVisible(),false);
-    await pageTabs.getByRole('tab',{name:'最近操作',exact:true}).click();
-    assert.equal(await page.locator('.management-history').isVisible(),true);
-    assert.equal(await page.locator('.management-history details').count(),0);
-    assert.equal(await page.locator('.management-history .operation-list>li').count(),2);
+    await pageTabs.getByRole('tab',{name:'配置来源',exact:true}).focus();
     await page.keyboard.press('Home');
     assert.equal(await pageTabs.getByRole('tab',{name:'策略编辑',exact:true}).getAttribute('aria-selected'),'true');
     assert.equal(await groupName.inputValue(),savedName+' tab draft');await groupName.fill(savedName);await groupName.press('Tab');
@@ -149,7 +146,7 @@ async function exercise(browser) {
     await page.waitForFunction(()=>document.querySelector('.source-editor')?.dataset.editorState==='loaded'&&document.querySelector('.source-editor .groups'));
     await page.setViewportSize({width:1863,height:878});await layoutCheck();
     await page.screenshot({path:path.join(root,'dist/subscription-unified-'+kind+'-desktop.png'),animations:'disabled'});
-    for(const [tab,name]of [['配置来源','source'],['最近操作','recent']]){
+    for(const [tab,name]of [['配置来源','source']]){
       await pageTabs.getByRole('tab',{name:tab,exact:true}).click();
       await page.screenshot({path:path.join(root,'dist/subscription-'+name+'-'+kind+'-desktop.png'),animations:'disabled'});
       await page.setViewportSize({width:320,height:740});await page.waitForFunction(()=>document.querySelector('#shell-nav').getBoundingClientRect().right<=0);
@@ -164,7 +161,7 @@ async function exercise(browser) {
     const compact=await added.evaluate(item=>({height:item.getBoundingClientRect().height,groupTextareas:item.querySelectorAll('.editor-group-body textarea').length,width:item.getBoundingClientRect().width}));
     assert.ok(compact.height<=340,'a new desktop group must remain compact: '+JSON.stringify(compact));assert.equal(compact.groupTextareas,0);
     await added.screenshot({path:path.join(root,'dist/compact-node-group-'+kind+'-desktop.png')});
-    const appearance=page.getByRole('group',{name:'外观',exact:true});await setAppearance(page,'dark');await added.screenshot({path:path.join(root,'dist/compact-node-group-'+kind+'-dark.png')});await appearance.screenshot({path:path.join(root,'dist/appearance-segments-dark.png')});await setAppearance(page,'light');await appearance.screenshot({path:path.join(root,'dist/appearance-segments-light.png')});
+    const appearance=page.getByRole('group',{name:'外观模式',exact:true});await setAppearance(page,'dark');await added.screenshot({path:path.join(root,'dist/compact-node-group-'+kind+'-dark.png')});await appearance.screenshot({path:path.join(root,'dist/appearance-segments-dark.png')});await setAppearance(page,'light');await appearance.screenshot({path:path.join(root,'dist/appearance-segments-light.png')});
     await page.setViewportSize({width:375,height:844});
     await page.waitForFunction(()=>document.documentElement.scrollWidth<=innerWidth);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,JSON.stringify(await page.evaluate(()=>[...document.querySelectorAll('.source-editor *')].map(n=>({tag:n.tagName,cls:n.className,width:n.getBoundingClientRect().width,right:n.getBoundingClientRect().right})).filter(n=>n.right>innerWidth+1&&n.width>0).slice(0,20))));
@@ -194,9 +191,9 @@ async function exercise(browser) {
       assert.equal(saved, null);
       await name.fill('Edited native provider');
       await page.locator('.subs .item').first().getByRole('button',{name:'修改地址',exact:true}).click();await page.locator('.subs [data-field="url"]').first().fill('https://example.com/native-updated');
-      await page.getByRole('link', {name: '设置', exact: true}).click();
+      await page.getByRole('link', {name: '系统设置', exact: true}).click();
       await page.getByLabel('流量记录上限', {exact: true}).waitFor();
-      await page.getByRole('link', {name: '订阅', exact: true}).click();
+      await page.getByRole('link', {name: '订阅与策略', exact: true}).click();
       assert.equal(await name.inputValue(), 'Edited native provider');
       await page.locator('.editor-schedule > summary').click();
       const interval = page.getByLabel('订阅更新间隔', {exact: true});

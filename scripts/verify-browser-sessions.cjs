@@ -51,8 +51,8 @@ const output=path.resolve(process.argv[2]),origin='http://127.0.0.1:18948',passw
     const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(stored.preference,'retained');assert.equal(stored.secret,'');assert.deepEqual(stored.clashAPIConfigs,[{name:'one',secret:''},{name:'two',secret:''}]);
     assert.equal(await page.evaluate(()=>JSON.stringify({...localStorage}).includes('synthetic-password')),false);
     await page.reload();await page.locator('#connections-page').waitFor();assert.equal(requests.filter(row=>row.target.endsWith('/login')).length,2);
-    await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByText('退出未确认，请重试以撤销服务器会话。',{exact:true}).waitFor();assert.equal(await page.locator('#connections-page').isVisible(),true);
-    failLogout=false;await page.getByRole('button',{name:'退出登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).waitFor();assert.equal((await context.cookies()).some(row=>row.name==='ppgw_session'),false);
+    await page.locator('#shell-account > summary').click();await page.locator('#shell-logout').click();await page.getByText('退出未确认，请重试以撤销服务器会话。',{exact:true}).waitFor();assert.equal(await page.locator('#connections-page').isVisible(),true);
+    failLogout=false;await page.locator('#shell-account > summary').click();await page.locator('#shell-logout').click();await page.getByLabel('管理密码',{exact:true}).waitFor();assert.equal((await context.cookies()).some(row=>row.name==='ppgw_session'),false);
     assert.ok(requests.every(row=>row.authorization===undefined&&!row.target.includes(password)&&!row.target.includes(proof)));
     assert.deepEqual(JSON.parse(requests.findLast(row=>row.target.endsWith('/login')).body),{proof});assert.deepEqual(errors,[]);
     console.log(JSON.stringify({syntheticOnly:true,httpOnlyCookie:true,noPersistentProof:true,legacyCredentialsCleared:true,preferencesRetained:true,refreshRestoresSession:true,failedLogoutRetryable:true,confirmedLogoutClearsSession:true,noPermanentBearer:true,pageErrors:errors}));

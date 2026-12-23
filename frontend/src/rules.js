@@ -39,7 +39,7 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const geoVersion=make('small',undefined,'rules-geo-version');
   const geoButton=button('手动更新 GEO 数据',()=>{if(!busy&&!paused){confirmText.textContent='数据库每 24 小时会自动尝试更新。手动下载并重新加载 GEO 数据会引起连接中断，确认立即更新吗？';showDialog(confirmDialog,geoButton);}});
   const modes=modeControl(next=>perform('切换模式',async()=>{await request('/configs',{method:'PATCH',body:{mode:next}});mode=next;})),modeButton=modes.root,refreshButton=button('刷新',()=>refresh());
-  refreshButton.prepend(icon('history'));
+  refreshButton.prepend(icon('refresh'));
   const meta=make('div',undefined,'rules-meta');meta.append(count,enabledMeta,hitsMeta,geoVersion);
   titles.append(title,meta);header.append(titles,actions);
 
@@ -87,7 +87,7 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
   for(const [key,name] of ruleColumns){
     const th=make('th',name,numericColumns.has(key)?'num':'');th.scope='col';th.dataset.column=key;headRow.append(th);
     if(['enabled','type','payload','proxy'].includes(key))continue;
-    const control=make('input');control.type='checkbox';control.className='ui-switch';control.checked=visibleColumns[key];control.setAttribute('aria-label','显示规则列 '+name);
+    const control=make('input');control.type='checkbox';control.setAttribute('role','switch');control.className='ui-switch';control.checked=visibleColumns[key];control.setAttribute('aria-label','显示规则列 '+name);
     control.addEventListener('change',()=>{visibleColumns[key]=control.checked;saveColumns();applyColumns();});
     columnsBody.append(field(name,control));
   }
@@ -188,7 +188,7 @@ export function mountRules(host,{initialInfo,onUnauthorized=()=>{}}={}){
   function createRow(row){
     const tr=make('tr'),cells={};
     for(const [key] of ruleColumns){const cell=make('td',undefined,numericColumns.has(key)?'num':'');cell.dataset.column=key;cells[key]=cell;tr.append(cell);}
-    const toggle=make('input');toggle.type='checkbox';toggle.className='ui-switch';toggle.setAttribute('aria-label','启用规则 '+row.index);cells.enabled.append(toggle);
+    const toggle=make('input');toggle.type='checkbox';toggle.setAttribute('role','switch');toggle.className='ui-switch';toggle.setAttribute('aria-label','启用规则 '+row.index);cells.enabled.append(toggle);
     const target=button('',()=>{if(isGroup(proxies[view.row.proxy]))openGroup(view.row.proxy);});target.className='rule-target';
     const chain=make('span',undefined,'rule-chain'),badge=make('span',undefined,'rule-type');cells.proxy.append(target,chain);cells.type.append(badge);
     const view={tr,cells,toggle,target,chain,badge,row};

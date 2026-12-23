@@ -194,7 +194,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
   optionsSection.append(optionsTitle,optionsHost);
   (editor.header.parentElement.querySelector('.monitor')||editor.header.parentElement.querySelector('.editor-body'))?.append(optionsSection);
   const detachOptions = settings.attachOptions(optionsHost);
-  function setSettingsBusy(busy) { state.settingsBusy = busy; syncEditing(); updateApply(); }
+  function setSettingsBusy(busy) { state.settingsBusy = busy; syncEditing(); updateApply(false); }
   function show(message, failed = false, loadedNotice = false) {
     if (state.stopped) return;
     const detailed = loadedNotice && state.writeAllowed && String(message || '').length > 64;
@@ -250,10 +250,13 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
         const update=document.createElement('button');update.type='button';update.className='btn';update.textContent='更新此订阅';update.dataset.providerRefresh='';
         const status=document.createElement('p');status.className='ppgw-provider-status';status.dataset.providerStatus='';status.setAttribute('aria-live','polite');
         controls.append(mode,interval,update,status);item.append(controls);
-        mode.onchange=()=>{
+        const updateMode=()=>{
           const row=editor.providers()[Array.from(item.parentElement.querySelectorAll(':scope > .item')).indexOf(item)];
+          if(!row)return;
           row.update_mode=mode.value;row.update_interval ||= '1d';providerControls();
         };
+        mode.oninput=updateMode;
+        mode.onchange=updateMode;
         interval.oninput=()=>{
           const row=editor.providers()[Array.from(item.parentElement.querySelectorAll(':scope > .item')).indexOf(item)];
           row.update_interval=interval.value;
@@ -270,7 +273,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
       const mode=controls.querySelector('select'),interval=controls.querySelector('input'),update=controls.querySelector('button');
       mode.setAttribute('aria-label',row.name+' 更新方式');interval.setAttribute('aria-label',row.name+' 自动更新间隔');
       update.setAttribute('aria-label','更新此订阅：'+row.name);
-      if(mode.value!==(row.update_mode||'inherit'))mode.value=row.update_mode||'inherit';
+      if(document.activeElement!==mode&&mode.value!==(row.update_mode||'inherit'))mode.value=row.update_mode||'inherit';
       if(document.activeElement!==interval)interval.value=row.update_interval||'1d';
       interval.hidden=mode.value!=='auto';
       const busy=state.loading||state.active||state.settingsBusy||!state.loaded||!state.writeAllowed;
@@ -297,7 +300,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
 
   for(const type of ['input','change','click'])editor.header.parentElement.addEventListener(type,()=>updateApply(),{signal:lifetime.signal});
 
-  function updateApply() {
+  function updateApply(notify = true) {
     editor.setLoading?.(state.loading,state.loaded);
     const changed=hasChanges()||settings.editorOptionsChanged();
     const dirtyText=state.loaded?(changed?'有未保存的修改':'没有未保存的修改'):'';
@@ -306,6 +309,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
     if(dirtyState.textContent!==dirtyText)dirtyState.textContent=dirtyText;
     refreshNodes.disabled=state.stopped||state.loading||state.active||state.settingsBusy||!state.loaded||!state.writeAllowed;
     apply.disabled = state.stopped || state.loading || state.active || state.settingsBusy || !state.loaded || !state.writeAllowed || !changed;
+    if (notify) settings.notifyDraftChange?.();
   }
 
   async function refresh() {

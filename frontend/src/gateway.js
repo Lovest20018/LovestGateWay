@@ -32,15 +32,16 @@ export function mountGateway(root, options) {
   const dirty = new Map();
   let editor;
   const openHelp = new Set();
-  let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = false;
+  let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = false, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
   let passwordConfirmation = '', proxyCredentials = null;
-  let prepared, running = false, editorBusy = false, postUpload = null, stopped = false, modelRequest = 0, corePolling = null;
-  let gatewayUpdate = null, gatewayPolling = null, jobPolling = null, authPaused = false, managementTimer = null, managementPolling = false;
+  let prepared, running = false, editorBusy = false, lastSettingsBusy = null, updatingDirty = false, postUpload = null, stopped = false, modelRequest = 0, corePolling = null;
+  let gatewayUpdate = null, gatewayRefreshPromise = null, gatewayInitialFetched = false, lastMaintenanceView = false, maintenanceLoading = false, maintenanceData = null, gatewayPolling = null, jobPolling = null, authPaused = false, managementTimer = null, managementPolling = false;
   let activeActions = 0, unknownJobId = null, unknownReviewVersion = 0;
   const unknownReview = el('section', {class:'card glass unknown-task-review', hidden:true, 'data-unknown-settings-job':'', 'aria-label':'任务结果核对'});
   $('notice').after(unknownReview);
   const editorSettings = {
-    setEditorBusy: busy => { if(editorBusy!==busy){editorBusy=busy;updateDirty();} },
+    setEditorBusy: busy => { if(editorBusy!==busy){editorBusy=busy;if(!updatingDirty)updateDirty();} },
+    notifyDraftChange: () => { if(!updatingDirty)updateDirty(); },
     syncEditor: data => {
       if (!data.settings_revision) throw Error('配置已变化，请重新读取后再保存。');
       return load(data.settings_revision, data.source_details);
@@ -126,12 +127,20 @@ export function mountGateway(root, options) {
   function editorOption(key) { return key === 'ini.subtime' || key === 'ini.subcron'; }
   function otherSettingsChanged() { return [...dirty.keys()].some(key => !editorOption(key)); }
   function updateDirty() {
-    if (stopped) return;
+    if (stopped || updatingDirty) return;
+    updatingDirty = true;
+    try {
     const subscriptions = /^#\/(subscriptions|ppsub)(?:[?]|$)/.test(location.hash);
     const otherSettings = otherSettingsChanged();
     const editorDraft = [...dirty.keys()].some(editorOption) || sourceDraft?.changed || editor?.hasChanges();
+    window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'settings', dirty: otherSettings}}));
+    window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'subscriptions', dirty: Boolean(editorDraft)}}));
     const draftLocked = subscriptions ? otherSettings : editorDraft;
-    editor?.setSettingsBusy(running || otherSettings);
+    const nextSettingsBusy = running || otherSettings;
+    if (editor && nextSettingsBusy !== lastSettingsBusy) {
+      lastSettingsBusy = nextSettingsBusy;
+      editor.setSettingsBusy(nextSettingsBusy);
+    }
     const count = dirty.size;
     $('savebar').hidden = !model || subscriptions || draftLocked || (!count && !running);
     $('dirty-count').textContent = running ? (authPaused ? '任务已保留，重新登录后继续查询。' : '正在应用并验证，请稍候…') : `${count} 项设置待应用`;
@@ -150,6 +159,7 @@ export function mountGateway(root, options) {
       if (running || editorBusy || (draftLocked && node.getAttribute('role') !== 'tab')) { if (!('wasDisabled' in node.dataset)) node.dataset.wasDisabled = node.disabled ? '1' : '0'; node.disabled = true; }
       else if ('wasDisabled' in node.dataset) { node.disabled = node.dataset.wasDisabled === '1'; delete node.dataset.wasDisabled; }
     });
+    } finally { updatingDirty = false; }
   }
   function field(namespace, key, options = {}) {
     const spec = model.schema[namespace][key], meta = labels[key] || [key, ''];
@@ -175,7 +185,7 @@ export function mountGateway(root, options) {
     const describeInput = () => { if (meta[1]) input.setAttribute('aria-describedby', help.id); };
     if (spec.type === 'bool') {
       wrap.classList.add('toggle-field');
-      input = el('input', {id, type: 'checkbox', checked: saved, class:'ui-switch'});
+      input = el('input', {id, type: 'checkbox', role: 'switch', checked: saved, class:'ui-switch'});
       describeInput();
       wrap.append(el('div', {}, [title, help, detail]), input);
       input.onchange = () => setValue(namespace, key, input.checked);
@@ -189,7 +199,8 @@ export function mountGateway(root, options) {
       input = el('select', {id}, names.map(value => el('option', {value, text: value, selected: saved === value})));
     } else if (spec.type === 'probe_urls') input = el('textarea', {id, value: saved.join('\n'), rows: 3});
     else input = el('input', {id, type: spec.secret ? 'password' : ['int', 'optional_int'].includes(spec.type) ? 'number' : 'text',
-      value: spec.secret ? '' : saved, autocomplete: spec.secret ? 'new-password' : 'off',
+      value: spec.secret ? (dirty.has(namespace + '.' + key) ? String(dirty.get(namespace + '.' + key) ?? '') : '') : saved,
+      autocomplete: spec.secret ? 'new-password' : 'off',
       placeholder: spec.secret ? saved ? '已保存，留空保留' : '尚未设置' : ''});
     if (['int', 'optional_int'].includes(spec.type)) {
       input.min = spec.constraints[0]; input.max = spec.constraints[1]; input.step = 1;
@@ -218,7 +229,7 @@ export function mountGateway(root, options) {
   function fields(items) { return el('div', {class: 'field-grid'}, items.map(([ns, key, wide]) => field(ns, key, {wide}))); }
   function tabs(items, selected, select, label) {
     const choose = key => { select(key); navigationHost.querySelector('[aria-selected="true"]')?.focus({preventScroll:true}); };
-    return el('div', {class:'tabs page-tabs', role:'tablist', 'aria-label':label}, items.map(([key, text], index) => el('button', {
+    return el('div', {class:'tabs suite-page-tabs', role:'tablist', 'aria-label':label}, items.map(([key, text], index) => el('button', {
       id:'gateway-tab-'+key, type:'button', role:'tab', class:key===selected?'active':'', 'aria-selected':String(key===selected),
       'aria-controls':key==='editor'?'subscription-editor-panel':'content', tabIndex:key===selected?0:-1, text,
       onclick:()=>choose(key), onkeydown:event=>{
@@ -232,7 +243,7 @@ export function mountGateway(root, options) {
       value: passwordConfirmation, placeholder: '再次输入新密码'});
     input.oninput = () => { passwordConfirmation = input.value; };
     return card('修改管理密码', '填写新密码并再次确认后，页面底部会出现保存栏。点击“预览变更”，再在预览中“确认应用”。留空保留原密码；应用后请用新密码重新登录。', '01', [
-      el('div', {class: 'field-grid'}, [field('ini', 'clash_web_password'), el('div', {class: 'field'}, [
+      el('div', {class: 'field-grid', 'data-search-atomic': ''}, [field('ini', 'clash_web_password'), el('div', {class: 'field'}, [
         el('div',{class:'setting-field-heading'},[el('label', {htmlFor: input.id, text: '确认新管理密码'})]), input,
       ])]),
     ]);
@@ -270,7 +281,7 @@ export function mountGateway(root, options) {
       const show = password.type === 'password'; password.type = show ? 'text' : 'password';
       reveal.textContent = show ? '隐藏密码' : '显示密码'; reveal.setAttribute('aria-pressed', String(show));
     }});
-    const credentials = el('div', {class:'field-grid proxy-auth-fields'}, [
+    const credentials = el('div', {class:'field-grid proxy-auth-fields', 'data-search-atomic': ''}, [
       el('div', {class:'field'}, [el('div', {class:'setting-field-heading'}, [el('label', {htmlFor:username.id, text:'代理用户名'})]), username]),
       el('div', {class:'field'}, [el('div', {class:'setting-field-heading'}, [el('label', {htmlFor:password.id, text:'代理密码'})]), el('div', {class:'proxy-password-control'}, [password, reveal])]),
     ]);
@@ -355,7 +366,7 @@ export function mountGateway(root, options) {
     replacement.append(el('div',{class:'button-row'},[
       el('button',{type:'button',class:'btn',text:'生成新 Token',onclick:()=>{
         const token=[...crypto.getRandomValues(new Uint8Array(32))].map(v=>v.toString(16).padStart(2,'0')).join('');
-        newInput.value=token;setValue('api','read_token',token);newStatus.textContent='已生成，预览并应用后生效。请先复制新 Token。';
+        newInput.value=token;newInput.setCustomValidity('');setValue('api','read_token',token);newStatus.textContent='已生成，预览并应用后生效。请先复制新 Token。';
       }}),
       el('button',{type:'button',class:'btn',text:'复制新 Token',onclick:async()=>{
         try { if(!newInput.value)throw Error('请先填写或生成新 Token。'); await copyValue(newInput.value);showToast('新 Token 已复制，尚需预览并应用。',{tone:'success'}); }
@@ -365,16 +376,16 @@ export function mountGateway(root, options) {
     section.append(toggle,connection,grid,el('div',{class:'observer-api-token-grid'},[currentField,replacement]));
     showAddress(); return section;
   }
-  function settingsContent() {
+  function settingsContentFor(targetCategory) {
     const result = [];
-    if (category === 'access') {
+    if (targetCategory === 'access') {
       result.push(passwordCard());
       result.push(proxyAccessCard());
       result.push(card('管理页面访问', '限制可访问管理页面和管理接口的设备。', '03', [fields([['ini', 'admin_cidr', true]])]));
       result.push(card('流量记录', '核心统计与 API 持久历史分别控制。', '04', [fields([
         ['ini', 'net_rec'], ['ini', 'max_rec'], ['ini', 'net_cleanday'], ['ini', 'traffic_window_min'],
       ])]));
-    } else if (category === 'maintenance') {
+    } else if (targetCategory === 'maintenance') {
       result.push(gatewayUpdateCard());
       result.push(card('维护计划', '按需开启 Mihomo 自动更新，调度时区同时用于订阅和维护。', '01', [fields([
         ['maintenance', 'auto_update'], ['service', 'TZ'],
@@ -387,7 +398,7 @@ export function mountGateway(root, options) {
         ...(model.schema.maintenance.core_variant ? [fields([['maintenance','core_variant']])] : []),
         status, el('div', {class: 'divider'}), actions, localCoreForm()]));
       result.push(observerApiCard());
-    } else if (category === 'network') {
+    } else if (targetCategory === 'network') {
       result.push(card('网卡与监听', 'Debian 继续管理宿主 IP、默认路由和时钟。', '01', [fields([
         ['service', 'PPGW_INTERFACE'], ['service', 'PPGW_IPV6'], ['service', 'PPGW_WEB_LISTEN'], ['service', 'PPGW_DNS_LISTEN'],
       ])]));
@@ -403,7 +414,7 @@ export function mountGateway(root, options) {
       const box = boxOptions(valueOf('ini', 'box'));
       const toggles = el('div', {class: 'field-grid'});
       for (const [key, title] of [['route.block_bittorrent', '阻断 BitTorrent'], ['route.block_quic', '阻断 QUIC'], ['route.block_unknown', '阻断未知流量']]) {
-        const id = 'box-' + key, input = el('input', {id, type: 'checkbox', checked: box[key], class:'ui-switch'});
+        const id = 'box-' + key, input = el('input', {id, type: 'checkbox', role: 'switch', checked: box[key], class:'ui-switch'});
         input.onchange = () => {
           box[key] = input.checked;
           setValue('ini', 'box', Object.entries(box).map(([name, enabled]) => `${name}=${enabled}`).join(','));
@@ -417,6 +428,46 @@ export function mountGateway(root, options) {
       ])]));
     }
     return result;
+  }
+  function settingsContent() {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return settingsContentFor(category);
+    const categories = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与 API']];
+    const matched = [];
+    for (const [key, label] of categories) {
+      for (const section of settingsContentFor(key)) {
+        const text = (section.textContent || '').toLowerCase();
+        const hitFields = [...section.querySelectorAll('.field')].filter(node => (node.textContent || '').toLowerCase().includes(q));
+        if (!text.includes(q)) continue;
+        for (const unit of section.querySelectorAll('[data-search-unit]')) {
+          const unitMatched = hitFields.some(hit => unit.contains(hit)) || (unit.textContent || '').toLowerCase().includes(q);
+          if (!unitMatched) { unit.hidden = true; continue; }
+          if (unit.tagName === 'DETAILS') unit.open = true;
+        }
+        if (hitFields.length && hitFields.length < section.querySelectorAll('.field').length) {
+          for (const node of section.querySelectorAll('.field')) {
+            if (hitFields.includes(node)) continue;
+            const unit = node.closest('[data-search-unit]');
+            if (unit && !unit.hidden) continue;
+            const atomicGroup = node.closest('[data-search-atomic]');
+            if (atomicGroup && hitFields.some(hit => atomicGroup.contains(hit))) continue;
+            node.hidden = true;
+          }
+        }
+        for (const details of section.querySelectorAll('details:not([data-search-unit])')) {
+          if (hitFields.some(hit => details.contains(hit))) details.open = true;
+        }
+        const heading = section.querySelector('.card-heading');
+        if (heading) {
+          const title = heading.querySelector('h2');
+          const row = el('div', {class: 'card-heading-row'}, [title, el('span', {class: 'ui-badge settings-search-card-tag', 'data-tone': 'info', text: label})]);
+          heading.prepend(row);
+        }
+        section.dataset.searchCategory = key;
+        matched.push(section);
+      }
+    }
+    return matched.length ? matched : [el('div', {class: 'card glass empty-state'}, [el('h2', {text: '未找到匹配的设置项'}), el('p', {class: 'subtext', text: '试试更换关键词，例如“密码”“UDP”“QUIC”“DNS”“API”或清空搜索。'})])];
   }
   function assetCard() {
     const filename = el('input', {id: 'asset-name', value: 'custom.ovpn', maxLength: 100});
@@ -432,7 +483,7 @@ export function mountGateway(root, options) {
       } catch (error) { postUpload = null; notice(error.message, 'error'); }
     }});
     return card('导入 OpenVPN 配置', '导入后预览并确认切换到 OpenVPN。LovestSub JSON 可在“订阅与策略”中导入。', '04', [
-      el('div', {class: 'field-grid'}, [el('div', {class: 'field'}, [el('label', {htmlFor: filename.id, text: '保存名称'}), filename]),
+      el('div', {class: 'field-grid', 'data-search-atomic': ''}, [el('div', {class: 'field'}, [el('label', {htmlFor: filename.id, text: '保存名称'}), filename]),
         el('div', {class: 'field wide'}, [el('label', {htmlFor: file.id, text: '选择文件'}), file])]),
       el('label', {class: 'checkline'}, [overwrite, document.createTextNode('允许覆盖同名文件（覆盖前创建备份）')]),
       el('div', {class: 'button-row asset-form'}, [upload, el('button', {class: 'button secondary', text: '重启应用资源', onclick: () => preview(true)})]),
@@ -485,6 +536,7 @@ export function mountGateway(root, options) {
         const ppsub = await selected.text();
         if (stopped || sourceDraft !== draft || draft.reading !== read) return;
         draft.ppsub = checkedPpsub(JSON.parse(ppsub)); draft.changed = true;
+        updateDirty();
         notice('LovestSub 文件已选中，预览并确认后才会切换来源。');
       } catch(error) {
         if (sourceDraft === draft && draft.reading === read) {
@@ -524,13 +576,17 @@ export function mountGateway(root, options) {
     return section;
   }
   function renderSubscriptionGlobals() {
-    if (subscriptionControls) subscriptionControls.replaceChildren(...(model ? subscriptionGlobals() : []));
+    if (subscriptionControls) { lastSettingsBusy = null; subscriptionControls.replaceChildren(...(model ? subscriptionGlobals() : [])); }
   }
   let sessionReset = false;
   const navigationHost = el('div', {class:'page-navigation'});
+  const searchInput = el('input', {type:'search', class:'input', id:'settings-search', placeholder:'搜索设置项，如 密码 / UDP / QUIC / API / DNS…', 'aria-label':'搜索设置项'});
+  const searchClear = el('button', {type:'button', class:'btn btn-ghost btn-sm', text:'清除', hidden:true, onclick:() => { searchQuery = ''; searchInput.value = ''; render(); searchInput.focus(); }});
+  const searchMeta = el('span', {class:'settings-search-meta', hidden:true});
+  searchInput.addEventListener('input', () => { searchQuery = searchInput.value; searchClear.hidden = !searchQuery; render(); });
+  const searchBar = el('div', {class:'settings-search-bar', hidden:true}, [searchInput, searchMeta, searchClear]);
   const statusHost = el('section', {class:'ppgw-management', 'aria-label':'运行状态'});
-  const recentHost = el('section', {class:'management-history card glass', 'aria-label':'最近操作'});
-  root.querySelector('#content').before(navigationHost, statusHost);
+  root.querySelector('#content').before(navigationHost, searchBar, statusHost);
   let statusFingerprint = '', checking = false;
   function renderManagement() {
     const data = model?.management;
@@ -540,31 +596,24 @@ export function mountGateway(root, options) {
     if(fingerprint===statusFingerprint&&statusHost.childElementCount)return;
     statusFingerprint=fingerprint;
     const names = {loaded:'已核对当前运行配置与管理服务',saved_pending:'保存版本与运行状态待核对',retained:'候选校验未通过，沿用上次成功配置',recovery_required:'需要恢复，请检查管理事务',unknown:'运行配置与管理服务尚待核对'};
-    const rows = data?.recent || [];
     const policyText = data?.policy_state==='loaded'?' · 本地覆盖策略已加载':model?.source.local_policy?' · 已保存本地覆盖策略，加载结果待确认':'';
     const coreText=coreLoaded?' · 核心配置已加载':'';
     const heading = el('p',{role:'status',text:'运行模式：' + (modeNames[model?.running_mode] || model?.running_mode || '暂时无法确认') + coreText + ' · ' + (names[data?.state] || names.unknown) + policyText});
-    const records = el('ol',{class:'operation-list'});
-    for (const row of rows) {
-      const kind = {gateway_check:'网关版本检查',gateway_update:'网关升级',config:'配置修改',policy:'策略保存',policy_reset:'恢复原策略',asset:'资源导入',refresh_nodes:'订阅更新',check:'Mihomo 检查',update:'Mihomo 更新',rollback:'Mihomo 回退',scheduled:'自动维护'}[row.kind] || '订阅与策略';
-      const when = new Date((row.started_at || row.created_at || row.updated_at)*1000).toLocaleString();
-      const outcome={core_inactive:'已保存待加载',staged:'已暂存待加载',retained:'部分获取失败，沿用旧节点',unchanged:'内容未变，无需重启',updated:'已更新并加载'}[row.outcome];
-      const errorText=row.error==='MANAGEMENT_BUSY'?'该次操作因其他管理任务占用未执行':row.error?message(row.error):'';
-      records.append(el('li',{},[el('div',{class:'operation-heading'},[el('strong',{text:kind}),el('span',{class:'operation-state',text:statusNames[row.status] || '待核对'})]),el('p',{class:'subtext',text:`${when} · ${phaseNames[row.phase || row.stage] || '已记录'}${outcome?' · '+outcome:''}${errorText?' · '+errorText:''}${row.recovery==='check_required'?' · 请核实运行与恢复状态':''}${row.backup?' · 备份 '+row.backup:''}`})]));
-    }
     const check = data?.verification;
     const checkNames={core_ini:'网关配置',service_environment:'启动环境',mihomo_source_policy:'Mihomo 来源与策略',management_services:'管理服务',observer_api:'观测 API'};
     const detail=check?.checked_at ? `最近核对：${new Date(check.checked_at*1000).toLocaleString()} · ${!check.current?'运行状态已变化，等待重新核对':check.result==='verified'?'通过':message(check.error)}${check.checks?.length?' · '+check.checks.map(key=>checkNames[key]||key).join('、'):''}` : '自动核对运行配置与管理服务；核对不应用修改或重启服务。';
     const previousDetail=statusHost.querySelector('.management-check-details');
     const checkDetails=el('details',{class:'management-check-details'},[el('summary',{text:'核对详情'}),el('p',{class:'subtext',text:detail})]);
     checkDetails.open=!!(previousDetail?.open||check?.checked_at&&(!check.current||check.result!=='verified')||['retained','recovery_required'].includes(data?.state));
-    statusHost.replaceChildren(el('div',{class:'management-status-row'},[heading,el('button',{class:'button',type:'button','data-recheck':'',disabled:checking,text:checking?'正在核对…':'重新核对',onclick:async()=>{
-      checking=true;renderManagement();
-      try { await api('recheck',{}); const fresh=await api('status'); if(!stopped&&model){model.management=fresh.management;model.runtime=fresh.runtime;model.running_mode=fresh.running_mode;model.recovery_required=fresh.recovery_required;} }
-      catch(error){if(!stopped)notice(error.message,'error');}
-      finally {checking=false;if(!stopped)renderManagement();}
-    }})]),checkDetails);
-    recentHost.replaceChildren(el('div',{class:'card-heading'},[el('h2',{text:'最近操作'}),el('p',{class:'subtext',text:'展示最近 '+rows.length+' 条已记录的配置、订阅与核心维护操作。'})]),rows.length?records:el('p',{class:'empty-state',text:'暂无操作记录。'}));
+    statusHost.replaceChildren(el('div',{class:'management-status-row'},[heading,el('div',{class:'button-row'},[
+      el('a',{href:'#/diagnostics?tab=recent',class:'management-history-link',text:'查看操作记录 →'}),
+      el('button',{class:'button',type:'button','data-recheck':'',disabled:checking,text:checking?'正在核对…':'重新核对',onclick:async()=>{
+        checking=true;renderManagement();
+        try { await api('recheck',{}); const fresh=await api('status'); if(!stopped&&model){model.management=fresh.management;model.runtime=fresh.runtime;model.running_mode=fresh.running_mode;model.recovery_required=fresh.recovery_required;} showToast('已完成运行配置核对。',{tone:'success'}); }
+        catch(error){if(!stopped){notice(error.message,'error');showToast(error.message,{tone:'error'});}}
+        finally {checking=false;if(!stopped)renderManagement();}
+      }}),
+    ])]),checkDetails);
   }
   async function pollManagement() {
     clearTimeout(managementTimer); timers.delete(managementTimer);
@@ -579,19 +628,93 @@ export function mountGateway(root, options) {
       if (!stopped && !authPaused) { managementTimer=setTimeout(()=>{timers.delete(managementTimer);pollManagement();},5000);timers.add(managementTimer); }
     }
   }
+  function clearSearch() {
+    searchQuery = '';
+    searchInput.value = '';
+    searchClear.hidden = true;
+  }
+  function replaceHash(nextHash) {
+    appliedHashRoute = nextHash;
+    if (options.replaceRoute) options.replaceRoute(nextHash);
+    else if (location.hash !== nextHash) history.replaceState(history.state, '', nextHash);
+  }
+  function syncMountedMaintenance(forceRefresh = false) {
+    if (stopped || !model) return;
+    const mountedGateway = Boolean($('gateway-release-state'));
+    const enteringMaintenance = mountedGateway && !lastMaintenanceView;
+    lastMaintenanceView = mountedGateway;
+    if (mountedGateway) {
+      paintGateway();
+      if (!gatewayUpdate || enteringMaintenance || forceRefresh) void refreshGatewayStatus({silent: true});
+    }
+    if ($('maintenance-state')) {
+      if (maintenanceData) maintenanceState(maintenanceData);
+      if (!maintenanceLoading && !corePolling) {
+        const record = pendingCore();
+        if (record) { void followCore(record); return; }
+        if (enteringMaintenance || forceRefresh || !maintenanceData) {
+          maintenanceLoading = true;
+          api('maintenance', undefined, 'subscription').then(async data => {
+            if (stopped) return;
+            maintenanceData = data;
+            const state = maintenanceState(data);
+            if (state.busy && !running) await followCore(data.operation);
+          }).catch(() => {}).finally(() => { maintenanceLoading = false; });
+        }
+      }
+    }
+  }
+  function focusPassword() {
+    if (stopped) return;
+    category = 'access';
+    clearSearch();
+    replaceHash('#/settings?tab=access');
+    if (!model) { pendingFocusPassword = true; render(); return; }
+    pendingFocusPassword = false;
+    render();
+    const target = root.querySelector('#setting-ini-clash_web_password');
+    if (target) {
+      target.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center'});
+      target.focus({preventScroll: true});
+    }
+  }
+  function refreshStatus() {
+    if (stopped) return;
+    void pollManagement();
+    syncMountedMaintenance(true);
+  }
   function render() {
     if (stopped) return;
-    const page = /^#\/(subscriptions|ppsub)(?:[?]|$)/.test(location.hash) ? 'subscriptions' : 'settings';
+    const hash = location.hash || '';
+    const page = /^#\/(subscriptions|ppsub)(?:[?]|$)/.test(hash) ? 'subscriptions' : 'settings';
     const editing = page === 'subscriptions';
+    const queryIndex = hash.indexOf('?');
+    const params = new URLSearchParams(queryIndex >= 0 ? hash.slice(queryIndex + 1) : '');
+    const requestedTab = params.get('tab') || '';
+    const focusTarget = params.get('focus') || '';
+    if (hash !== appliedHashRoute) {
+      appliedHashRoute = hash;
+      if (editing) { subscriptionPage = ['editor','source'].includes(requestedTab) ? requestedTab : 'editor'; pendingFocusPassword = false; }
+      else {
+        category = ['access','network','advanced','maintenance'].includes(requestedTab) ? requestedTab : 'access';
+        if (focusTarget === 'password') { category = 'access'; clearSearch(); pendingFocusPassword = true; }
+        else if (category !== 'access') pendingFocusPassword = false;
+      }
+    }
     const showEditor = editing && subscriptionPage === 'editor';
+    const settingsTabs = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与 API']];
+    const subscriptionTabs = [['editor','策略编辑'],['source','配置来源']];
+    const activeTabLabel = (editing ? subscriptionTabs : settingsTabs).find(([k]) => k === (editing ? subscriptionPage : category))?.[1] || '';
     root.closest('.ppgw-workspace').dataset.page = page;
-    $('page-title').textContent = page === 'subscriptions' ? '订阅与策略' : '网关设置';
+    $('page-title').textContent = page === 'subscriptions' ? '订阅与策略' : '系统设置';
     $('page-description').textContent = page === 'subscriptions' ? '在同一编辑器中维护订阅、分组与规则，保存后应用到当前网关。' : '按需配置网关，应用前查看生效方式与影响。';
-    document.title = $('page-title').textContent + ' · LovestGateWay';
+    window.dispatchEvent(new CustomEvent('ppgw-route-meta', {detail: {primary: page, subLabel: activeTabLabel}}));
     $('mode-label').textContent = model ? modeNames[model.settings.ini.mode] || model.settings.ini.mode : '连接中';
     renderManagement();
-    navigationHost.replaceChildren(editing ? tabs([['editor','策略编辑'],['source','配置来源'],['recent','最近操作']],subscriptionPage,key=>{subscriptionPage=key;render();},'订阅与策略分栏') :
-      tabs([['access','访问与统计'],['maintenance','维护与 API'],['network','网络与出站'],['advanced','高级选项'],['recent','最近操作']],category,key=>{category=key;render();},'网关设置分栏'));
+    navigationHost.replaceChildren(editing ? tabs(subscriptionTabs, subscriptionPage, key => { pendingFocusPassword = false; subscriptionPage = key; replaceHash(`#/subscriptions?tab=${key}`); render(); }, '订阅与策略分栏') :
+      tabs(settingsTabs, category, key => { pendingFocusPassword = false; category = key; clearSearch(); replaceHash(`#/settings?tab=${key}`); render(); }, '系统设置分栏'));
+    searchBar.hidden = editing || !model;
+    searchMeta.hidden = !searchQuery.trim();
     $('content').setAttribute('role','tabpanel');
     $('content').setAttribute('aria-labelledby','gateway-tab-'+(editing?subscriptionPage:category));
     $('reload').hidden = editing;
@@ -611,8 +734,11 @@ export function mountGateway(root, options) {
     const items = [];
     if (!model) {
       if (!editing) items.push(el('div', {class: 'card glass empty-state', text: '正在读取网关配置…'}));
-    } else if ((editing?subscriptionPage:category)==='recent') items.push(recentHost);
-    else if (!editing) items.push(...settingsContent());
+    } else if (!editing) {
+      const cards = settingsContent();
+      if (searchQuery.trim()) searchMeta.textContent = cards[0]?.classList.contains('empty-state') ? '0 项匹配' : `跨分栏匹配 ${cards.length} 个分区`;
+      items.push(...cards);
+    }
     else if (subscriptionPage==='source') items.push(sourceCard());
     else if(dirty.size) items.push(el('div',{class:'subscription-draft-actions'},[el('span',{class:'subtext',text:'更新计划有未保存修改，将与编辑器一起应用。'}),el('button',{class:'btn',text:'放弃更新计划',onclick:()=>{for(const key of ['ini.subtime','ini.subcron'])dirty.delete(key);render();}})]));
     renderSubscriptionGlobals();
@@ -620,6 +746,52 @@ export function mountGateway(root, options) {
     $('content').setAttribute('aria-busy', String(!model));
     $('policy-actions').hidden = !showEditor || !model?.source.local_policy;
     updateDirty();
+    syncMountedMaintenance();
+    if (!editing && pendingFocusPassword && model) {
+      pendingFocusPassword = false;
+      replaceHash('#/settings?tab=access');
+      const target = root.querySelector('#setting-ini-clash_web_password');
+      if (target) {
+        target.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center'});
+        target.focus({preventScroll: true});
+      }
+    }
+  }
+  const fieldCategories = {
+    'ini.clash_web_password':'access','ini.openport':'access','ini.openport_auth':'access','ini.proxy_cidr':'access',
+    'ini.admin_cidr':'access','ini.net_rec':'access','ini.max_rec':'access','ini.net_cleanday':'access','ini.traffic_window_min':'access',
+    'service.PPGW_INTERFACE':'network','service.PPGW_IPV6':'network','service.PPGW_WEB_LISTEN':'network','service.PPGW_DNS_LISTEN':'network',
+    'ini.dns_ip':'network','ini.dns_port':'network','ini.fake_cidr':'network','ini.udp_enable':'network','ini.udp_max_sessions':'network','ini.udp_reserved_sessions':'network',
+    'ini.mode':'network','ini.socks5_ip':'network','ini.socks5_port':'network','ini.socks5_username':'network','ini.socks5_password':'network',
+    'ini.ovpnfile':'network','ini.ovpn_username':'network','ini.ovpn_password':'network',
+    'ini.box':'advanced','ini.splice_threshold':'advanced','ini.fast_node':'advanced','ini.test_node_url':'advanced','ini.ext_node':'advanced',
+    'ini.fall_direct':'advanced','ini.dns_burn':'advanced','ini.ex_dns':'advanced','ini.pplog':'advanced','ini.pplog_uuid':'advanced',
+    'maintenance.auto_update':'maintenance','service.TZ':'maintenance','maintenance.core_variant':'maintenance',
+    'api.enabled':'maintenance','api.name':'maintenance','api.listen':'maintenance','api.port':'maintenance','api.probe_urls':'maintenance',
+    'api.read_token':'maintenance','maintenance.history_enabled':'maintenance','maintenance.history_retention_days':'maintenance',
+  };
+  function firstInvalidDirtyField() {
+    if (!model) return null;
+    for (const [path, value] of dirty) {
+      if (editorOption(path)) continue;
+      const [ns, key] = path.split('.');
+      const spec = model.schema?.[ns]?.[key];
+      if (!spec) continue;
+      if (spec.type === 'int' || spec.type === 'optional_int') {
+        if (value === '' || value == null) { if (spec.type === 'int') return {ns, key, category: fieldCategories[path] || category}; continue; }
+        const num = Number(value);
+        const [min, max] = spec.constraints || [-Infinity, Infinity];
+        if (!Number.isInteger(num) || num < min || num > max) return {ns, key, category: fieldCategories[path] || category};
+      } else if (spec.type === 'observer_token') {
+        if (typeof value === 'string' && value !== '') {
+          if (value.length < 32 || value.length > 256) return {ns, key, category: fieldCategories[path] || category, message: '观测 API Token 长度需为 32 到 256 个可见 ASCII 字符，且不能包含空格。'};
+          if (!/^[\x21-\x7e]+$/.test(value)) return {ns, key, category: fieldCategories[path] || category, message: '观测 API Token 仅支持可见 ASCII 字符，不能包含空格或中文。'};
+        }
+      } else if (spec.type === 'choice' && Array.isArray(spec.constraints?.[0])) {
+        if (!spec.constraints[0].includes(value)) return {ns, key, category: fieldCategories[path] || category};
+      }
+    }
+    return null;
   }
   function patchBody() {
     const patch = {};
@@ -629,17 +801,49 @@ export function mountGateway(root, options) {
   async function preview(forceRestart = false) {
     const proxyError = proxyAuthError();
     if (proxyError) {
-      category = 'access'; render(); notice(proxyError, 'error');
+      clearSearch(); category = 'access'; replaceHash('#/settings?tab=access'); render(); notice(proxyError, 'error');
       $('setting-proxy-' + (!proxyCredentials?.username || proxyCredentials.username.includes(':') ? 'username' : 'password'))?.focus();
       return;
     }
     if (dirty.has('ini.clash_web_password')) {
       const password = dirty.get('ini.clash_web_password');
-      if (password.length < 8) { notice('管理密码至少需要 8 个字符。', 'error'); return; }
-      if (password !== passwordConfirmation) { notice('两次输入的管理密码不一致，请重新确认。', 'error'); return; }
+      if (password.length < 8) { clearSearch(); category = 'access'; replaceHash('#/settings?tab=access'); render(); notice('管理密码至少需要 8 个字符。', 'error'); $('setting-ini-clash_web_password')?.focus(); return; }
+      if (password !== passwordConfirmation) { clearSearch(); category = 'access'; replaceHash('#/settings?tab=access'); render(); notice('两次输入的管理密码不一致，请重新确认。', 'error'); $('setting-password-confirm')?.focus(); return; }
     }
-    const controls = [...root.querySelectorAll('#content input,#content select,#content textarea'), ...(subscriptionControls?.querySelectorAll('input,select,textarea') || [])];
-    if (controls.filter(node => !node.closest('.core-local-form')).some(node => !node.reportValidity())) return;
+    const invalidDirty = firstInvalidDirtyField();
+    if (invalidDirty) {
+      const targetId = `setting-${invalidDirty.ns}-${invalidDirty.key}`;
+      const existing = root.querySelector('#' + CSS.escape(targetId));
+      if (!existing || existing.closest('[hidden]') || searchQuery.trim() || category !== invalidDirty.category) {
+        clearSearch(); category = invalidDirty.category; replaceHash(`#/settings?tab=${invalidDirty.category}`); render();
+      }
+      const revealed = root.querySelector('#' + CSS.escape(targetId));
+      if (revealed) {
+        if (invalidDirty.message) {
+          revealed.setCustomValidity(invalidDirty.message);
+          revealed.addEventListener('input', () => revealed.setCustomValidity(''), {once: true});
+          notice(invalidDirty.message, 'error');
+        }
+        revealed.focus();
+        revealed.reportValidity();
+      }
+      return;
+    }
+    const controls = [...root.querySelectorAll('#content input,#content select,#content textarea'), ...(subscriptionControls?.querySelectorAll('input,select,textarea') || [])]
+      .filter(node => !node.closest('.core-local-form'));
+    const invalid = controls.find(node => !node.checkValidity());
+    if (invalid) {
+      if (invalid.closest('[hidden]') || searchQuery.trim()) {
+        const targetCategory = invalid.closest('[data-search-category]')?.dataset.searchCategory || category;
+        const targetId = invalid.id;
+        clearSearch(); category = targetCategory; replaceHash(`#/settings?tab=${targetCategory}`); render();
+        const revealed = targetId ? root.querySelector('#' + CSS.escape(targetId)) : null;
+        if (revealed) { revealed.focus(); revealed.reportValidity(); }
+      } else {
+        invalid.reportValidity();
+      }
+      return;
+    }
     $('preview').disabled = true;
     try {
       if (editor?.hasChanges()) throw Error('请先保存或重新读取编辑器中的修改，再应用全局选项或网关设置。');
@@ -718,7 +922,12 @@ export function mountGateway(root, options) {
             setValue('ini', 'mode', 'ovpn');
             setValue('ini', 'ovpnfile', uploaded);
             render(); notice('OpenVPN 文件已保存。请预览并确认切换到导入的配置，也可通过“重启应用资源”应用同名资源。', 'success');
-          } else notice(job.result?.runtime?.reason === 'core_inactive' ? '配置已保存，转发核心当前未加载此次变更。请通过管理脚本检查服务状态。' : '配置已应用，运行状态验收通过。', 'success');
+            showToast('OpenVPN 文件已保存，可预览切换。', {tone: 'success'});
+          } else {
+            const doneMsg = job.result?.runtime?.reason === 'core_inactive' ? '配置已保存，转发核心当前未加载此次变更。请通过管理脚本检查服务状态。' : '配置已应用，运行状态验收通过。';
+            notice(doneMsg, 'success');
+            showToast(job.result?.runtime?.reason === 'core_inactive' ? '配置已保存（核心未运行）。' : '配置已应用并验收通过。', {tone: 'success'});
+          }
           return;
         }
       } catch (error) {
@@ -789,6 +998,10 @@ export function mountGateway(root, options) {
     const retryAt = data.operation?.retry_at;
     const reason = data.operation?.error === 'RELEASE_RATE_LIMITED' ? 'GitHub 版本查询已限流。' + (retryAt ? `可在 ${new Date(retryAt * 1000).toLocaleString()} 后重试。` : '请稍后重试。') + '已安装的 Mihomo 可继续使用，也可使用下方本地文件更新。' : (data.operation?.message || '核心维护未完成，请检查维护服务状态。');
     const detail = failed ? reason + (data.operation?.error ? `（${data.operation.error}）` : '') : '';
+    if (!data.core) {
+      if ($('maintenance-state')) $('maintenance-state').textContent = detail || (busy ? '核心维护正在后台执行。' : '暂时无法读取 Mihomo 核心状态。');
+      return {failed, busy, detail};
+    }
     const cpu = data.core.architecture ? ` · 当前型号 ${data.core.installed_architecture || '未识别'} · ${data.core.selection === 'auto' ? '自动目标' : '指定目标'} ${data.core.architecture}` : '';
     const selection = data.core.selection_supported === false ? ' · 当前系统未确认支持指定型号，请选择自动或较低型号' :
       data.core.cpu_detection === 'baseline-fallback' ? ' · CPU 检测未确认更高等级，按 v1 兼容处理' : '';
@@ -811,6 +1024,7 @@ export function mountGateway(root, options) {
           if (!own) { notice('尚未查到本次维护任务的结果，正在继续核对；不会重复提交安装。'); continue; }
           data = {...data, operation: own};
         }
+        maintenanceData = data;
         const state = maintenanceState(data);
         if (state.busy) { notice('维护任务正在后台执行，重启期间会自动重新连接并继续查询。'); continue; }
         if (!['complete','failed','interrupted'].includes(data.operation?.status)) continue;
@@ -851,11 +1065,6 @@ export function mountGateway(root, options) {
         el('button', {id:'gateway-release-query', type:'button', class:'button secondary', text:'查询更新结果', onclick:()=>resumeGateway()}),
       ]),
     ]);
-    later(async () => {
-      paintGateway();
-      try { gatewayUpdate = await api('gateway-update'); paintGateway(); if (gatewayUpdate.operation && ['queued','running'].includes(gatewayUpdate.operation.status) && !gatewayPolling) await followGateway(gatewayUpdate.operation.id); }
-      catch (error) { if ($('gateway-release-state')) $('gateway-release-state').textContent = error.message; }
-    }, 0);
     return box;
   }
   function paintGateway() {
@@ -917,13 +1126,28 @@ export function mountGateway(root, options) {
     })().finally(() => { gatewayPolling = null; syncRunning(); });
     return gatewayPolling;
   }
+  async function refreshGatewayStatus({silent = false} = {}) {
+    const record = pendingGateway();
+    if (record) return followGateway(record.id);
+    if (gatewayPolling) return gatewayPolling;
+    if (gatewayRefreshPromise) return gatewayRefreshPromise;
+    gatewayRefreshPromise = api('gateway-update').then(async data => {
+      if (stopped) return;
+      gatewayInitialFetched = true;
+      gatewayUpdate = data;
+      paintGateway();
+      if (['queued','running'].includes(gatewayUpdate.operation?.status) && !gatewayPolling) {
+        await followGateway(gatewayUpdate.operation.id);
+      }
+    }).catch(error => {
+      if (stopped) return;
+      if (silent) { if ($('gateway-release-state')) $('gateway-release-state').textContent = error.message; }
+      else notice(error.message, 'error');
+    }).finally(() => { gatewayRefreshPromise = null; });
+    return gatewayRefreshPromise;
+  }
   async function resumeGateway() {
-    try {
-      const record = pendingGateway();
-      if (record) return await followGateway(record.id);
-      gatewayUpdate = await api('gateway-update'); paintGateway();
-      if (['queued','running'].includes(gatewayUpdate.operation?.status)) await followGateway(gatewayUpdate.operation.id);
-    } catch (error) { notice(error.message, 'error'); }
+    return refreshGatewayStatus({silent: false});
   }
   async function gatewayAction(action) {
     if (!coreAvailable() || pendingGateway()) return;
@@ -965,7 +1189,7 @@ export function mountGateway(root, options) {
     const sha = el('input', {id: 'core-local-sha', type: 'text', placeholder: '64 位官方 SHA256', required: true, pattern: '[0-9a-fA-F]{64}', autocomplete: 'off', spellcheck: false});
     const progress = el('p', {id: 'core-upload-progress', class: 'subtext', role: 'status', text: ''});
     const field = (label, input) => el('div', {class: 'field'}, [el('label', {htmlFor: input.id, text: label}), input]);
-    const form = el('form', {class: 'core-local-form'}, [
+    const form = el('form', {class: 'core-local-form', 'data-search-atomic': ''}, [
       el('p', {class: 'subtext', text: '遇到 GitHub 限流或服务器无法下载时，可从官方 Releases 下载适用于 Linux amd64 和本机 CPU 等级的 Mihomo .gz；不确定时选 v1（旧名称 compatible）。复制对应官方 SHA256，上传安装无需在线查询版本。'}),
       el('a', {href: 'https://github.com/MetaCubeX/mihomo/releases', target: '_blank', rel: 'noopener noreferrer', text: '打开 Mihomo 官方发布页 ↗'}),
       el('div', {class: 'field-grid'}, [field('Mihomo 官方 .gz 文件', file), field('核心版本', version), field('官方 SHA256', sha)]),
@@ -1008,16 +1232,7 @@ export function mountGateway(root, options) {
         finish();
       }
     };
-    later(async () => {
-      try {
-        const record = pendingCore();
-        if (record) { await followCore(record); return; }
-        const data = await api('maintenance', undefined, 'subscription');
-        const state = maintenanceState(data);
-        if (state.busy && !running) await followCore(data.operation);
-      } catch {}
-    }, 0);
-    return el('details', {class: 'core-local'}, [el('summary', {text: '本地文件更新（手动）'}), form]);
+    return el('details', {class: 'core-local', 'data-search-unit': ''}, [el('summary', {text: '本地文件更新（手动）'}), form]);
   }
   async function load(expectedRevision, details) {
     const request = ++modelRequest;
@@ -1031,7 +1246,9 @@ export function mountGateway(root, options) {
       if ((expectedRevision && value.revision !== expectedRevision) ||
           (model && otherSettingsChanged() && value.revision !== model.revision))
         throw Error('配置已变化，请刷新网关设置后重新编辑。');
+      const previousRevision = model?.revision;
       model = value;
+      if (previousRevision && previousRevision !== value.revision) maintenanceData = null;
       if (details !== undefined) sourceDetails = details;
       else if (value.source_details) sourceDetails = {...value.source_details, url:sourceDetails?.url};
       render();
@@ -1060,7 +1277,7 @@ export function mountGateway(root, options) {
     try { if (action.submit) await action.submit(); else await startJob(action.kind, action.body, action.address); }
     catch (error) { notice(error.message, 'error'); }
   };
-  $('discard').onclick = () => { passwordConfirmation = ''; proxyCredentials = null; dirty.clear(); sessionReset = false; notice(''); render(); };
+  $('discard').onclick = () => { passwordConfirmation = ''; proxyCredentials = null; dirty.clear(); sessionReset = false; notice(''); render(); showToast('已放弃未保存修改。', {tone: 'info'}); };
   $('reload').onclick = async () => {
     if (dirty.size && !await options.confirmAction('刷新会放弃未保存的修改，继续吗？',{title:'刷新配置',accept:'放弃并刷新'})) return;
     if(stopped||running)return;
@@ -1074,7 +1291,8 @@ export function mountGateway(root, options) {
     for (const id of timers) clearTimeout(id);
     timers.clear();
     if(previewPanel.open)previewPanel.close();
-    document.title = 'LovestGateWay';
+    window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'settings', dirty: false}}));
+    window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'subscriptions', dirty: false}}));
   }
 
   async function resumeAfterLogin() {
@@ -1122,7 +1340,7 @@ export function mountGateway(root, options) {
     const record = pending();
     if (record) { running = true; updateDirty(); if (record.address && new URL(record.address).origin !== location.origin) { showReconnect(record.address); running = false; updateDirty(); } else followJob(record); }
     else if (pendingCore()) followCore(pendingCore());
-    else resumeGateway();
+    else if (pendingGateway() || !gatewayInitialFetched) resumeGateway();
   });
-  return {destroy, refresh: render, resumeAfterLogin, allowNavigation};
+  return {destroy, refresh: render, refreshStatus, focusPassword, resumeAfterLogin, allowNavigation};
 }

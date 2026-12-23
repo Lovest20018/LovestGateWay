@@ -70,7 +70,7 @@ else:
     assert.equal(await page.locator('.editor-section > .item[open]').count(),3);
     for(const width of [320,375]){
       await page.setViewportSize({width,height:700});
-      assert.equal(await page.locator('#shell-page-title').textContent(),'订阅');
+      assert.equal(await page.locator('#shell-page-title').textContent(),'策略编辑');
       const sizes=await page.locator('.source-editor .phead').evaluate(header=>[...header.querySelectorAll('button')].filter(b=>b.getClientRects().length).map(b=>{const r=b.getBoundingClientRect();return{top:r.top,width:r.width,height:r.height};}));
       assert.ok(sizes.length>=3&&sizes.every(size=>size.height>=40&&Math.abs(size.width-sizes[0].width)<1));
       assert.ok(Math.abs(sizes[1].top-sizes[0].top)<1);
@@ -96,7 +96,7 @@ else:
       await chooseDelayed('delayed-import-unmount.json','Late import must not reach next editor',true);
       await page.locator('#shell-nav [data-route="overview"]').click();await confirmation('离开当前页面','确认离开').click();await page.locator('.source-editor').waitFor({state:'detached'});await release('delayed-import-unmount.json');
       // Visit the maintained connection page and verify shared storage preferences.
-      await page.locator('#shell-nav [data-route="connections"]').click();await page.locator('#connections-page').waitFor();
+      await page.locator('#shell-nav [data-route="observe"]').click();await page.locator('#connections-page').waitFor();
       const storageCheck=await page.locator('#connections-page').evaluate(async(_,secret)=>{
         const manifest=await (await fetch('/ui/manifest.json')).json();const {setSessionContext,sessionContext}=await import('/ui/'+manifest.assets['auth.js']);
         const contextBefore=sessionContext(),verified=JSON.parse(localStorage.getItem('PaoPaoGateWay'));
@@ -123,7 +123,7 @@ else:
     await fill(provider,'url','https://example.com/edited-provider');
     await fill(provider,'name','Edited airport');await provider.locator('[data-field="isforced"]').check();await page.getByLabel('Edited airport 更新方式',{exact:true}).selectOption('auto');await page.getByLabel('Edited airport 自动更新间隔',{exact:true}).fill('7h');
     const save=page.getByRole('button',{name:'保存并应用',exact:true}),preview=page.locator('#preview-dialog');
-    const modes=group.getByRole('radiogroup',{name:'节点组模式'}),failover=group.getByRole('checkbox',{name:'故障转移',exact:true});
+    const modes=group.getByRole('radiogroup',{name:'节点组模式'}),failover=group.getByRole('switch',{name:'故障转移',exact:true});
     assert.deepEqual(await modes.getByRole('radio').evaluateAll(nodes=>nodes.map(node=>node.value)),['manual','speedtest','smart']);
     assert.equal(await modes.getByRole('radio',{name:'手动选择'}).isChecked(),true);
     assert.equal(await failover.isChecked(),false);
@@ -276,7 +276,7 @@ else:
     assert.equal(posted.global_monitor.expected_status,'204');assert.equal(posted.restart_cron.hour,5);
     assert.deepEqual(manualGroup.keywords,['exp#HK|JP','keyword']);assert.deepEqual(manualGroup.exclude_keywords,['expired']);assert.deepEqual(manualGroup.include,['N1','DIRECT','REJECT']);
     assert.deepEqual(posted.custom,native.custom);assert.deepEqual(posted.advanced_added,{preserve:true});assert.deepEqual(posted.subs[0].extension,native.subs[0].extension);assert.deepEqual(manualGroup.hidden_feature,{nested:1});assert.equal(posted.subs[0].update_interval,'7h');assert.equal(posted.rules[0].unknown_rule,true);
-    assert.equal(await group.getByRole('checkbox',{name:'故障转移',exact:true}).isChecked(),true);
+    assert.equal(await group.getByRole('switch',{name:'故障转移',exact:true}).isChecked(),true);
     await page.evaluate(()=>window.ppgwFixtureDocument='original');
     await page.getByRole('button',{name:'查看代理',exact:true}).click();await page.locator('#proxies-page').waitFor();
     assert.equal(await page.evaluate(()=>window.ppgwFixtureDocument),'original');
@@ -287,7 +287,7 @@ else:
     assert.equal(await page.locator('.groups .item').first().locator('[data-field="name"]').inputValue(),'Draft survives reauthentication');
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(saved.favorite,'preserve-me');assert.equal(saved.clashAPIConfigs[0].label,'existing-profile');assert.equal(saved.clashAPIConfigs[0].secret,'');assert.equal(saved.clashAPIConfigs[1].label,'second-profile');assert.equal(saved.clashAPIConfigs[1].secret,'');
     await page.evaluate(()=>window.postMessage({type:'ppgw:route',hash:'#/overview'},location.origin));assert.equal(new URL(page.url()).hash,'#/subscriptions','messages from an untrusted source are ignored');
-    await page.locator('#shell-nav').getByRole('button',{name:'退出登录',exact:true}).click();await confirmation('离开当前页面','确认离开').click();await page.getByLabel('管理密码',{exact:true}).waitFor();const loggedOut=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(loggedOut.favorite,'preserve-me');assert.equal(loggedOut.clashAPIConfigs[0].label,'existing-profile');assert.equal(loggedOut.clashAPIConfigs[0].secret,'');
+    await page.locator('#shell-account > summary').click();await page.locator('#shell-logout').click();await confirmation('离开当前页面','确认离开').click();await page.getByLabel('管理密码',{exact:true}).waitFor();const loggedOut=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(loggedOut.favorite,'preserve-me');assert.equal(loggedOut.clashAPIConfigs[0].label,'existing-profile');assert.equal(loggedOut.clashAPIConfigs[0].secret,'');
     assert.deepEqual(errors,[]);return{kind:'ppsub',nonSecureHttpLogin:true,actualFormsValidatedByBackend:true,manualFailoverValidatedAndSaved:true,hiddenFieldsPreserved:true,copyMoveDelete:true,groupRoleConversion:true,groupErrorsByDocumentIndex:true,mobileToolbarAligned:true,proxyNavigationWithoutReload:true,reauthenticationPreservesDraft:true,storedPreferencesPreserved:true,foreignMessageIgnored:true,lateImportPreservesNewInput:true,reloadInvalidatesImport:true,newerImportWins:true,unmountedImportIgnored:true,validations,pageErrors:errors};
   }finally{await context.close();}
 }

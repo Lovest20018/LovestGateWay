@@ -62,7 +62,7 @@ dialog.ui-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw)
 .layout-toolbar--panel{padding:12px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--panel)}
 .layout-toolbar>input[type=search]{flex:1 1 220px;width:auto;max-width:none;min-width:140px}
 .layout-toolbar__end{margin-left:auto}
-.layout-heading .btn,.layout-toolbar .btn,.layout-toolbar select,.layout-toolbar input:not([type=checkbox]),.layout-actions .btn{min-height:32px;padding:6px 10px;font-size:12px;border-radius:8px;box-sizing:border-box}
+.layout-heading .btn,.layout-toolbar .btn,.layout-toolbar select,.layout-toolbar input:not([type=checkbox]),.layout-actions .btn{min-height:34px;padding:6px 12px;font-size:var(--ui-text-control);border-radius:var(--ui-radius-md);box-sizing:border-box}
 .layout-feedback{display:flex;flex-direction:column;gap:8px;min-width:0}
 .layout-feedback:not(:has(>:not([hidden]))){display:none}
 .layout-feedback>:is(p,div){margin:0;font-size:12px;line-height:1.65}
@@ -87,7 +87,7 @@ dialog.ui-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw)
 .source-editor .item[open]>.editor-item-tools{margin-bottom:12px}
 .source-editor .item[open]>.editor-item-tools:before{transform:rotate(90deg)}
 .source-editor .editor-item-tools:focus-visible{outline:2px solid var(--brand);outline-offset:4px;border-radius:4px}
-.source-editor .editor-commitbar{position:sticky;top:12px;z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--panel-solid)}
+.source-editor .editor-commitbar{position:sticky;top:calc(var(--suite-topbar-height) + 6px);z-index:25;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border:1px solid var(--edge);border-radius:12px;background:var(--panel-solid)}
 .source-editor .editor-commitbar .editor-dirty-state{margin:0;font-size:12px;line-height:1.6}
 .source-editor .editor-commitbar .btn{margin-left:auto;flex:none}
 .source-editor .editor-feedback p{margin:0}
@@ -101,7 +101,7 @@ dialog.ui-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw)
 .overview-page .overview-runtime-summary{order:0;gap:6px 14px}
 .overview-page .overview-runtime-summary span{padding:0;border:0;border-radius:0;background:none;color:var(--text-2);font-size:11px}
 .overview-page .overview-chart:is([data-samples="0"],[data-samples="1"]){height:90px}
-.overview-page>.glass,.overview-page .overview-columns>.glass{padding:16px}
+.overview-page>.glass,.overview-page .overview-columns>.glass{padding:20px}
 .overview-page h2{margin-bottom:14px}
 .ppgw-gateway.layout-page{gap:16px}
 .ppgw-gateway.layout-page .page-description,.diagnostic-page.layout-page .page-description{margin:-8px 0 0;font-size:12px;color:var(--text-2);line-height:1.65}
@@ -112,24 +112,22 @@ dialog.ui-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw)
 .ppgw-gateway .management-check-details>summary{font-size:11px;color:var(--text-2)}
 .ppgw-gateway .management-check-details[open]>summary{margin-bottom:5px}
 .diagnostic-page.layout-page .page-tabs,.diagnostic-page.layout-page .notice{margin-bottom:0}
-.diagnostic-page.layout-page .card{padding:16px}
+.diagnostic-page.layout-page .card{padding:20px}
 .diagnostic-page.layout-page .card-heading{margin-bottom:12px}
-.diagnostic-page.layout-page h2{font-size:14px}
+.diagnostic-page.layout-page h2{font-size:var(--ui-text-section)}
 .diagnostic-service-details{font-size:12px;margin:10px 0;color:var(--text-2)}
 .diagnostic-service-details>summary{cursor:pointer}
 .diagnostic-service-details[open]>summary{margin-bottom:5px}
 .diagnostic-service-details .diagnostic-services{margin:0}
 .diagnostic-page .diagnostic-task>p{margin:8px 0}
 .diagnostic-page .diagnostic-backup{padding:12px}
-@media(max-width:760px){
-  #shell-menu,#shell-nav .shell-nav-link,#shell-nav #shell-theme,#shell-nav #shell-logout,
+@media(max-width:900px){
   .page-tabs>button,.ppgw-gateway .tabs>button,
   .rules-page .rule-test form :is(input,.btn),.rules-page .rule-target,
-  .layout-page .monitor-sort,.layout-page .monitor-filter-row input,.layout-page .monitor-columns>summary{min-height:40px}
-  #shell-menu{min-width:40px}
+  .layout-page .monitor-sort,.layout-page .monitor-filter-row input,.layout-page .monitor-columns>summary{min-height:44px}
+  .layout-page{--layout-gap:14px}.layout-heading{gap:10px}.layout-heading h1,.layout-heading .page-title{font-size:22px}.layout-actions{gap:6px}.layout-heading .btn,.layout-toolbar .btn,.layout-toolbar input:not([type=checkbox]),.layout-toolbar select{min-height:40px}.layout-toolbar--panel{padding:10px 12px}.layout-tools-grid{grid-template-columns:minmax(0,1fr)}
+  .layout-analysis-columns{grid-template-columns:minmax(0,1fr)}.proxies-page .proxy-group-option-fields{grid-template-columns:minmax(0,1fr)}.proxies-page .proxy-group-option-fields label{flex-wrap:nowrap}.proxies-page .proxy-group-option-fields label select{width:auto}
 }
-@media(max-width:760px){.layout-page{--layout-gap:14px}.layout-heading{gap:10px}.layout-heading h1,.layout-heading .page-title{font-size:20px}.layout-actions{gap:6px}.layout-heading .btn,.layout-toolbar .btn,.layout-toolbar input:not([type=checkbox]),.layout-toolbar select{min-height:36px}.layout-toolbar--panel{padding:10px 12px}.layout-tools-grid{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:760px){.layout-analysis-columns{grid-template-columns:minmax(0,1fr)}.source-editor .editor-commitbar{top:64px}.proxies-page .proxy-group-option-fields{grid-template-columns:minmax(0,1fr)}.proxies-page .proxy-group-option-fields label{flex-wrap:nowrap}.proxies-page .proxy-group-option-fields label select{width:auto}}
 @media(max-width:639.5px){.layout-toolbar>input[type=search]{flex-basis:100%;width:100%;min-width:0}.layout-heading .layout-actions{max-width:100%}.proxy-group-options>summary{min-height:32px;box-sizing:border-box}.source-editor .editor-section{padding:0}.source-editor .editor-item-tools strong{flex-basis:calc(100% - 25px);min-width:0}.source-editor .editor-commitbar{padding:10px 12px}.source-editor .editor-commitbar .btn{padding:7px 10px;font-size:12px}.diagnostic-page.layout-page .card,.overview-page>.glass,.overview-page .overview-columns>.glass{padding:12px}}
 
 @media(max-width:760px){
@@ -140,5 +138,5 @@ dialog.ui-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(420px,100vw)
   .proxies-page .proxy-settings-body>label{min-height:44px}
 }
 .monitor-status,.rules-status,.rules-notice,.proxies-status,.proxies-notice{border:1px solid var(--edge);border-inline-start:3px solid var(--brand)}
-@media(max-width:760px){.page-tabs>button,.ppgw-gateway .page-tabs>button{min-height:44px}}
+@media(max-width:760px){.page-tabs>button,.ppgw-gateway .page-tabs>button,.layout-toolbar .page-tabs>button{min-height:44px}}
 }

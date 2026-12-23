@@ -7,7 +7,20 @@ export function select(label,options,onChange,value) {const node=el('select');no
 export function actionMenu(label,items,onAction) {
   const root=el('span',undefined,'monitor-action-menu'),menu=el('div',undefined,'monitor-action-popup');
   menu.hidden=true;menu.setAttribute('role','menu');menu.setAttribute('aria-label',label);
-  const trigger=button(label,()=>{menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.firstElementChild?.focus();});
+  function open(){
+    menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+    menu.style.left='';menu.style.right='';
+    const bounds=menu.getBoundingClientRect(),width=document.documentElement.clientWidth;
+    const left=Math.max(8,Math.min(bounds.left,width-bounds.width-8));
+    if(left!==bounds.left){
+      menu.style.right='auto';
+      menu.style.left=(left-root.getBoundingClientRect().left)+'px';
+    }
+  }
+  const trigger=button(label,()=>{
+    if(!menu.hidden){close();return;}
+    open();menu.firstElementChild?.focus();
+  });
   trigger.setAttribute('aria-haspopup','menu');trigger.setAttribute('aria-expanded','false');
   const close=()=>{menu.hidden=true;trigger.setAttribute('aria-expanded','false');};
   for(const [key,text]of items){const item=button(text,()=>{close();trigger.focus();onAction(key);},'btn btn-ghost');item.setAttribute('role','menuitem');menu.append(item);}
@@ -15,7 +28,7 @@ export function actionMenu(label,items,onAction) {
   root.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopPropagation();close();trigger.focus();}
     if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
-      event.preventDefault();menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+      event.preventDefault();if(menu.hidden)open();
       const items=[...menu.children],at=items.indexOf(document.activeElement);
       items[event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus();
     }

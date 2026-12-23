@@ -29,10 +29,12 @@ test('subscription errors localize group and rule positions and allow only Mihom
 
 test('the mounted subscription controller synchronizes settings and rechecks the patch before writing', async t => {
   const elements = [];
+  const dynamicInputs = [];
   function createElement() {
     const element = Object.assign(new EventTarget(), {
-      dataset:{}, style:{}, append(){}, after(){}, insertBefore(){}, remove(){}, setAttribute(){},
-      querySelector:() => null, querySelectorAll:() => [],
+      dataset:{}, style:{}, disabled:false, append(){}, after(){}, insertBefore(){}, remove(){}, setAttribute(){},
+      hasAttribute:() => false,
+      querySelector:() => null, querySelectorAll:sel => sel === 'input,select,textarea,button' ? dynamicInputs : [],
     });
     elements.push(element);
     return element;
@@ -60,8 +62,9 @@ test('the mounted subscription controller synchronizes settings and rechecks the
   });
 
   const sync = Promise.withResolvers(), busy = [], imported = [];
-  let synchronize = true, schedule, preview, attached, detached = false, applied = 0;
-  const panel = mountPpsubPanel({
+  let synchronize = true, schedule, preview, attached, detached = false, applied = 0, draftNotifications = 0;
+  let panel;
+  panel = mountPpsubPanel({
     header,
     exportConfig:() => structuredClone(config),
     importConfig:value => imported.push(value),
@@ -80,6 +83,11 @@ test('the mounted subscription controller synchronizes settings and rechecks the
       },
       previewEditor(data, submit){ assert.equal(data.action, 'reload'); preview = submit; },
       setEditorBusy:value => busy.push(value),
+      notifyDraftChange:() => {
+        draftNotifications++;
+        // Mirrors gateway.js updateDirty() calling editor.setSettingsBusy(...) synchronously.
+        panel?.setSettingsBusy(false);
+      },
       editorApplied:() => { applied++; },
     },
   });
@@ -98,10 +106,20 @@ test('the mounted subscription controller synchronizes settings and rechecks the
   assert.equal(panel.hasChanges(), false);
 
   schedule = '6h';
+  const beforeBusy = draftNotifications;
   panel.setSettingsBusy(true);
   assert.equal(apply.disabled, true);
+  assert.equal(draftNotifications, beforeBusy, 'setSettingsBusy must not re-enter notifyDraftChange');
+  // Simulate gateway rebuilding subscription schedule inputs while settingsBusy is already true.
+  const rebuiltScheduleInput = createElement();
+  dynamicInputs.push(rebuiltScheduleInput);
+  panel.setSettingsBusy(true);
+  assert.equal(rebuiltScheduleInput.disabled, true, 'rebuilt controls must be locked even when settingsBusy was already true');
+  assert.equal(draftNotifications, beforeBusy, 'repeated setSettingsBusy must not re-enter notifyDraftChange');
   panel.setSettingsBusy(false);
+  assert.equal(rebuiltScheduleInput.disabled, false);
   assert.equal(apply.disabled, false);
+  assert.equal(draftNotifications, beforeBusy, 'clearing settingsBusy must not re-enter notifyDraftChange');
   await apply.onclick();
   assert.equal(typeof requests.at(-1).body.value, 'object');
   assert.equal(requests.at(-1).body.dry_run, true);

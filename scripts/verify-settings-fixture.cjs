@@ -194,11 +194,7 @@ async function main() {
     await page.getByText('上一次事务需要恢复。请在宿主运行 sudo ppgw-admin recover --yes，再刷新页面。',{exact:true}).waitFor();
     model.recovery_required=false;const rechecked=page.waitForResponse(response=>new URL(response.url()).pathname==='/sniffbox/settings/config');await page.locator('#reload').click();await rechecked;
     assert.equal(await page.locator('#notice').isVisible(),false,'an actual recovery warning clears only after a new read confirms no recovery is required');
-    await page.getByRole('tab',{name:'最近操作',exact:true}).click();
-    assert.equal(await page.locator('.management-history').isVisible(),true);
-    assert.equal(await page.locator('.management-history details').count(),0);
-    await page.getByText(/该次操作因其他管理任务占用未执行/).waitFor();
-    await page.screenshot({path:path.join(root,'dist/settings-recent-desktop.png')});
+    assert.equal(await page.locator('.management-history-link').getAttribute('href'), '#/diagnostics?tab=recent');
     await page.getByRole('tab',{name:'访问与统计',exact:true}).click();
     await page.getByLabel('流量记录上限', {exact: true}).waitFor();
     assert.equal(new URL(page.url()).pathname, '/ui/');
@@ -248,7 +244,7 @@ async function main() {
       await page.keyboard.press('Tab');await page.locator('#cancel-preview:focus').waitFor();
       await page.keyboard.press('Tab');await page.locator('#apply:focus').waitFor();
       await page.keyboard.press('Escape');await modal.waitFor({state:'hidden'});await page.locator('#preview:focus').waitFor();
-      assert.equal(await page.locator('#shell-page-title').textContent(),'设置');
+      assert.equal(await page.locator('#shell-page-title').textContent(),'访问与统计');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#shell-menu').getBoundingClientRect().height>=40),true);
     }
     await page.setViewportSize({width:1440,height:1000});
@@ -396,12 +392,12 @@ async function main() {
     await page.waitForTimeout(400);
     await page.getByRole('tab', {name: '访问与统计', exact: true}).click();
     await blur(page.getByLabel('流量记录上限', {exact: true}), '8999');
-    await navigation.getByRole('link', {name: '订阅', exact: true}).click();
+    await navigation.getByRole('link', {name: '订阅与策略', exact: true}).click();
     await page.getByRole('button', {name: '保存并应用', exact: true}).waitFor();
     assert.equal(await page.locator('#setting-ini-suburl').count(), 0);
     assert.equal(await shell.evaluate(node => node === document.querySelector('#shell-nav')), true);
     assert.equal(await navigation.locator('a[href="#/subscriptions"].active').count(), 1);
-    await navigation.getByRole('link', {name: '设置', exact: true}).click();
+    await navigation.getByRole('link', {name: '系统设置', exact: true}).click();
     assert.equal(await page.getByLabel('流量记录上限', {exact: true}).inputValue(), '8999');
     await navigation.getByRole('link', {name: '概览', exact: true}).click();
     await page.getByRole('dialog',{name:'离开当前页面'}).getByRole('button',{name:'取消',exact:true}).click();
@@ -447,7 +443,7 @@ async function main() {
     assert.doesNotMatch(await page.locator('.ppgw-gateway').innerText(), /HomeNet|HNM/i);
     for (const title of ['网络与出站', '高级选项', '访问与统计']) await page.getByRole('tab', {name: title, exact: true}).click();
     await page.evaluate(() => scrollTo(0, 0));
-    const appearance = navigation.getByRole('group', {name:'外观',exact:true});
+    const appearance = navigation.getByRole('group', {name:'外观模式',exact:true});
     const themeSettled = color => page.waitForFunction(expected =>
       getComputedStyle(document.querySelector('.toggle-field input:checked')).backgroundColor === expected, color);
     await setAppearance(page,'dark');
@@ -457,19 +453,19 @@ async function main() {
     await page.screenshot({path: path.join(root, 'dist/settings-unified-dark.png'), fullPage: true});
     await setAppearance(page,'light');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-    await themeSettled('rgb(29, 78, 216)');
+    await themeSettled('rgb(37, 99, 235)');
     await page.screenshot({path: path.join(root, 'dist/settings-unified-light.png'), fullPage: true});
     await page.setViewportSize({width: 390, height: 844});
     await page.waitForFunction(() => document.querySelector('#shell-nav').getBoundingClientRect().right <= 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.screenshot({path: path.join(root, 'dist/settings-unified-mobile.png'), fullPage: true});
     await page.locator('#shell-menu').click();
-    await navigation.getByRole('link', {name: '订阅', exact: true}).click();
+    await navigation.getByRole('link', {name: '订阅与策略', exact: true}).click();
     await page.getByRole('button', {name: '保存并应用', exact: true}).waitFor();
     assert.equal(await page.locator('#setting-ini-suburl').count(), 0);
     await page.waitForFunction(() => document.querySelector('#shell-nav').getBoundingClientRect().right <= 0);
     await page.locator('#shell-menu').click();
-    await navigation.getByRole('link', {name: '设置', exact: true}).click();
+    await navigation.getByRole('link', {name: '系统设置', exact: true}).click();
     await page.getByLabel('流量记录上限', {exact: true}).waitFor();
     await page.setViewportSize({width: 320, height: 740});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -478,7 +474,7 @@ async function main() {
     assert.equal(await page.locator('#savebar').evaluate(node => {const box = node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight;}), true);
     await page.locator('#discard').click();
     await page.setViewportSize({width: 1440, height: 1000});
-    await page.getByRole('link', {name: '订阅', exact: true}).click();
+    await page.getByRole('link', {name: '订阅与策略', exact: true}).click();
     await page.getByRole('button', {name: '保存并应用', exact: true}).waitFor();
     await page.getByRole('button', {name: '恢复订阅原策略', exact: true}).click();
     await page.locator('#preview-dialog').waitFor({state: 'visible'});
@@ -487,7 +483,7 @@ async function main() {
     await page.getByRole('tab',{name:'配置来源',exact:true}).click();
     assert.equal(await page.locator('.source-kind').textContent(),'远程完整配置');
     assert.equal(await page.locator('.source-location').textContent(),'https://example.com/•••?•••=•••');
-    await page.getByRole('link', {name: '设置', exact: true}).click();
+    await page.getByRole('link', {name: '系统设置', exact: true}).click();
     await page.getByRole('tab',{name:'网络与出站',exact:true}).click();
     await page.getByRole('heading',{name:'导入 OpenVPN 配置',exact:true}).waitFor();
     assert.equal(await page.locator('#asset-name').inputValue(),'custom.ovpn');
@@ -496,14 +492,14 @@ async function main() {
     await page.locator('#asset-name').fill('fixture.ovpn');
     await page.locator('#asset-file').setInputFiles({name:'fixture.ovpn',mimeType:'text/plain',buffer:Buffer.from(openVpn)});
     await page.getByRole('button',{name:'导入文件',exact:true}).click();
-    await page.getByText(/OpenVPN 文件已保存/).waitFor();
+    await page.locator('#notice').getByText(/OpenVPN 文件已保存/).waitFor();
     assert.equal(submitted[2].kind,'asset');
     assert.deepEqual(submitted[2].payload,{type:'ovpn',name:'fixture.ovpn',content:openVpn,overwrite:false});
     assert.equal(await page.getByLabel('网关出站模式',{exact:true}).inputValue(),'ovpn');
     assert.equal(await page.getByLabel('OpenVPN 文件',{exact:true}).inputValue(),'fixture.ovpn');
     await apply();await saved();
     assert.deepEqual(submitted[3].payload.patch.ini,{mode:'ovpn',ovpnfile:'fixture.ovpn'});
-    await page.getByRole('link',{name:'订阅',exact:true}).click();
+    await page.getByRole('link',{name:'订阅与策略',exact:true}).click();
     await page.getByRole('tab',{name:'配置来源',exact:true}).click();
     assert.equal(await page.locator('.source-kind').textContent(),'OpenVPN');
     await page.getByRole('button',{name:'切换配置来源',exact:true}).click();
@@ -518,7 +514,7 @@ async function main() {
     await saved();
     assert.deepEqual(submitted[4].payload.patch.ini,{mode:'suburl',suburl:nativeUrl,fast_node:'no'});
     assert.equal(await page.locator('.source-kind').textContent(),'LovestSub');
-    await page.getByRole('link',{name:'设置',exact:true}).click();
+    await page.getByRole('link',{name:'系统设置',exact:true}).click();
     await page.getByRole('tab',{name:'访问与统计',exact:true}).click();
     fail = true;
     await blur(page.getByLabel('流量记录上限', {exact: true}), '9002');
@@ -538,7 +534,7 @@ async function main() {
     assert.equal(reconnect.origin, 'http://127.0.0.1:19080');
     assert.equal(reconnect.pathname, '/ui/');
     assert.match(reconnect.searchParams.get('job'), /^[0-9a-f]{32}$/);
-    assert.equal(reconnect.hash, '#/settings');
+    assert.equal(reconnect.hash, '#/settings?tab=network');
     // A new listener has separate origin storage. Carry only the public job ID.
     const transferred = reconnect.searchParams.get('job');
     await page.evaluate(() => sessionStorage.clear());
@@ -547,7 +543,7 @@ async function main() {
     assert.equal(new URL(page.url()).searchParams.has('job'), false);
     await navigation.getByRole('link', {name: '概览', exact: true}).click();
     await page.locator('.ppgw-gateway').waitFor({state: 'detached'});
-    await navigation.getByRole('link', {name: '设置', exact: true}).click();
+    await navigation.getByRole('link', {name: '系统设置', exact: true}).click();
     await page.getByLabel('流量记录上限', {exact: true}).waitFor();
     await blur(page.getByLabel('流量记录上限', {exact: true}), '9010');
     await page.goBack();
@@ -570,7 +566,7 @@ async function main() {
     await page.locator('.ppgw-gateway').waitFor({state:'detached'});
     // Aborting an in-flight config read must not write into the next route.
     configDelay = 500;
-    await navigation.getByRole('link', {name: '设置', exact: true}).click();
+    await navigation.getByRole('link', {name: '系统设置', exact: true}).click();
     await page.locator('.ppgw-gateway').waitFor();
     await navigation.getByRole('link', {name: '概览', exact: true}).click();
     await page.locator('.ppgw-gateway').waitFor({state: 'detached'});

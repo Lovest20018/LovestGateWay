@@ -51,7 +51,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     for(const label of [...management,'region-catalog.js'])assert.equal(requestsFor(label),0,label);
     await page.locator('#shell-nav [data-route=proxies]').click();
     for(let i=0;i<100&&!release;i++)await page.waitForTimeout(20);assert.equal(typeof release,'function');
-    await page.locator('#shell-nav [data-route=connections]').click();await page.locator('#connections-page').waitFor();
+    await page.locator('#shell-nav [data-route=observe]').click();await page.locator('#connections-page').waitFor();
     hold=false;release();await page.waitForTimeout(200);assert.equal(await page.locator('#proxies-page').count(),0,'late imports cannot mount an obsolete route');
     await page.goBack();await page.locator('#proxies-page').waitFor();await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();
     assert.equal(requestsFor('region-catalog.js'),0);
@@ -87,7 +87,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     assert.equal(subscriptionReads,1);
     await page.locator('#shell-nav [data-route=settings]').click();
     await workspace.getByRole('heading',{name:'订阅与策略',exact:true}).waitFor({state:'hidden'});
-    await page.locator('.ppgw-workspace[data-page=settings]').getByRole('heading',{name:'网关设置',exact:true}).waitFor();
+    await page.locator('.ppgw-workspace[data-page=settings]').getByRole('heading',{name:'系统设置',exact:true}).waitFor();
     await page.locator('#shell-nav [data-route=subscriptions]').click();
     await page.waitForURL('**/#/subscriptions');
     await page.locator('#shell-loading').waitFor({state:'hidden'});
@@ -99,41 +99,41 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     for(const label of management)assert.equal(requestsFor(label),label==='gateway_view.html'?2:1,label);
     await page.locator('#shell-nav [data-route=overview]').click();await page.locator('#overview-page').waitFor();
     const nav=page.locator('#shell-nav'),collapse=page.locator('#shell-collapse');
-    const appearance=page.locator('#shell-theme');
-    assert.equal(await nav.locator('#shell-appearance button').count(),1);
-    assert.equal(await appearance.getAttribute('data-theme-choice'),'system');
+    const appearanceSeg=nav.locator('#shell-appearance');
+    assert.equal(await appearanceSeg.locator('button').count(),3);
+    assert.equal(await appearanceSeg.locator('button[data-theme-value="system"]').getAttribute('aria-pressed'),'true');
     for(const theme of ['light','dark','system']){
-      await appearance.click();assert.equal(await appearance.getAttribute('data-theme-choice'),theme);
-      assert.equal(await appearance.evaluate(node=>node===document.activeElement),true,'theme switching retains keyboard focus');
+      const btn=appearanceSeg.locator(`button[data-theme-value="${theme}"]`);
+      await btn.click();assert.equal(await btn.getAttribute('aria-pressed'),'true');
+      assert.equal(await btn.evaluate(node=>node===document.activeElement),true,'theme switching retains keyboard focus');
     }
-    assert.deepEqual(await nav.locator('[data-route] .shell-nav-label').allTextContents(),['概览','代理','规则','连接','流量','分布','日志','区域','订阅','设置','诊断']);
-    assert.deepEqual(await nav.locator('.shell-nav-group-label').allTextContents(),['网络','观测','管理']);
-    for(const width of [1440,1024,761]){
+    assert.deepEqual(await nav.locator('[data-route] .shell-nav-label').allTextContents(),['概览','观测与检测','代理','规则','订阅与策略','诊断与维护','系统设置']);
+    assert.deepEqual(await nav.locator('.shell-nav-group-label').allTextContents(),['运行观测','代理策略','运维与系统']);
+    for(const width of [1440,1024,901]){
       await page.setViewportSize({width,height:743});
       const layout=await nav.evaluate(node=>{
-        const rect=node.getBoundingClientRect(),brandNode=node.querySelector('.shell-brand'),brand=brandNode.getBoundingClientRect(),toggle=node.querySelector('#shell-collapse').getBoundingClientRect();
-        const group=node.querySelector('.shell-nav-group-label').getBoundingClientRect(),text=node.querySelector('.shell-nav-label').getBoundingClientRect(),footer=node.querySelector('.shell-nav-footer').getBoundingClientRect();
-        const words=[...node.querySelector('.shell-wordmark').children].map(word=>word.getBoundingClientRect()),links=node.querySelector('.shell-nav-links').getBoundingClientRect();
-        return{width:rect.width,footerBottom:footer.bottom,footerGap:footer.top-links.bottom,stackedBrand:words.length===2&&words[1].top>=words[0].bottom,brandRight:brand.right,brandClipped:brandNode.scrollWidth>brandNode.clientWidth,toggleLeft:toggle.left,toggleWidth:toggle.width,indent:text.left-group.left,footerClipped:[...node.querySelectorAll('.shell-nav-footer button')].some(button=>button.scrollWidth>button.clientWidth),overflow:document.documentElement.scrollWidth>innerWidth};
+        const rect=node.getBoundingClientRect(),brandNode=node.querySelector('.shell-brand'),brand=brandNode.getBoundingClientRect();
+        const footer=node.querySelector('.shell-nav-footer').getBoundingClientRect();
+        const words=[...node.querySelector('.shell-wordmark').children].map(word=>word.getBoundingClientRect());
+        return{width:rect.width,footerBottom:footer.bottom,stackedBrand:words.length===2&&words[1].top>=words[0].bottom,brandClipped:brandNode.scrollWidth>brandNode.clientWidth,footerClipped:[...node.querySelectorAll('.shell-nav-footer button')].some(button=>button.scrollWidth>button.clientWidth),overflow:document.documentElement.scrollWidth>innerWidth};
       });
-      assert.equal(layout.width,176);assert.ok(layout.footerBottom<=743);assert.ok(layout.footerGap<=16,'appearance follows the menu without stretching a blank gap');assert.equal(layout.stackedBrand,true);assert.ok(layout.brandRight<=layout.toggleLeft);assert.equal(layout.brandClipped,false);assert.equal(layout.toggleWidth,28);assert.ok(layout.indent>=24);assert.equal(layout.footerClipped,false);assert.equal(layout.overflow,false);
+      assert.equal(layout.width,240);assert.ok(layout.footerBottom<=743);assert.equal(layout.stackedBrand,true);assert.equal(layout.brandClipped,false);assert.equal(layout.footerClipped,false);assert.equal(layout.overflow,false);
     }
     await page.setViewportSize({width:1440,height:743});
-    assert.equal(await page.locator('#shell-logout .shell-nav-label').textContent(),'退出');
     for(const theme of ['light','dark']){
       await setAppearance(page,theme);
       await nav.screenshot({path:path.join(evidence,`sidebar-expanded-${theme}.png`),animations:'disabled'});
     }
     await collapse.click();assert.equal(await collapse.getAttribute('aria-expanded'),'false');
     assert.equal(await collapse.evaluate(node=>node===document.activeElement),true);
-    assert.equal(await nav.evaluate(node=>node.getBoundingClientRect().width),76);
-    await page.waitForFunction(()=>document.querySelector('.shell-main').getBoundingClientRect().left===76);
-    await nav.getByRole('link',{name:'连接',exact:true}).click();await page.locator('#connections-page').waitFor();
-    assert.equal(await nav.getByRole('link',{name:'连接',exact:true}).getAttribute('aria-current'),'page');
+    assert.equal(await nav.evaluate(node=>node.getBoundingClientRect().width),68);
+    await page.waitForFunction(()=>document.querySelector('.shell-main').getBoundingClientRect().left===68);
+    await nav.getByRole('link',{name:'观测与检测',exact:true}).click();await page.locator('#connections-page').waitFor();
+    assert.equal(await nav.getByRole('link',{name:'观测与检测',exact:true}).getAttribute('aria-current'),'page');
     await page.reload();await page.locator('#connections-page').waitFor();
-    assert.equal(await collapse.getAttribute('aria-label'),'展开侧边栏','desktop collapse survives a page reload');
-    assert.equal(await nav.locator('[data-route=connections] .shell-nav-label').isVisible(),false);
-    assert.equal(await nav.getByRole('link',{name:'诊断',exact:true}).getAttribute('title'),'诊断');
+    assert.equal(await collapse.getAttribute('aria-label'),'展开侧栏','desktop collapse survives a page reload');
+    assert.equal(await nav.locator('[data-route=observe] .shell-nav-label').isVisible(),false);
+    assert.equal(await nav.getByRole('link',{name:'诊断与维护',exact:true}).getAttribute('title'),'诊断与维护');
     for(const theme of ['light','dark']){
       await setAppearance(page,theme);
       await page.screenshot({path:path.join(evidence,`sidebar-collapsed-${theme}.png`),animations:'disabled'});
@@ -144,7 +144,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
       await page.waitForFunction(()=>!document.getElementById('app').classList.contains('shell-sidebar-collapsed'));
       for(const theme of ['light','dark']){
         await page.locator('#shell-menu').click();
-        await page.getByRole('button',{name:'关闭导航',exact:true}).waitFor({state:'visible'});
+        await nav.getByRole('button',{name:'关闭导航',exact:true}).waitFor({state:'visible'});
         const mobileLabel=nav.locator('[data-route=overview] .shell-nav-label');
         await mobileLabel.waitFor({state:'visible'});
         assert.equal(await mobileLabel.isVisible(),true,'mobile drawer stays expanded despite desktop preference');
@@ -164,18 +164,19 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     }
     await page.setViewportSize({width:1024,height:540});
     await page.waitForFunction(()=>document.getElementById('app').classList.contains('shell-sidebar-collapsed'));
-    assert.equal(await collapse.getAttribute('aria-label'),'展开侧边栏','mobile resizing preserves desktop preference');
-    await collapse.click();await nav.getByRole('link',{name:'诊断',exact:true}).scrollIntoViewIfNeeded();
-    assert.equal(await nav.getByRole('link',{name:'诊断',exact:true}).isVisible(),true);
-    assert.ok(await page.locator('#shell-logout').evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'footer stays available in short windows');
+    assert.equal(await collapse.getAttribute('aria-label'),'展开侧栏','mobile resizing preserves desktop preference');
+    await collapse.click();await nav.getByRole('link',{name:'诊断与维护',exact:true}).scrollIntoViewIfNeeded();
+    assert.equal(await nav.getByRole('link',{name:'诊断与维护',exact:true}).isVisible(),true);
+    assert.ok(await collapse.evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight),'footer stays available in short windows');
     await page.screenshot({path:path.join(evidence,'sidebar-short-window.png')});
     const connectionOnly=await context.newPage(),before=modules.length;await connectionOnly.goto(origin+'/ui/#/connections');await connectionOnly.locator('#connections-page').waitFor();assert.equal(modules.slice(before).some(name=>name.startsWith('overview.')),false,'shared formatting cannot pull in the overview route');await connectionOnly.close();
     assert.equal(requestsFor('region-catalog.js'),0);
-    await nav.getByRole('link',{name:'区域',exact:true}).click();
+    await nav.getByRole('link',{name:'观测与检测',exact:true}).click();
+    await page.locator('#shell-section-tabs').getByRole('link',{name:'区域检测',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('#region-page [data-test]').length===59);
     assert.equal(requestsFor('region-catalog.js'),1);
     assert.deepEqual(errors,[]);
-    const report={syntheticOnly:true,lazyInitialRoutes:true,managementTemplateRetry:true,managementAssetsShared:true,mountWaitsForCss:true,regionCatalogDeferred:true,obsoleteImportIgnored:true,backNavigation:true,desktopWidths:[1440,1024,761],sidebarWidth:176,twoLineBrand:true,footerFollowsLinks:true,shortLogoutLabel:true,singleAppearanceCycle:true,brandAndFooterUnclipped:true,groupedShortLabels:true,indentedLinks:true,persistentDesktopCollapse:true,collapsedNavigation:true,mobileIgnoresDesktopCollapse:true,shortWindowFooter:true,mobileWidths:[375,320],themes:['light','dark'],backdrop:true,focusTrap:true,escapeRestoresFocus:true,closedEscapePreservesFocus:true,pageErrors:errors};
+    const report={syntheticOnly:true,lazyInitialRoutes:true,managementTemplateRetry:true,managementAssetsShared:true,mountWaitsForCss:true,regionCatalogDeferred:true,obsoleteImportIgnored:true,backNavigation:true,desktopWidths:[1440,1024,901],sidebarWidth:240,collapsedWidth:68,twoLineBrand:true,segmentedAppearance:true,accountLogoutMenu:true,brandAndFooterUnclipped:true,groupedSevenItemNav:true,persistentDesktopCollapse:true,collapsedNavigation:true,mobileIgnoresDesktopCollapse:true,shortWindowFooter:true,mobileWidths:[375,320],themes:['light','dark'],backdrop:true,focusTrap:true,escapeRestoresFocus:true,closedEscapePreservesFocus:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));await context.close();
   }finally{release?.();gatewayStyle.resolve();editorStyle.resolve();for(const context of browser.contexts())for(const page of context.pages())await page.unrouteAll({behavior:'ignoreErrors'});await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

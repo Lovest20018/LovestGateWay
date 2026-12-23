@@ -3,6 +3,8 @@ import {formatBytes} from './format.js';
 export {formatBytes} from './format.js';
 import {sessionContext} from './auth.js';
 import {icon} from './icons.js';
+import {pendingRecoveryJob} from './recovery-job.js';
+import {showToast} from './feedback.js';
 
 const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 const list=value=>Array.isArray(value)?value:[];
@@ -27,8 +29,20 @@ export function poolWindow(history,pool,at){
   return [...history.slice(-39),current];
 }
 function duration(value){value=number(value);if(value===null)return '—';return (value>=86400?Math.floor(value/86400)+'天 ':'')+[Math.floor(value/3600)%24,Math.floor(value/60)%60,Math.floor(value)%60].map(v=>String(v).padStart(2,'0')).join(':');}
+function formatCovered(seconds){
+  const mins=Math.round((seconds||0)/60);
+  if(mins<60)return mins+' 分钟';
+  const hours=mins/60;
+  return (Number.isInteger(hours)?hours:hours.toFixed(1))+' 小时';
+}
 function percent(value){return number(value)===null?'—':value.toFixed(1)+'%';}
 const make=(tag,content,className)=>{const node=document.createElement(tag);if(content!==undefined)node.textContent=content;if(className)node.className=className;return node;};
+async function copyText(value){
+  try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);return true;}}catch{}
+  const node=make('textarea');node.value=value;node.style.cssText='position:fixed;left:-9999px';document.body.append(node);node.select();
+  const ok=document.execCommand('copy');node.remove();return ok;
+}
+
 function chart(label,series,format,gapMs=3000){
   const box=make('div',undefined,'overview-chart'),canvas=make('canvas'),tip=make('output',undefined,'overview-chart-tip');
   const scale=make('div',undefined,'overview-chart-scale'),ceiling=make('span'),zero=make('span',format(0));scale.append(ceiling,zero);
@@ -41,15 +55,49 @@ function chart(label,series,format,gapMs=3000){
   const rangeLabel=seconds=>seconds<60?seconds+' 秒':seconds<3600?(seconds/60).toFixed(seconds%60?1:0)+' 分钟':(seconds/3600).toFixed(seconds%3600?1:0)+' 小时';
   const fraction=(value,index)=>values.length>1?(value.at-values[0].at)/(values.at(-1).at-values[0].at||1):index;
   const redraw=()=>{
-    const bounds=box.getBoundingClientRect(),width=Math.max(1,bounds.width),height=box.clientHeight,scale=devicePixelRatio||1;
-    canvas.width=width*scale;canvas.height=height*scale;const ctx=canvas.getContext('2d');if(!ctx)return;ctx.scale(scale,scale);
+    const bounds=box.getBoundingClientRect(),width=Math.max(1,bounds.width),height=box.clientHeight,dpr=devicePixelRatio||1;
+    canvas.width=width*dpr;canvas.height=height*dpr;const ctx=canvas.getContext('2d');if(!ctx)return;ctx.scale(dpr,dpr);
     const style=getComputedStyle(box);ctx.clearRect(0,0,width,height);ctx.strokeStyle=style.getPropertyValue('--chart-grid');ctx.lineWidth=1;
-    const left=64,right=8,top=10,bottom=26,plotWidth=Math.max(1,width-left-right),plotHeight=Math.max(1,height-top-bottom);
-    ctx.setLineDash([3,4]);
+    const left=66,right=10,top=12,bottom=26,plotWidth=Math.max(1,width-left-right),plotHeight=Math.max(1,height-top-bottom);
+    ctx.setLineDash([4,4]);
     for(let i=0;i<4;i++){const y=top+i*plotHeight/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();}
     ctx.setLineDash([]);
-    series.forEach(([key,,color])=>{ctx.strokeStyle=style.getPropertyValue(color)||color;ctx.lineWidth=1.8;ctx.beginPath();let begun=false;
-      values.forEach((value,index)=>{const v=number(value[key]);if(v===null){begun=false;return;}if(value.gaps>0||index&&value.at-values[index-1].at>gapMs)begun=false;const x=left+fraction(value,index)*plotWidth,y=top+plotHeight-Math.min(v/maximum,1)*plotHeight;if(begun)ctx.lineTo(x,y);else ctx.moveTo(x,y);begun=true;});ctx.stroke();});
+    series.forEach(([key,,color],seriesIndex)=>{
+      const stroke=style.getPropertyValue(color).trim()||color;
+      ctx.strokeStyle=stroke;ctx.lineWidth=1.9;
+      let segment=[];
+      const flush=()=>{
+        if(segment.length<2){segment=[];return;}
+        ctx.beginPath();
+        segment.forEach(([x,y],i)=>{if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+        ctx.stroke();
+        if(seriesIndex===0||series.length<=2){
+          const grad=ctx.createLinearGradient(0,top,0,top+plotHeight);
+          grad.addColorStop(0,stroke);grad.addColorStop(1,'transparent');
+          ctx.save();ctx.globalAlpha=.10;ctx.fillStyle=grad;
+          ctx.lineTo(segment[segment.length-1][0],top+plotHeight);
+          ctx.lineTo(segment[0][0],top+plotHeight);
+          ctx.closePath();ctx.fill();ctx.restore();
+        }
+        segment=[];
+      };
+      values.forEach((value,index)=>{
+        const v=number(value[key]);
+        if(v===null){flush();return;}
+        if(value.gaps>0||(index&&value.at-values[index-1].at>gapMs))flush();
+        const x=left+fraction(value,index)*plotWidth,y=top+plotHeight-Math.min(v/maximum,1)*plotHeight;
+        segment.push([x,y]);
+      });
+      flush();
+    });
+    if(selectedAt!==null&&values.length){
+      const idx=values.findIndex(v=>v.at===selectedAt);
+      if(idx>=0){
+        const x=left+fraction(values[idx],idx)*plotWidth;
+        ctx.save();ctx.strokeStyle=style.getPropertyValue('--ui-border-input').trim()||'#94A3B8';ctx.lineWidth=1;ctx.setLineDash([2,3]);
+        ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+plotHeight);ctx.stroke();ctx.restore();
+      }
+    }
   };
   const observer=new ResizeObserver(redraw);observer.observe(box);
   const themeObserver=new MutationObserver(redraw);themeObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
@@ -59,16 +107,16 @@ function chart(label,series,format,gapMs=3000){
     selectedAt=sample.at;
     const text=time(sample.at)+' · '+series.map(([key,name])=>name+' '+format(sample[key])).join(' · ');
     if(tip.textContent!==text)tip.textContent=text;
-    tip.hidden=false;
+    tip.hidden=false;redraw();
   }
   function readPointer(event){
     if(!values.length)return;
-    const {left,width}=canvas.getBoundingClientRect(),at=(event.clientX-left-64)/Math.max(1,width-72);
+    const {left,width}=canvas.getBoundingClientRect(),at=(event.clientX-left-66)/Math.max(1,width-76);
     let closest=0;
     for(let i=1;i<values.length;i++)if(Math.abs(fraction(values[i],i)-at)<Math.abs(fraction(values[closest],closest)-at))closest=i;
     read(closest);
   }
-  const clearRead=()=>{selectedAt=null;tip.hidden=true;};
+  const clearRead=()=>{selectedAt=null;tip.hidden=true;redraw();};
   canvas.addEventListener('pointermove',event=>{if(event.pointerType==='mouse')readPointer(event);});
   canvas.addEventListener('pointerdown',readPointer);
   canvas.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&document.activeElement!==canvas)clearRead();});
@@ -85,34 +133,102 @@ function chart(label,series,format,gapMs=3000){
     windowLabel.textContent=values.length>1?'近 '+rangeLabel(Math.max(1,Math.round((values.at(-1).at-values[0].at)/1000))):'等待采样…';
     canvas.setAttribute('aria-label',label+'，'+windowLabel.textContent+'，'+(values.length?series.map(([key,name])=>name+' '+format(values.at(-1)[key])).join('，')+'。左右方向键查看采样':'暂无采样'));
     if(selectedAt!==null&&values.length){const index=values.findIndex(row=>row.at===selectedAt);read(Math.max(0,index));}
-    else if(!values.length)clearRead();
+    else if(!values.length){selectedAt=null;tip.hidden=true;}
     redraw();
   },dispose(){observer.disconnect();themeObserver.disconnect();}};
 }
 
-export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInfo=()=>{}}={}){
+const MISMATCH_CODES=new Set(['RUNNING_CONFIG_MISMATCH','SERVICE_ENV_MISMATCH','SERVICE_STATE_MISMATCH']);
+export function classifyOverviewAlerts({recoveryNeeded=false,pollFailed=false,managementReadFailed=false,savedManagement=null,adminCidr=null}={}){
+  const items=[];
+  if(pollFailed)items.push({tone:'error',title:'无法连接网关状态接口',text:'状态轮询暂时失败，以下指标可能不是最新数据，正在自动重试。'});
+  if(recoveryNeeded)items.push({tone:'error',title:'存在待恢复中断事务',text:'请先预览并恢复中断事务，避免继续修改配置。',href:'#/diagnostics',link:'前往诊断与恢复'});
+  if(managementReadFailed){
+    items.push({tone:'warn',title:'管理状态暂时无法读取',text:savedManagement?'以下管理与核对状态可能已过期，请稍后刷新核实。':'暂时无法读取管理核对状态，请稍后刷新。',href:'#/diagnostics',link:'查看诊断'});
+  }
+  const verification=savedManagement?.management?.verification;
+  if(verification?.checked_at){
+    if(verification.current===false){
+      items.push({tone:'warn',title:'运行核对已过期',text:'运行状态已变化，等待重新核对。',href:'#/settings?tab=access',link:'前往核对'});
+    }else if(verification.result!=='verified'){
+      if(MISMATCH_CODES.has(verification.error)||verification.result==='mismatch'||verification.result==='failed'){
+        items.push({tone:'warn',title:'运行配置核对存在异常',text:'实际运行状态与已保存配置不一致，请尽快核对。',href:'#/settings?tab=access',link:'查看核对详情'});
+      }else if(verification.error==='STATE_SAMPLE_UNAVAILABLE'||verification.result==='unconfirmed'){
+        items.push({tone:'warn',title:'运行核对暂未确认',text:'部分运行状态暂时无法采样，请稍后重新核对。',href:'#/settings?tab=access',link:'查看核对详情'});
+      }else{
+        items.push({tone:'warn',title:'运行配置核对存在异常',text:'实际运行状态与已保存配置不一致，请尽快核对。',href:'#/settings?tab=access',link:'查看核对详情'});
+      }
+    }
+  }
+  if(Array.isArray(adminCidr)&&!adminCidr.length){
+    items.push({tone:'warn',title:'管理访问未限制网段',text:'当前允许所有可到达网关的来源访问管理面板，建议配置可信网段。',href:'#/settings?tab=access',link:'前往设置'});
+  }
+  return items;
+}
+export function isRoutableIpv4(host){
+  const bare=String(host||'').split('/')[0];
+  const parts=bare.split('.');
+  if(parts.length!==4||!parts.every(part=>/^\d{1,3}$/.test(part)))return false;
+  const [a,b,c,d]=parts.map(Number);
+  if([a,b,c,d].some(n=>n<0||n>255))return false;
+  if(a===0||a===127||a>=224)return false;
+  if(a===169&&b===254)return false;
+  return true;
+}
+export function selectProxyHost(hostname,interfaces){
+  if(isRoutableIpv4(hostname))return String(hostname).split('/')[0];
+  return list(interfaces)
+    .filter(item=>item?.link!==false&&!/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*|utun\d*)/.test(item.name||''))
+    .flatMap(item=>list(item.ipv4))
+    .map(v=>String(v||'').split('/')[0])
+    .find(isRoutableIpv4)||'';
+}
+
+export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInfo=()=>{},onError=()=>{}}={}){
   const page=make('div',undefined,'page overview-page layout-page');page.id='overview-page';
-  // The template contains fixed application strings only. API values use textContent.
-  page.innerHTML=`<header class="overview-head layout-heading"><div class="layout-title"><h1 class="page-title">概览</h1></div><div class="layout-actions"><div class="overview-clock"><small data-field="date"></small><strong data-field="clock">—</strong></div><button class="btn" type="button" data-refresh>刷新</button></div></header><div class="overview-badges overview-runtime-summary"><span data-field="version"></span><span data-field="clash-version"></span><span data-field="mode"></span><span data-field="geo"></span></div>
+  // Fixed application template; all dynamic values use textContent.
+  page.innerHTML=`<header class="overview-head layout-heading"><div class="layout-title"><h1 class="page-title">概览</h1></div><div class="layout-actions"><div class="overview-clock"><small data-field="date"></small><strong data-field="clock">—</strong></div><button class="btn" type="button" data-refresh>刷新</button></div></header>
   <p class="overview-status" role="status" hidden></p>
+  <div class="overview-hero">
+    <section class="glass overview-health" data-health-card data-tone="good">
+      <div class="overview-health-meta"><span data-field="version"></span><span data-field="clash-version"></span><span data-field="mode"></span><span data-field="geo"></span><span class="ui-badge" data-field="health-badge" data-tone="good">实时运行</span></div>
+      <h2><span class="overview-health-icon" data-health-icon></span><span data-field="health-title">网关运行中</span></h2>
+      <div class="overview-health-links"><a href="#/proxies" data-link-proxies>节点与代理 ↗</a><a href="#/observe?tab=connections">实时连接 ↗</a><a href="#/diagnostics">诊断与维护 ↗</a><a href="#/settings">系统设置 ↗</a></div>
+    </section>
+    <section class="glass overview-entry" aria-label="网关入口与关键参数">
+      <div class="overview-entry-row"><span>局域网代理</span><span class="overview-entry-val"><code data-field="entry-proxy">—</code><button type="button" class="btn btn-sm" data-copy-proxy hidden>复制</button></span></div>
+      <div class="overview-entry-row"><span>信任 DNS</span><span class="overview-entry-val"><code data-field="entry-dns">—</code></span></div>
+      <div class="overview-entry-row"><span>FakeIP 网段</span><span class="overview-entry-val"><code data-field="entry-fakeip">—</code></span></div>
+    </section>
+  </div>
+  <div class="overview-alerts" data-alerts></div>
   <section class="glass overview-traffic"><h2>流量总览</h2><div class="overview-traffic-stats">
-  <div class="overview-stat total"><small>总量</small><strong data-field="rate-total">—</strong><b data-field="traffic-total">—</b></div><div class="overview-stat down"><small>↓ 下载</small><strong data-field="rate-down">—</strong><b data-field="traffic-down">—</b></div><div class="overview-stat up"><small>↑ 上传</small><strong data-field="rate-up">—</strong><b data-field="traffic-up">—</b></div>
+  <div class="overview-stat total"><small>总速率</small><strong data-field="rate-total">—</strong><b data-field="traffic-total">—</b><span>核心累计流量</span></div><div class="overview-stat down"><small>↓ 下载</small><strong data-field="rate-down">—</strong><b data-field="traffic-down">—</b><span>核心累计流量</span></div><div class="overview-stat up"><small>↑ 上传</small><strong data-field="rate-up">—</strong><b data-field="traffic-up">—</b><span>核心累计流量</span></div>
   <div class="overview-stat mini"><small>TCP / UDP</small><strong data-field="protocols">—</strong><span data-field="active">活跃连接 —</span></div><div class="overview-stat mini"><small>已映射域名</small><strong data-field="mapped">—</strong><span data-field="mapped-active"></span></div><div class="overview-stat mini"><small>客户端</small><strong data-field="clients">—</strong><span>唯一客户端 IP</span></div></div><div data-chart="traffic"></div>
-  </section><section class="glass overview-interfaces"><h2 class="overview-interfaces-heading">网络接口</h2><div class="overview-table-wrap"><table><thead><tr><th>IF</th><th>IPv4 / IPv6</th><th>网关</th><th>MAC</th><th>驱动型号 / 协商速率</th></tr></thead><tbody data-interfaces></tbody></table></div></section>
+  </section>
   <div class="overview-columns"><section class="glass overview-cpu" data-section="cpu"><h2>CPU <small data-field="cores"></small></h2><p data-field="cpu-model"></p><div class="overview-inline"><strong data-field="cpu-usage">—</strong><span data-field="frequency"></span><span data-field="temperature"></span></div><div class="overview-legend" data-cpu-legend></div><div data-chart="cpu"></div><div class="overview-cores" data-cores></div><dl class="overview-details" data-cpu-processes></dl></section>
   <section class="glass overview-memory" data-section="memory"><h2>内存</h2><div class="overview-memory-summary"><span>已用 <b data-field="memory-used">—</b></span><span>空闲 <b data-field="memory-free">—</b></span><span>总内存 <b data-field="memory-total">—</b></span></div><div class="overview-memory-bar" role="img" aria-label="内存使用比例"><i></i></div><div class="overview-memory-blocks" data-memory-blocks aria-hidden="true"></div><small data-field="memory-block-size"></small><div class="overview-legend" data-memory-legend></div><div data-chart="memory"></div><dl class="overview-details" data-memory-processes></dl></section></div>
+  <section class="glass overview-interfaces"><h2 class="overview-interfaces-heading">网络接口</h2><div class="overview-table-wrap"><table><thead><tr><th>IF</th><th>IPv4 / IPv6</th><th>网关</th><th>MAC</th><th>驱动型号 / 协商速率</th></tr></thead><tbody data-interfaces></tbody></table></div></section>
   <section class="glass overview-config"><h2>配置信息</h2><dl class="overview-details" data-config></dl><div class="overview-features" data-features></div></section>
   <section class="glass overview-pool" data-section="pool" hidden><h2>SOCKS 连接池</h2><p>空闲连接与近期活动</p><div class="overview-pool-stats" data-pool></div><div class="overview-memory-blocks" data-pool-blocks aria-hidden="true"></div></section>`;
   host.replaceChildren(page);
-  page.querySelector('.overview-stat.total small').textContent='总速率';
-  for(const key of ['total','down','up'])fieldsForCumulative(key);
-  function fieldsForCumulative(key){page.querySelector('[data-field="traffic-'+key+'"]').after(make('span','核心累计流量'));}
+
+  page.querySelector('[data-health-icon]').append(icon('activity'));
+  page.querySelector('[data-refresh]').prepend(icon('refresh'));
   for(const [section,label,selectors]of [['cpu','每核与进程详情',['[data-cores]','[data-cpu-processes]']],['memory','内存分配与进程详情',['[data-memory-blocks]','[data-field=memory-block-size]','[data-memory-processes]']]]){
     const parent=page.querySelector('.overview-'+section),details=make('details',undefined,'overview-resource-details');details.append(make('summary',label));for(const selector of selectors)details.append(parent.querySelector(selector));parent.append(details);
   }
-  page.querySelector('.overview-columns').after(page.querySelector('.overview-interfaces'));
+
   const fields=Object.fromEntries([...page.querySelectorAll('[data-field]')].map(node=>[node.dataset.field,node]));
-  const put=(key,value)=>{fields[key].textContent=value??'—';};
+  const put=(key,value)=>{if(fields[key])fields[key].textContent=value??'—';};
+  const copyProxyBtn=page.querySelector('[data-copy-proxy]');
+  let currentProxyEndpoint='';
+  copyProxyBtn.addEventListener('click',async()=>{
+    if(!currentProxyEndpoint)return;
+    const ok=await copyText(currentProxyEndpoint);
+    showToast(ok?'已复制代理入口地址。':'复制失败，请手动选中复制。',{tone:ok?'success':'error'});
+  });
+
   const trafficChart=chart('流量速率',[['total','总量','--ui-brand-amber'],['down','下载','--down'],['up','上传','--up']],value=>formatBytes(value,true));
   const historySection=make('section',undefined,'glass overview-history');historySection.setAttribute('aria-label','运行历史');
   const historyHeading=make('div',undefined,'overview-history-heading'),historyTitle=make('h2','运行历史'),historyControls=make('div',undefined,'overview-history-controls');
@@ -124,13 +240,44 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   historyControls.append(historyStatus);historyHeading.append(historyTitle,historyControls);
   const historyChartHost=make('div'),historyNote=make('p','流量按已覆盖的计数器增量汇总；连接失败率仅统计观测到的 TCP 建连结果，不代表网站成功率。延迟来自默认出口最近的检测，未检测时显示缺口。','overview-history-note');
   historySection.append(historyHeading,historyStats,historyChartHost,historyNote);page.querySelector('.overview-traffic').after(historySection);
-  let persistedHistory=null,persistedChart=null;
+
+  let persistedHistory=null,persistedChart=null,savedManagement=null,managementReadFailed=false,lastAlertSignature='';
   const historicMetrics={traffic:{series:[['download_rate','下载','--down'],['upload_rate','上传','--up']],format:value=>formatBytes(value,true)},
     cpu:{series:[['cpu_percent','整机 CPU','--brand']],format:percent,max:100},memory:{series:[['memory_bytes','整机已用内存','--brand']],format:formatBytes},
     failure:{series:[['failure_percent','观测连接失败率','--err']],format:percent,max:100},latency:{series:[['latency_ms','最近检测延迟','--brand']],format:value=>number(value)===null?'—':value.toFixed(1)+' ms'}};
+
+  function renderAlerts(){
+    const alertsHost=page.querySelector('[data-alerts]');
+    const healthCard=page.querySelector('[data-health-card]');
+    const badge=fields['health-badge'],title=fields['health-title'];
+    const recoveryNeeded=Boolean(
+      pendingRecoveryJob()
+      ||(typeof savedManagement?.recovery_required==='boolean'
+        ?savedManagement.recovery_required
+        :savedManagement?.management?.state==='recovery_required')
+    );
+    const items=classifyOverviewAlerts({recoveryNeeded,pollFailed,managementReadFailed,savedManagement,adminCidr:data.acl?.admin_cidr});
+    const worst=items.some(i=>i.tone==='error')?'error':items.length?'warn':'good';
+    healthCard.dataset.tone=worst;
+    badge.dataset.tone=worst;
+    badge.textContent=pollFailed?'失联':worst==='error'?'需恢复':worst==='warn'?'需关注':'实时运行';
+    title.textContent=pollFailed?'状态接口暂时失联':worst==='error'?'存在中断事务待恢复':worst==='warn'?'网关运行中（有待处理提示）':'网关运行中';
+    const signature=JSON.stringify(items);
+    if(signature===lastAlertSignature)return;
+    lastAlertSignature=signature;
+    alertsHost.replaceChildren(...items.map(item=>{
+      const row=make('div',undefined,'overview-alert');row.dataset.tone=item.tone;
+      const body=make('div',undefined,'overview-alert-body');
+      body.append(make('strong',item.title),document.createTextNode(item.text));
+      if(item.href){const a=make('a',item.link);a.href=item.href;body.append(a);}
+      row.append(icon('alert'),body);
+      return row;
+    }));
+  }
+
   function renderHistory(){
     const value=persistedHistory,states={
-      disabled:{text:'历史采集未开启',full:'历史采集未开启；可在“设置 → 维护与 API”开启。',tone:'',live:false},
+      disabled:{text:'历史采集未开启',full:'历史采集未开启；可在“系统设置 → 维护与 API”开启。',tone:'',live:false},
       waiting:{text:'等待首批指标',full:'采集已开启，等待首批指标。',tone:'info',live:true},
       stale:{text:'采集暂时中断',full:'采集暂时中断，以下为已保存的数据。',tone:'warn',live:false},
       running:{text:'历史采集运行中',full:'历史采集正在运行。',tone:'good',live:true},
@@ -145,7 +292,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     historyStatus.dataset.live=String(state.live);
     const points=list(value?.points).filter(row=>number(row.at)!==null&&row.at*1000>=Date.now()-Number(historyRange.value)*1000).map(row=>({...row,at:row.at*1000}));
     const sum=key=>points.reduce((total,row)=>total+(number(row[key])??0),0),covered=sum('coverage_seconds'),total=sum('connected')+sum('failed');
-    historyStats.replaceChildren(...[['已覆盖流量',formatBytes(sum('download_bytes')+sum('upload_bytes'))],['已覆盖时长',Math.round(covered/60)+' 分钟'],['观测连接结果',String(total)+' 次'],['连接记录容量',(value?.connection_rows??0)+' / '+(value?.capacity??100000)]].map(([label,text])=>{const node=make('div');node.append(make('small',label),make('strong',points.length||label==='连接记录容量'?text:'—'));return node;}));
+    historyStats.replaceChildren(...[['已覆盖流量',formatBytes(sum('download_bytes')+sum('upload_bytes'))],['已覆盖时长',formatCovered(covered)],['观测连接结果',String(total)+' 次'],['连接记录容量',(value?.connection_rows??0)+' / '+(value?.capacity??100000)]].map(([label,text])=>{const node=make('div');node.append(make('small',label),make('strong',points.length||label==='连接记录容量'?text:'—'));return node;}));
     const config=historicMetrics[historyMetric.value];persistedChart?.dispose();historyChartHost.replaceChildren();
     if(!points.length){historyChartHost.append(make('p','当前时间范围没有指标；开启前和采集中断期间的数据不会补成零。','overview-history-empty'));persistedChart=null;return;}
     persistedChart=chart('运行历史',config.series,config.format,450000);historyChartHost.append(persistedChart.node);persistedChart.update(points,config.max);
@@ -157,7 +304,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   for(const [key,graphic]of [['traffic',trafficChart],['cpu',cpuChart],['memory',memoryChart]])page.querySelector('[data-chart="'+key+'"]').append(graphic.node);
   page.querySelector('.overview-traffic h2').prepend(icon('swap'));
   page.querySelector('.overview-interfaces-heading').prepend(icon('radio'));
-  let cloudflaredSeen=false;
+  let cloudflaredSeen=false,pollFailed=false;
   let data={},history=[],poolHistory=[],previous=null,disposed=false,paused=false,timer=null,controller=null,sequence=0,clockAt=performance.now(),lastFull=0;
   let cacheChecked=false;const authIdentity=sessionContext();
   const button=page.querySelector('[data-refresh]'),status=page.querySelector('[role=status]');
@@ -174,6 +321,27 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   function render(){
     const m=data.memory||{},c=data.cpu||{},connections=data.connections||{},traffic=data.traffic||{},features=data.features||{},coreName=m.ovpn_rss!=null?'OpenVPN':data.clash_meta?'mihomo':'Clash';
     put('version','LovestGateWay '+text(data.version));put('clash-version',data.clash_version?coreName+' '+text(data.clash_version):'');put('mode',modeLabel(data));
+    const proxyLink=page.querySelector('[data-link-proxies]');
+    if(proxyLink)proxyLink.hidden=!['yaml','suburl'].includes(data.mode);
+    const routableHost=selectProxyHost(location.hostname,data.interfaces);
+    if(features.openport&&features.openport_port){
+      if(routableHost){
+        currentProxyEndpoint=routableHost+':'+features.openport_port;
+        put('entry-proxy',currentProxyEndpoint);
+        copyProxyBtn.hidden=false;
+      }else{
+        currentProxyEndpoint='';
+        put('entry-proxy','局域网 IP:'+features.openport_port);
+        copyProxyBtn.hidden=true;
+      }
+    }else{
+      currentProxyEndpoint='';
+      put('entry-proxy',features.openport===false?'未开启':'—');
+      copyProxyBtn.hidden=true;
+    }
+    put('entry-dns',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—');
+    put('entry-fakeip',text(data.fakeip?.cidr));
+    renderAlerts();
     const count=value=>number(value)===null?'—':String(value);
     put('traffic-down',formatBytes(traffic.downloadTotal));put('traffic-up',formatBytes(traffic.uploadTotal));put('traffic-total',formatBytes(number(traffic.downloadTotal)!==null&&number(traffic.uploadTotal)!==null?traffic.downloadTotal+traffic.uploadTotal:null));
     put('rate-down',formatBytes(previous?.downRate,true));put('rate-up',formatBytes(previous?.upRate,true));put('rate-total',formatBytes(previous?.downRate!=null&&previous?.upRate!=null?previous.downRate+previous.upRate:null,true));
@@ -228,14 +396,34 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     clearTimeout(timer);controller?.abort();const current=++sequence,active=new AbortController();controller=active;const timeout=setTimeout(()=>active.abort(),10000);button.disabled=true;paused=false;
     try{
       const [value,geo,saved]=await Promise.all([request(full?'/sniffbox/info':'/sniffbox/info/dynamic',active.signal),full?request('/sniffbox/geo',active.signal).catch(()=>null):null,full?request('/sniffbox/settings/status',active.signal).catch(error=>{if(error.unauthorized)throw error;return null;}):null]);if(disposed||current!==sequence)return;
-      if(full){persistedHistory=saved?.history||null;renderHistory();}
+      if(full){
+        const mgmtSampleFailed=!saved||saved.management?.error==='STATE_SAMPLE_UNAVAILABLE';
+        if(saved){
+          persistedHistory=saved.history||null;
+          if(mgmtSampleFailed){
+            managementReadFailed=true;
+            savedManagement=savedManagement
+              ?{...savedManagement,recovery_required:saved.recovery_required??savedManagement.recovery_required}
+              :saved;
+          }else{
+            savedManagement=saved;
+            managementReadFailed=false;
+          }
+        }else{
+          managementReadFailed=true;
+          persistedHistory=null;
+        }
+        renderHistory();
+      }
       if(full){const version=geo?.version||list(geo?.files).find(file=>typeof file?.version==='string')?.version;put('geo',version?'GEO '+String(version).slice(0,10):'');}
+      pollFailed=false;
       if(full){lastFull=performance.now();onInfo(value);}else{
         const boot=value.integration?.data?.boot_id??value.integration?.boot_id;
         if(boot&&currentBoot()!=='—'&&boot!==currentBoot()){const fresh=await request('/sniffbox/info',active.signal);if(disposed||current!==sequence)return;accept(fresh,false);lastFull=performance.now();onInfo(fresh);}
+        else onInfo(data);
       }
       accept(value);status.hidden=true;
-    }catch(error){if(disposed||current!==sequence)return;status.hidden=false;status.textContent=error.name==='AbortError'?'状态读取超时，稍后自动重试。':error.message;if(error.unauthorized){overviewCache=null;history=[];poolHistory=[];previous=null;paused=true;onUnauthorized();}}
+    }catch(error){if(disposed||current!==sequence)return;status.hidden=false;status.textContent=error.name==='AbortError'?'状态读取超时，稍后自动重试。':error.message;if(error.unauthorized){overviewCache=null;history=[];poolHistory=[];previous=null;paused=true;onUnauthorized();}else{pollFailed=true;onError(error);renderAlerts();}}
     finally{clearTimeout(timeout);if(!disposed&&current===sequence){button.disabled=false;if(!paused)timer=setTimeout(()=>refresh(performance.now()-lastFull>30000),1000);}}
   }
   button.addEventListener('click',()=>refresh());
