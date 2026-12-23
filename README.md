@@ -37,26 +37,26 @@
   - 底层转发核心与初始框架源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)（GPL-3.0），保留上游版权声明与许可协议。[历史差异记录](docs/project-differences-and-web-settings.md)
   - 智能测速的 7 天位压缩小时历史、12 小时半衰期稳定度评分、贝叶斯小样本收缩、10 秒全败断网聚簇过滤与 P25 非对称滞回门控思路借鉴自 [Bettbox](https://github.com/appshubcc/Bettbox)（GPL-3.0），在 LovestGateWay 中以 Rust 独立实现并扩展了多订阅分范围判定与单订阅主力兜底。
 
-## v0.2.18
+## v0.2.19
 
-- 全面优化 Web 管理面板视觉与交互体系：统一 4 档字号、轻量化边框、分段页签、开关、弹窗、右侧抽屉、模态重登及右下角零抖动 Toast / 悬浮进度条反馈。
-- 重构「代理」与「规则」页面：显著降低界面密度，代理节点卡支持点击延迟单点测速、延迟折线沉底不压字；测速按单点 / 组内 / 全局 / 弹窗 4 种作用域就地或悬浮反馈，彻底不再堆积在页面顶部。
-- 同步对齐「区域检测」「连接」「流量」「分布」「日志」「概览」「订阅与策略」「网关设置」「诊断与恢复」全部页面的视觉与交互体验。
+- 侧栏与 LovestDNS 采用相同的分组方式。连接、流量和区域检测集中在「观测与检测」，实时日志和操作记录移至「诊断与维护」。
+- 概览显示网关健康状态和告警，点击提示即可前往核对配置或处理待恢复任务。
+- 系统设置支持跨分栏搜索。订阅编辑器的工具栏随滚动保持可见，侧栏提示哪些草稿待保存。
 
-升级后请刷新管理页面。 [v0.2.18 发布说明](docs/releases/0.2.18.md)
+升级后请刷新管理页面。 [v0.2.19 发布说明](docs/releases/0.2.19.md)
 
 ## 界面预览
 
-以下为 v0.2.14 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
+以下为 v0.2.19 的界面截图，使用虚构演示数据。 [仓库中的截图文件](docs/images)
 
-![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/overview.png)
+![LovestGateWay 概览与运行历史](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/overview.png)
 
 <details>
 <summary>查看代理页面与暗色手机界面</summary>
 
-![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/proxies.png)
+![代理页面](https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/proxies.png)
 
-<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@v0.2.14/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
+<img src="https://cdn.jsdelivr.net/gh/Lovest20018/LovestGateWay@59e856fd7bc1c55f31dad42386a7df265292a259/docs/images/mobile-dark.png" width="290" alt="暗色手机界面">
 
 </details>
 
@@ -71,8 +71,8 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 脚本下载最新正式版，校验安装包后进入中文向导，安装完成会显示 Web 地址。没有 curl 时，先运行 `sudo apt-get update && sudo apt-get install -y curl ca-certificates`。
 
 1. 打开安装器显示的 Web 地址，使用设置的管理密码登录。
-2. 在 **设置 → 维护与 API** 安装 Mihomo；CPU 型号通常保持“自动”。
-3. 在 **订阅 → 配置来源** 导入 LovestSub JSON，再按需设置节点组和规则。
+2. 在 **系统设置 → 维护与 API** 安装 Mihomo；CPU 型号通常保持“自动”。
+3. 在 **订阅与策略 → 配置来源** 导入 LovestSub JSON，再按需设置节点组和规则。
 4. 推荐搭配 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 承担局域网主 DNS 与国内外分流解析，并在主路由配置对应的 DNS 转发与 FakeIP 路由，最后从实际终端验证网络。
 
 新安装默认直连，可选功能按需启用。安装器不修改宿主 IP、默认路由或主路由。离线安装、端口占用与恢复方法见[安装与升级](docs/debian-deployment.md)。
@@ -82,12 +82,12 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 | 想做什么 | 入口与说明 |
 | --- | --- |
 | 搭配上游 DNS 解析 | 推荐部署 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 作为上游与分流 DNS，将代理域名转发到 LovestGateWay 的 FakeIP DNS；LovestGateWay 自身不带完整 DNS 解析栈 |
-| 使用 HTTP / SOCKS5 代理 | **设置 → 访问与统计 → 局域网代理**：开启后设置用户名、密码和来源范围，客户端连接网关 LAN IP 的 `1080` 端口 |
-| 节点失败后自动切换 | 在 **订阅 → 策略编辑 → 节点组** 选择「手动选择」，再勾选「故障转移」。日常可手动切换，全部候选失败时保留当前节点 |
-| 配置智能测速与订阅范围 | 在 **订阅 → 策略编辑 → 节点组** 选择「智能测速」，可设置「切换灵敏度」和「智能判定范围」（全组统一 / 按订阅分别判定 / 限制单订阅与主力全挂兜底）；代理页可看 7 日稳定度、`门控` 标记并手动锁定 |
+| 使用 HTTP / SOCKS5 代理 | **系统设置 → 访问与统计 → 局域网代理**：开启后设置用户名、密码和来源范围，客户端连接网关 LAN IP 的 `1080` 端口 |
+| 节点失败后自动切换 | 在 **订阅与策略 → 策略编辑 → 节点组** 选择「手动选择」，再勾选「故障转移」。日常可手动切换，全部候选失败时保留当前节点 |
+| 配置智能测速与订阅范围 | 在 **订阅与策略 → 策略编辑 → 节点组** 选择「智能测速」，可设置「切换灵敏度」和「智能判定范围」（全组统一 / 按订阅分别判定 / 限制单订阅与主力全挂兜底）；代理页可看 7 日稳定度、`门控` 标记并手动锁定 |
 | 切换 Mihomo 运行模式 | **代理**和**规则**页顶部提供「规则」和「全局」。核心被外部设为 `direct` 时，页面会提示直连状态，点击「规则」即可恢复分流 |
-| 查看过去 1 小时 / 24 小时指标 | **设置 → 维护与 API**：开启观测 API 和 API 历史采集，然后在**概览 → 运行历史**查看；只供本机使用时 API 保留 `127.0.0.1` 监听 |
-| 更换管理密码或监听地址 | **设置**：预览影响后确认应用；常规重启保留会话，密码变更后使用新密码重新登录继续查询原任务 |
+| 查看过去 1 小时 / 24 小时指标 | **系统设置 → 维护与 API**：开启观测 API 和 API 历史采集，然后在**概览 → 运行历史**查看；只供本机使用时 API 保留 `127.0.0.1` 监听 |
+| 更换管理密码或监听地址 | **系统设置**：预览影响后确认应用；常规重启保留会话，密码变更后使用新密码重新登录继续查询原任务 |
 
 历史从开启后积累，不补造过去数据。连接失败率仅代表已观测 TCP 建连结果，不等同于网站成功率；延迟来自默认出口已有的近期检测，采集不会主动测速。[完整 Web 使用说明](docs/debian-web-settings.md)
 
@@ -95,7 +95,7 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 
 LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下，在 Rust 调度器中内置 7 天统计型智能测速（历史持久化至 `/var/lib/paopaogw/smart-history.json`）：
 
-- **怎么配置**：在 **订阅 → 策略编辑** 展开节点组 → 模式选 **智能测速** → 按需设置后点击 **保存并应用**：
+- **怎么配置**：在 **订阅与策略 → 策略编辑** 展开节点组 → 模式选 **智能测速** → 按需设置后点击 **保存并应用**：
   - **切换灵敏度**（节点组/策略组均支持）：**保守**（`1.25×` 容差，更少切换）、**均衡**（`1.15×`，默认）、**积极**（`1.05×`，更快响应延迟变化）。
   - **智能判定范围**（节点组支持）：
     - **全组统一判定（默认）**：全组共用一条 P25 延迟门控线并按综合成本择优。
@@ -106,7 +106,7 @@ LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下�
 
 ## 升级
 
-在 **设置 → 维护与 API → LovestGateWay 更新** 检查并确认升级，或重新运行上面的一键命令。升级保留配置、密码、订阅和服务启动设置；重启期间会短暂断连，重新登录后继续查看原任务，完成后刷新页面。
+在 **系统设置 → 维护与 API → LovestGateWay 更新** 检查并确认升级，或重新运行上面的一键命令。升级保留配置、密码、订阅和服务启动设置；重启期间会短暂断连，重新登录后继续查看原任务，完成后刷新页面。
 
 网关程序与 Mihomo 核心分别更新。旧版没有 Web 更新入口时，先用一键命令升级一次。正式附件包含 Debian amd64 安装包、对应源码、SHA256 文件、安装入口和发布清单，见 [Releases](https://github.com/Lovest20018/LovestGateWay/releases/latest)。发布新版本不会自动升级已有服务器。
 
