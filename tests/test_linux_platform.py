@@ -83,10 +83,10 @@ class PlatformTests(unittest.TestCase):
         with self.assertRaisesRegex(ManagementError, 'SYSTEMD_REQUIRED'): self.system.install_preflight()
 
     def test_missing_dependencies_are_named(self):
-        self.which.side_effect = lambda name: name not in {'ip', 'nft', 'python3', 'pidof'}
+        self.which.side_effect = lambda name: name not in {'ip', 'nft', 'ss', 'python3', 'pidof'}
         with patch.dict(sys.modules, yaml=None), self.assertRaises(ManagementError) as failure:
             self.system.install_preflight()
-        self.assertIn('nft、ip、python3、pidof、PyYAML', error_text(failure.exception))
+        self.assertIn('nft、ip、ss、python3、pidof、PyYAML', error_text(failure.exception))
 
     def test_staging_does_not_require_host_services(self):
         self.layout.live = False

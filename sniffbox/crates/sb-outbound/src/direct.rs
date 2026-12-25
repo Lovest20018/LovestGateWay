@@ -23,18 +23,22 @@ pub async fn connect_tcp_direct(
     if let Some(mark) = so_mark {
         set_so_mark(sock.as_raw_fd(), mark)?;
     }
-    let stream = match tokio::time::timeout(timeout, sock.connect(addr)).await {
-        Ok(res) => res?,
-        Err(_) => {
-            return Err(OutboundErr::Io(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "direct connect timed out",
-            )));
-        }
-    };
-
+    let stream = connect_with_timeout(sock.connect(addr), timeout).await?;
     stream.set_nodelay(true).ok();
     Ok(stream)
+}
+
+async fn connect_with_timeout(
+    connect: impl std::future::Future<Output = std::io::Result<TcpStream>>,
+    timeout: Duration,
+) -> Result<TcpStream, OutboundErr> {
+    match tokio::time::timeout(timeout, connect).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(OutboundErr::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "direct connect timed out",
+        ))),
+    }
 }
 
 pub fn bind_to_device(fd: std::os::fd::RawFd, dev: &str) -> Result<(), OutboundErr> {
@@ -128,11 +132,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_connect_times_out_on_blackhole() {
-
-        let addr: SocketAddr = "198.51.100.1:9".parse().unwrap();
-        let r = connect_tcp_direct(addr, None, None, Duration::from_millis(300)).await;
-        assert!(r.is_err());
+    async fn direct_connect_times_out_when_pending() {
+        // A transparent gateway may accept even connections to TEST-NET addresses.
+        let result = connect_with_timeout(std::future::pending(), Duration::from_millis(10)).await;
+        assert!(matches!(result, Err(OutboundErr::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut));
     }
 
     #[test]

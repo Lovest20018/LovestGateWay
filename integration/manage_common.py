@@ -23,7 +23,7 @@ class ManagementError(ValueError):
     """A public, credential-free error code."""
 
 
-REQUIRED_TOOLS = ('nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl')
+REQUIRED_TOOLS = ('nft', 'ip', 'ss', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl')
 
 
 def check_platform(layout):

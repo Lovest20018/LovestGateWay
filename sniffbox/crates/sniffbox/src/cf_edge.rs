@@ -875,7 +875,9 @@ mod tests {
 
     #[tokio::test]
     async fn measure_unreachable_returns_empty_within_budget() {
-        let dead: Vec<IpAddr> = vec!["192.0.2.1".parse().unwrap(), "192.0.2.2".parse().unwrap()];
+        // Linux rejects link-local IPv6 destinations without an interface scope.
+        // A transparent proxy can accept TCP connections to IPv4 TEST-NET.
+        let dead: Vec<IpAddr> = vec!["fe80::1".parse().unwrap(), "fe80::2".parse().unwrap()];
         let t0 = Instant::now();
         let deadline = t0 + ROUND_BUDGET;
         let got = measure(Egress::Direct, dead, EdgeMode::Auto, deadline).await;
