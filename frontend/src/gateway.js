@@ -2,7 +2,7 @@
 import {sessionContext} from './auth.js';
 import {checkedPpsub} from './ppsub-panel.js';
 import {mountEditor} from './editor.js';
-import {labels, helpTopics, modeNames, phaseNames, statusNames, message} from './gateway-copy.js';
+import {accessNames, labels, helpTopics, modeNames, phaseNames, statusNames, message} from './gateway-copy.js';
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
 import {urlSummary} from './url-privacy.js';
 import {showToast} from './feedback.js';
@@ -262,14 +262,29 @@ export function mountGateway(root, options) {
     const saved = Boolean(model.settings.ini.openport_auth);
     const savedUsername = model.proxy_username || '';
     const toggle = field('ini', 'openport', {wide:true});
+    const isRoutableV4 = value => {
+      const bare = String(value || '').split('/')[0];
+      const parts = bare.split('.');
+      if (parts.length !== 4 || !parts.every(p => /^\d{1,3}$/.test(p))) return false;
+      const [a, b, c, d] = parts.map(Number);
+      if ([a, b, c, d].some(n => n < 0 || n > 255)) return false;
+      return a !== 0 && a !== 127 && a < 224 && !(a === 169 && b === 254);
+    };
     const hostname = location.hostname;
-    const ip = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname) || hostname.includes(':');
-    const host = ip && !/^(127\.|0\.0\.0\.0$)/.test(hostname) && !['[::1]', '[::]'].includes(hostname) ? hostname : '网关局域网IP';
+    const isDirectHost = (isRoutableV4(hostname) || (hostname.includes(':') && !['[::1]', '[::]'].includes(hostname)));
+    const lanHost = isDirectHost ? hostname : (Array.isArray(options.getInfo?.()?.interfaces) ? options.getInfo().interfaces : [])
+      .filter(item => item?.link !== false && !/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*|utun\d*)/.test(item.name || ''))
+      .flatMap(item => Array.isArray(item.ipv4) ? item.ipv4 : [])
+      .map(v => String(v || '').split('/')[0])
+      .find(isRoutableV4) || '';
+    const host = lanHost || '网关局域网IP';
+    const hostAttrs = lanHost ? {text:host} : {text:host, class:'is-placeholder'};
+    const exampleAttrs = lanHost ? {text:host + ':1080'} : {text:host + ':1080', class:'is-placeholder'};
     const connection = el('div', {class:'proxy-connection', 'aria-label':'代理连接信息'}, [
       el('strong', {text:'客户端连接信息'}),
-      el('dl', {class:'proxy-connection-grid'}, [['服务器地址', host], ['代理端口', '1080'], ['代理类型', 'HTTP / SOCKS5']].map(([label, value]) =>
-        el('div', {}, [el('dt', {text:label}), el('dd', {}, [el('code', {text:value})])]))),
-      el('p', {class:'subtext'}, [document.createTextNode('连接示例：'), el('code', {text:host + ':1080'}), document.createTextNode('。两种协议共用此端口，当前不可修改。')]),
+      el('dl', {class:'proxy-connection-grid'}, [['服务器地址', host, true], ['代理端口', '1080', false], ['代理类型', 'HTTP / SOCKS5', false]].map(([label, value, isHost]) =>
+        el('div', {}, [el('dt', {text:label}), el('dd', {}, [el('code', isHost ? hostAttrs : {text:value})])]))),
+      el('p', {class:'subtext'}, [document.createTextNode('连接示例：'), el('code', exampleAttrs), document.createTextNode('。两种协议共用此端口，当前不可修改。')]),
       el('p', {class:'subtext', text:'其他设备连接时，服务器地址请填写网关的局域网 IP，用户名和密码分别填写下方设置的账号。'}),
     ]);
     const username = el('input', {id:'setting-proxy-username', type:'text', autocomplete:'off', spellcheck:false, maxLength:255,
@@ -376,6 +391,31 @@ export function mountGateway(root, options) {
     section.append(toggle,connection,grid,el('div',{class:'observer-api-token-grid'},[currentField,replacement]));
     showAddress(); return section;
   }
+  function accessCard(){
+    const key='PPGW_ACCESS_MODE';
+    const active=valueOf('service',key);
+    const choices=el('div',{class:'gateway-access-options',role:'radiogroup','aria-label':'网关接入方式'});
+    const note=el('p',{class:'subtext',role:'status'});
+    const update=value=>{
+      note.textContent=(value==='legacy'?'尚未初始化，继续沿用原有透明接管范围。':
+        value==='standalone'?'让测试终端使用网关作为下一跳，保留可用的常规 DNS。也可仅启用带认证的 HTTP / SOCKS5 供应用使用。':
+        '主路由仅将 FakeIP 网段送到网关。请将 MATCH 指向代理组，检查 DIRECT、组成员和失败直连，避免代理流量再次直连。')+
+        (!['suburl','yaml'].includes(valueOf('ini','mode'))?' 当前出站未使用 Mihomo，请先安装核心并配置订阅或 YAML，才能使用策略分流。':'');
+    };
+    for(const [value,description] of [
+      ['standalone','无需 LovestDNS。接管送达的非本地流量，Mihomo 根据规则决定直连、代理组或拒绝。'],
+      ['fakeip','LovestDNS 先筛选域名，直连流量留在原网络。网关只接管 FakeIP，再由 Mihomo 按服务选代理组。'],
+    ]){
+      const radio=el('input',{type:'radio',name:'gateway-access',value,checked:active===value});
+      radio.onchange=()=>{if(radio.checked){setValue('service',key,value);update(value);}};
+      choices.append(el('label',{class:'gateway-access-option'},[radio,el('span',{},[
+        el('strong',{text:accessNames[value]}),el('small',{text:description}),
+      ])]));
+    }
+    update(active);
+    return card('网关接入方式','选择透明流量的接管范围。切换需预览并确认重启，保留订阅、策略组和显式代理设置，不会修改主路由或 DNS 服务器。','',[choices,note]);
+  }
+
   function settingsContentFor(targetCategory) {
     const result = [];
     if (targetCategory === 'access') {
@@ -399,6 +439,7 @@ export function mountGateway(root, options) {
         status, el('div', {class: 'divider'}), actions, localCoreForm()]));
       result.push(observerApiCard());
     } else if (targetCategory === 'network') {
+      if(model.schema.service.PPGW_ACCESS_MODE)result.push(accessCard());
       result.push(card('网卡与监听', 'Debian 继续管理宿主 IP、默认路由和时钟。', '01', [fields([
         ['service', 'PPGW_INTERFACE'], ['service', 'PPGW_IPV6'], ['service', 'PPGW_WEB_LISTEN'], ['service', 'PPGW_DNS_LISTEN'],
       ])]));
@@ -758,6 +799,7 @@ export function mountGateway(root, options) {
     }
   }
   const fieldCategories = {
+    'service.PPGW_ACCESS_MODE':'network',
     'ini.clash_web_password':'access','ini.openport':'access','ini.openport_auth':'access','ini.proxy_cidr':'access',
     'ini.admin_cidr':'access','ini.net_rec':'access','ini.max_rec':'access','ini.net_cleanday':'access','ini.traffic_window_min':'access',
     'service.PPGW_INTERFACE':'network','service.PPGW_IPV6':'network','service.PPGW_WEB_LISTEN':'network','service.PPGW_DNS_LISTEN':'network',
@@ -1057,15 +1099,86 @@ export function mountGateway(root, options) {
     try { const value = JSON.parse(sessionStorage.getItem('lovestgateway-release-job') || 'null'); return /^[0-9a-f]{32}$/.test(value?.id || '') ? value : null; } catch { return null; }
   }
   function gatewayUpdateCard() {
-    const box = card('LovestGateWay 更新', '检查本项目 GitHub 正式版；确认升级后保留配置、密码、订阅、节点和启动设置。', 'GW', [
+    const box = card('LovestGateWay 更新', '检查本项目 GitHub 正式版或上传本地发行包升级；保留配置、密码、订阅、节点和启动设置。', 'GW', [
       el('div', {id:'gateway-release-state', role:'status', 'aria-live':'polite'}),
       el('div', {class:'button-row'}, [
         el('button', {id:'gateway-release-check', type:'button', class:'button secondary', text:'检查网关更新', onclick:()=>gatewayAction('check')}),
         el('button', {id:'gateway-release-install', type:'button', class:'button primary', text:'升级 LovestGateWay', disabled:true, onclick:()=>gatewayAction('update')}),
         el('button', {id:'gateway-release-query', type:'button', class:'button secondary', text:'查询更新结果', onclick:()=>resumeGateway()}),
       ]),
+      localGatewayForm(),
     ]);
     return box;
+  }
+  function localGatewayForm() {
+    const file = el('input', {id: 'gateway-local-file', type: 'file', accept: '.tar.gz,.tgz,application/gzip', required: true});
+    const sha = el('input', {id: 'gateway-local-sha', type: 'text', placeholder: '64 位官方 SHA256（支持直接粘贴 .sha256 行）', required: true, autocomplete: 'off', spellcheck: false});
+    const shaFile = el('input', {type: 'file', accept: '.sha256,.txt,text/plain', hidden: true});
+    const progress = el('p', {id: 'gateway-upload-progress', class: 'subtext', role: 'status', text: ''});
+    const extractSha = raw => { const m = String(raw || '').trim().match(/\b([0-9a-fA-F]{64})\b/); return m ? m[1].toLowerCase() : String(raw || '').trim().toLowerCase(); };
+    shaFile.onchange = async () => {
+      const picked = shaFile.files[0];
+      if (picked) sha.value = extractSha(await picked.text());
+      shaFile.value = '';
+    };
+    const pickSha = el('button', {type: 'button', class: 'button secondary', text: '读取 .sha256', onclick: () => shaFile.click()});
+    const form = el('form', {class: 'core-local-form', 'data-search-atomic': ''}, [
+      el('p', {class: 'subtext', text: '遇到 GitHub 限流或无法在线检查/下载时，可手动下载官方 lovestgateway-<版本>-debian-amd64.tar.gz 及对应 64 位 SHA256 在此上传升级。上传后校验外层与包内文件摘要，升级前自动备份，验收失败自动回退。'}),
+      el('a', {href: 'https://github.com/Lovest20018/LovestGateWay/releases', target: '_blank', rel: 'noopener noreferrer', text: '打开 LovestGateWay 官方发布页 ↗'}),
+      el('div', {class: 'field-grid'}, [
+        el('div', {class: 'field'}, [el('label', {htmlFor: file.id, text: '官方发行包（.tar.gz）'}), file]),
+        el('div', {class: 'field'}, [el('label', {htmlFor: sha.id, text: '官方 SHA256'}), el('div', {class: 'proxy-password-control'}, [sha, pickSha, shaFile])]),
+      ]),
+      el('p', {class: 'subtext', text: '最大 256 MiB。升级会短暂重启网关与管理服务，不支持降级安装。'}),
+      el('button', {class: 'button primary', type: 'submit', text: '上传并升级 LovestGateWay'}), progress,
+    ]);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!coreAvailable() || pendingGateway()) return;
+      const archive = file.files[0], checksum = extractSha(sha.value);
+      if (!archive || !archive.size || archive.size > 256 * 1024 * 1024 || !/^[0-9a-f]{64}$/.test(checksum)) {
+        notice('请选择不超过 256 MiB 的官方 .tar.gz 发行包，并填写有效的 64 位 SHA256。', 'error');
+        return;
+      }
+      if (!await options.confirmAction(`上传并升级本地发行包 ${archive.name}？\n将先校验完整摘要与包内清单，再备份并重启网关；验收失败会自动恢复原版本。`, {title: '确认本地上传升级', accept: '确认上传并升级'})) return;
+      if (stopped || !coreAvailable() || pendingGateway()) return;
+      const finish = beginTaskAction();
+      const id = identifier(); let committed = false, committing = false;
+      const send = body => api('gateway-update/update', body);
+      try {
+        progress.textContent = '正在初始化上传会话…';
+        const upload = await send({operation: 'begin', id, sha256: checksum, size: archive.size});
+        let offset = upload.received;
+        while (offset < archive.size && !stopped) {
+          const bytes = new Uint8Array(await archive.slice(offset, offset + upload.chunk_bytes).arrayBuffer());
+          let binary = ''; for (let n = 0; n < bytes.length; n += 32768) binary += String.fromCharCode(...bytes.subarray(n, n + 32768));
+          const result = await send({operation: 'chunk', id, offset, data: btoa(binary)});
+          if (result.received <= offset || result.received > archive.size) throw Error('上传进度异常，请重新选择文件上传。');
+          offset = result.received;
+          progress.textContent = `已上传 ${Math.round(offset / archive.size * 100)}%`;
+        }
+        if (stopped) return;
+        progress.textContent = '上传完成，正在校验 SHA256 并提交后台升级…';
+        committing = true;
+        sessionStorage.setItem('lovestgateway-release-job', JSON.stringify({id}));
+        await send({operation: 'commit', id}); committed = true;
+        file.value = ''; sha.value = '';
+        progress.textContent = '后台正在校验并升级。刷新页面不会中断任务，可在此查看结果。';
+        await followGateway(id);
+        progress.textContent = pendingGateway() ? '升级结果尚未确认，已保留任务号继续核对。' : '后台任务已返回结果，请查看上方更新状态。';
+      } catch (error) {
+        if (error.status && error.status < 500) {
+          committing = false;
+          if (pendingGateway()?.id === id && !committed) sessionStorage.removeItem('lovestgateway-release-job');
+        }
+        progress.textContent = '上传或升级未完成，请查看上方提示。';
+        if (!stopped) notice(committing && (!error.status || error.status >= 500) ? '提交响应中断，升级可能已在后台启动。请点击“查询更新结果”核对，勿重复提交。' : error.message, 'error');
+      } finally {
+        if (!committed && !committing && !stopped) { try { await send({operation: 'cancel', id}); } catch {} }
+        finish();
+      }
+    };
+    return el('details', {class: 'core-local', 'data-search-unit': ''}, [el('summary', {text: '本地文件更新（手动）'}), form]);
   }
   function paintGateway() {
     const host = $('gateway-release-state'); if (!host) return;
@@ -1078,9 +1191,10 @@ export function mountGateway(root, options) {
         lines.push(el('a', {href:candidate.release_url, target:'_blank', rel:'noopener noreferrer', text:'查看此版本更新说明 ↗'}));
     }
     if (op) {
-      lines.push(el('p', {text: op.error ? message(op.error) : op.status === 'succeeded' ? (op.action === 'update' ? '升级成功；请刷新页面加载新版界面。' : data.available ? '发现新版本，请查看更新说明后确认升级。' : '检查完成；当前没有可升级的更新版本。') : `${phaseNames[op.stage] || '处理中'}，刷新页面不会重复提交。`}));
+      const isUpgrade = op.action === 'update' || op.action === 'update-local';
+      lines.push(el('p', {text: op.error ? message(op.error) : op.status === 'succeeded' ? (isUpgrade ? '升级成功；请刷新页面加载新版界面。' : data.available ? '发现新版本，请查看更新说明后确认升级。' : '检查完成；当前没有可升级的更新版本。') : `${phaseNames[op.stage] || '处理中'}，刷新页面不会重复提交。`}));
       if (op.backup) lines.push(el('p', {class:'subtext', text:'升级前备份：' + op.backup}));
-      if (op.action === 'update' && op.status === 'succeeded') lines.push(el('button', {type:'button', class:'button secondary', text:'刷新新版页面', onclick:()=>location.reload()}));
+      if (isUpgrade && op.status === 'succeeded') lines.push(el('button', {type:'button', class:'button secondary', text:'刷新新版页面', onclick:()=>location.reload()}));
     }
     host.replaceChildren(...lines);
     const busy = Boolean(pendingGateway()) || ['queued','running'].includes(op?.status);
@@ -1100,8 +1214,9 @@ export function mountGateway(root, options) {
           const op = gatewayUpdate.operation;
           if (!op || ['queued','running'].includes(op.status)) continue;
           if (pendingGateway()?.id === id) sessionStorage.removeItem('lovestgateway-release-job');
-          notice(op.error ? message(op.error) : op.action === 'update' ? 'LovestGateWay 升级完成，请刷新页面。' : '网关版本检查完成。', op.error ? 'error' : 'success');
-          if (op.action === 'update' && op.status === 'succeeded') await refreshRuntime();
+          const isUpgrade = op.action === 'update' || op.action === 'update-local';
+          notice(op.error ? message(op.error) : isUpgrade ? 'LovestGateWay 升级完成，请刷新页面。' : '网关版本检查完成。', op.error ? 'error' : 'success');
+          if (isUpgrade && op.status === 'succeeded') await refreshRuntime();
           return;
         } catch (error) {
           if (stopped) return;

@@ -145,10 +145,9 @@ function updateInstanceCard(){
     else{badge.textContent='连接中';delete badge.dataset.tone;}
   }
   if(versionLine){
-    const parts=['LovestGateWay'];
-    if(info?.version)parts.push(info.version);
-    if(info?.clash_version)parts.push((info.clash_meta?'mihomo ':'Clash ')+info.clash_version);
-    versionLine.textContent=parts.join(' · ');
+    const lines=[el('span',{text:'LovestGateWay'+(info?.version?' '+info.version:'')})];
+    if(info?.clash_version)lines.push(el('span',{text:(info.clash_meta?'mihomo ':'Clash ')+info.clash_version}));
+    versionLine.replaceChildren(...lines);
   }
   updateNavBadges();
 }
@@ -289,7 +288,22 @@ function updateBreadcrumb(primary,subLabel=''){
   document.title=leafTitle+' · LovestGateWay';
 }
 
+function parkSectionTabs(){
+  const host=document.getElementById('shell-section-tabs');
+  const wrap=document.getElementById('shell-content-wrap');
+  const main=document.getElementById('shell-content');
+  if(host&&wrap&&main&&host.parentElement!==wrap)wrap.insertBefore(host,main);
+}
+
+function placeSectionTabs(pageRoot){
+  const host=document.getElementById('shell-section-tabs');
+  if(!host||host.hidden||!pageRoot)return;
+  const anchor=pageRoot.querySelector(':scope > .page-description')||pageRoot.querySelector(':scope > .layout-heading');
+  if(anchor&&host.previousElementSibling!==anchor)anchor.after(host);
+}
+
 function renderSectionTabs(resolved){
+  parkSectionTabs();
   const host=document.getElementById('shell-section-tabs');
   if(!host)return;
   if(resolved.primary==='observe'){
@@ -394,6 +408,7 @@ async function show(){
       const settings=el('div',{class:'ppgw-gateway page'}),editorHost=el('div',{class:'ppgw-subscription-editor',hidden:''});
       workspace.append(settings,editorHost);document.getElementById('shell-content').append(workspace);
       gateway=mountGateway(settings,{editorHost,navigate,replaceRoute,confirmAction,showDialog,onUnauthorized:expired,requestLogin:()=>login(true),
+        getInfo:()=>info,
         refreshRuntime:async isCurrent=>{if(isCurrent())await runtime();}});
     }
     workspace.hidden=false;gateway.refresh();
@@ -404,8 +419,12 @@ async function show(){
   else if(next==='diagnostics'){
     if(!diagnostics){diagnosticHost=el('div');document.getElementById('shell-content').append(diagnosticHost);diagnostics=mountDiagnostics(diagnosticHost,{initialTab:resolved.tab,hideTabs:true,onUnauthorized:expired,onComplete:async()=>{await runtime();updateInstanceCard();}});}
     else diagnostics.selectTab?.(resolved.tab);
+    placeSectionTabs(diagnosticHost);
   }
-  else if(monitorMount[next]){if(!monitor){monitorRoute=next;monitorHost=el('div');document.getElementById('shell-content').append(monitorHost);monitor=loadedRoute[monitorMount[next]](monitorHost,{initialInfo:info,onUnauthorized:expired});}}
+  else if(monitorMount[next]){
+    if(!monitor){monitorRoute=next;monitorHost=el('div');document.getElementById('shell-content').append(monitorHost);monitor=loadedRoute[monitorMount[next]](monitorHost,{initialInfo:info,onUnauthorized:expired});}
+    placeSectionTabs(monitorHost?.firstElementChild);
+  }
   updateNav();updateInstanceCard();
 }
 
@@ -474,8 +493,9 @@ function shell(){
     try{await logoutSession();clearClientRemarksCache();authenticated=false;location.reload();}
     catch{const status=document.getElementById('shell-status');status.hidden=false;status.textContent='退出未确认，请重试以撤销服务器会话。';}
   }},[icon('logout'),el('span',{text:'退出登录'})]);
+  const accountCaret=icon('chevron-down');accountCaret.classList.add('shell-account-caret');
   const account=el('details',{id:'shell-account',class:'shell-account'},[
-    el('summary',{'aria-label':'账户'},[icon('key'),el('span',{text:'账户'})]),
+    el('summary',{'aria-label':'账户'},[icon('key'),el('span',{text:'账户'}),accountCaret]),
     el('div',{class:'shell-account-menu'},[changePwdBtn,logoutBtn]),
   ]);
   document.addEventListener('pointerdown',event=>{if(account.open&&!account.contains(event.target))account.open=false;});

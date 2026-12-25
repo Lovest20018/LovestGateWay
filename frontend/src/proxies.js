@@ -1,6 +1,7 @@
 import {modeControl} from './mode-control.js';
 import {confirmAction,showDialog} from './dialog.js';
 import {icon} from './icons.js';
+import {groupIcon,iconView} from './routing-icons.js';
 import {formatBytes} from './format.js';
 import {createProgressTask,showToast} from './feedback.js';
 import {snapshot,preferences,groups,classifyGroups,groupOpen,jumpGroups,resolvedNode,curveSamples,isGroup,automatic,lockable,rejected,segment,sorts,delay,state,nodeLabel,members,testUrl,testPath,testTarget,groupTestPlan,testPlan,usage,informationNode,customHiddenNode} from './proxy-model.js';
@@ -24,6 +25,41 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   const controllers=new Set(),views=new Map(),providerViews=new Map(),labels=new Map();let usageSignature='';
   const batchSize=32;
   let tiers=classifyGroups(data),searchTerm='',jumpSignature='',jumpTarget='';
+  let savedIcons=new Map(),iconRequest=0;
+  const iconIds=new Map();
+  function iconId(name){
+    if(!iconIds.has(name)){
+      const role=tiers.nodeGroups.includes(name)?'node':'policy';
+      iconIds.set(name,groupIcon({name,'x-lovest-icon':savedIcons.get(name)},role));
+    }
+    return iconIds.get(name);
+  }
+  function paintIcon(container,id){
+    if(container.dataset.iconId===id)return;
+    container.dataset.iconId=id;
+    container.querySelector('.routing-icon')?.remove();
+    if(!id)return;
+    const badge=iconView((tag,attrs)=>{
+      const el=document.createElement(tag);
+      for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+      return el;
+    },id);
+    if(badge.textContent){
+      badge.dataset.glyph=badge.textContent;
+      badge.textContent='';
+    }
+    container.prepend(badge);
+  }
+  async function loadIcons(){
+    const version=++iconRequest;
+    try{
+      const result=await request('/sniffbox/subscription/status');
+      if(disposed||version!==iconRequest)return;
+      savedIcons=new Map(Object.entries(result.value?.group_icons||{}));
+      iconIds.clear();
+      if(loaded)render();
+    }catch{/* The running proxy list remains usable when subscription status is unavailable. */}
+  }
   const labelFor=(name,optimize=true)=>{if(!optimize)return nodeLabel(name,false);if(!labels.has(name))labels.set(name,nodeLabel(name));return labels.get(name);};
   const isSpinning=name=>{for(const entry of nodeTests.values())if(entry.name===name)return true;return false;};
   function abortAllTests(){
@@ -234,6 +270,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     if(!explicit&&hasActiveTests()){schedule();return;}
     if(busy){if(explicit)resumeRequested=true;return;}
     if(!explicit&&(paused||reading))return;
+    if((explicit||!iconRequest)&&initialInfo?.ppsub)void loadIcons();
     paused=false;clearTimeout(timer);readController?.abort();const current=++sequence,controller=new AbortController();readController=controller;reading=true;actionState();
     try{
       if(!loaded){const first=await request('/sniffbox/proxies',{signal:controller.signal});if(disposed||current!==sequence)return;accept(first.value);}
@@ -246,7 +283,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   }
   function accept(value){
     if(!value||typeof value!=='object'||Array.isArray(value)||!value.proxies||typeof value.proxies!=='object'||Array.isArray(value.proxies))throw Error('代理状态暂不可用，稍后重试。');
-    data=snapshot(value);tiers=classifyGroups(data);
+    data=snapshot(value);tiers=classifyGroups(data);iconIds.clear();
     const names=new Set(Object.keys(data.proxies));for(const node of Object.values(data.proxies))if(isGroup(node))for(const name of node.all)names.add(name);
     for(const name of labels.keys())if(!names.has(name))labels.delete(name);
     if(!loaded)applyAccordion();
@@ -595,6 +632,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
     const info=make('p',undefined,'proxy-group-info'),grid=make('div',undefined,'proxy-node-grid'),moreButton=button('显示更多',()=>{view.limit+=batchSize;renderGroup(view);});
     body.append(tools,info,grid,moreButton);section.append(head,body);
     const view={name,section,kind,now,count,latency:groupLatency,body,grid,region:region.control,order:order.control,url,unlock,info,more:moreButton,tools,advanced,test,filterToggle,resultNode,progress,progressFill,limit:batchSize,cards:new Map(),showTools:Boolean(filter.advanced??((filter.status||filter.region||prefs.gsort[name]||filter.url)?true:false)),resultTimer:null,chainSignature:null};
+    view.nameNode=nameNode;
     resultNode.addEventListener('pointerenter',()=>{if(view.resultTimer){clearTimeout(view.resultTimer);view.resultTimer=null;}});
     resultNode.addEventListener('pointerleave',()=>{if(!resultNode.hidden)armGroupResult(view);});
     section.addEventListener('toggle',()=>{
@@ -635,6 +673,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
   function updateCard(view,key,card){
     const node=data.proxies[view.name];if(!node)return;
     const child=data.proxies[key],resolved=view.policy&&isGroup(child)?resolvedNode(data,key,view.name):null;
+    paintIcon(card.choice,isGroup(child)?iconId(key):'');
     const latency=delay(data,key,view.name),online=state(data,key,view.name),score=node.scores?.[key]?.score,gated=node.scores?.[key]?.gated===true;
     const samples=prefs.curve<100?curveSamples(data,node,key,resolved):[];
     const hasUdp=((resolved?.leaf?data.proxies[resolved.leaf]?.udp:undefined)??child?.udp)===true;
@@ -743,16 +782,20 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       if(searchTerm)return name.toLocaleLowerCase().includes(searchTerm)||members(data,name,{query:searchTerm},prefs,labelFor).length>0;
       return !tiered||prefs.viewMode==='tiered'||(prefs.viewMode==='policy'?tiers.policyGroups:tiers.nodeGroups).includes(name);
     });
-    const jumpItems=jumpGroups(data,tiers,prefs.viewMode,shown).map(name=>[name,data.proxies[name].all.length]),signature=JSON.stringify(jumpItems);
+    const jumpItems=jumpGroups(data,tiers,prefs.viewMode,shown).map(name=>[name,data.proxies[name].all.length,iconId(name)]),signature=JSON.stringify(jumpItems);
     jumps.hidden=!jumpItems.length;
     if(!jumps.hidden&&signature!==jumpSignature){
-      jumps.replaceChildren(...jumpItems.map(([name,n])=>button(name+' ('+n+')',()=>jumpTo(name))));jumpSignature=signature;
+      jumps.replaceChildren(...jumpItems.map(([name,n,id])=>{
+        const item=button(name+' ('+n+')',()=>jumpTo(name));
+        paintIcon(item,id);return item;
+      }));jumpSignature=signature;
     }
     const keep=new Set(shown);for(const [name,view]of views)if(!keep.has(name)){for(const card of view.cards.values())card.clear();clearGroupResult(view);view.section.remove();views.delete(name);}
     let policyCount=0,otherCount=0;
     for(const name of shown){
       let view=views.get(name);if(!view){view=createGroup(name);views.set(name,view);}
       view.policy=tiered&&tiers.policyGroups.includes(name);
+      paintIcon(view.nameNode,iconId(name));
       const container=view.policy?policies:groupHost,index=view.policy?policyCount++:otherCount++;
       if(container.children[index]!==view.section)container.insertBefore(view.section,container.children[index]||null);
       view.section.classList.toggle('proxy-group-highlight',name===jumpTarget);

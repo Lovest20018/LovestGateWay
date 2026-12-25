@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {publicReport,pendingRecoveryJob,operationError} from '../src/diagnostics.js';
+import {publicReport,pendingRecoveryJob,operationError,formatDiagnosticTime} from '../src/diagnostics.js';
+
+test('diagnostic timestamp formatter rejects epoch zero or invalid timestamps',()=>{
+  for(const bad of [0,1,100,-1,null,undefined,NaN,Infinity])assert.equal(formatDiagnosticTime(bad),'时间未记录');
+  assert.notEqual(formatDiagnosticTime(1700000000),'时间未记录');
+});
 
 test('historical busy failures use past tense while current and recovery errors remain current',()=>{
  assert.equal(operationError({status:'failed',error:'MANAGEMENT_BUSY'}),'该次操作因其他管理任务占用未执行。');

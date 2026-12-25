@@ -147,6 +147,23 @@ async function main() {
     assert.equal(await page.locator('#notice').isVisible(),false,'a historical failure must not become a current busy alert');
     const initialTab=page.getByRole('tab',{selected:true});
     const initialTabName=await initialTab.innerText();
+    if(process.argv.includes('--access-mode')){
+      await page.getByRole('tab',{name:'网络与出站',exact:true}).click();
+      const options=page.getByRole('radiogroup',{name:'网关接入方式'});
+      for(const mode of ['standalone','fakeip','standalone']){
+        await options.locator('input[value="'+mode+'"]').check();
+        await page.locator('#preview').click();
+        await page.locator('#preview-dialog').waitFor({state:'visible'});
+        assert.deepEqual(previews.at(-1).patch,{service:{PPGW_ACCESS_MODE:mode}});
+        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/仅 FakeIP/:/独立网关/);
+        await page.locator('#cancel-preview').click();
+      }
+      assert.equal(submitted.length,0);
+      assert.deepEqual(errors,[]);
+      console.log('Access mode selection and preview passed');
+      await context.close();
+      return;
+    }
     await page.getByRole('tab',{name:'高级选项',exact:true}).click();
     const blockUnknown=page.getByLabel('阻断未知流量',{exact:true});
     const initialBlock=await blockUnknown.isChecked();

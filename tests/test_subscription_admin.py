@@ -11,6 +11,19 @@ from manage_common import Layout
 
 
 class SubscriptionTests(unittest.TestCase):
+    def test_saved_group_icons_only_returns_named_choices(self):
+        with tempfile.TemporaryDirectory() as temp:
+            layout = Layout(Path(temp))
+            path = layout.path('etc/paopaogw/files/ppsub.json')
+            path.parent.mkdir(parents=True)
+            self.assertEqual(admin.saved_group_icons(layout), {})
+            path.write_text(json.dumps({'subs': [{'url':'https://example.org/private'}],
+                'node-groups':[{'name':'A','x-lovest-icon':'Netflix','include':['SECRET']},
+                               {'name':'B'}, {'name':'C','x-lovest-icon':[]}, None]}))
+            self.assertEqual(admin.saved_group_icons(layout), {'A':'Netflix'})
+            path.write_text('{"x-lovest-icon":')
+            self.assertEqual(admin.saved_group_icons(layout), {})
+
     def test_maintenance_legacy_statuses_preserve_unknown_contract(self):
         from mihomo_update import atomic_json
         with tempfile.TemporaryDirectory() as temp:

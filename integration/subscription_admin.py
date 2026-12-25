@@ -50,6 +50,89 @@ def revision(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def _geo_varint(data, offset):
+    value = 0
+    for shift in range(0, 70, 7):
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise ValueError
+
+
+def _geo_fields(data):
+    """Yield length-delimited protobuf fields without copying domain/CIDR lists."""
+    offset = 0
+    while offset < len(data):
+        tag, offset = _geo_varint(data, offset)
+        wire = tag & 7
+        if tag < 8:
+            raise ValueError
+        if wire == 2:
+            size, start = _geo_varint(data, offset)
+            offset = start + size
+            if offset > len(data):
+                raise ValueError
+            yield tag >> 3, data[start:offset]
+        elif wire == 0:
+            _, offset = _geo_varint(data, offset)
+        elif wire in (1, 5):
+            offset += 8 if wire == 1 else 4
+            if offset > len(data):
+                raise ValueError
+        else:
+            raise ValueError
+
+
+def geo_catalog(layout):
+    result = {}
+    for name in ('GeoSite', 'GeoIP'):
+        try:
+            path = layout.path(f'var/lib/paopaogw/clash/{name}.dat')
+            with path.open('rb') as stream:
+                data = memoryview(stream.read(64 * 1024 * 1024 + 1))
+            if len(data) > 64 * 1024 * 1024:
+                continue
+            labels = set()
+            # Both List.entry and entry.country_code use field number 1.
+            for field, entry in _geo_fields(data):
+                if field != 1:
+                    continue
+                code = next(value for key, value in _geo_fields(entry) if key == 1)
+                if not 0 < len(code) <= 128 or len(labels) >= 10000:
+                    raise ValueError
+                label = bytes(code).decode('ascii')
+                labels.add(label.lower() if name == 'GeoSite' else label.upper())
+            if labels:
+                result[name.upper()] = sorted(labels)
+        except (OSError, ValueError, IndexError, StopIteration):
+            continue  # A missing or incomplete database must not block editing.
+    return result
+
+
+def saved_group_icons(layout):
+    """Only expose display choices, never provider URLs or subscription data."""
+    path = layout.path('etc/paopaogw/files/ppsub.json')
+    if not path.is_file():
+        path = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024 or b'x-lovest-icon' not in raw:
+            return {}
+        doc = json.loads(raw)
+        groups = doc.get('node-groups') if isinstance(doc, dict) else None
+        if not isinstance(groups, list):
+            return {}
+        return {row['name']: row['x-lovest-icon'] for row in groups
+                if isinstance(row, dict) and isinstance(row.get('name'), str)
+                and isinstance(row.get('x-lovest-icon'), str)
+                and 0 < len(row['x-lovest-icon']) <= 80}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
 def config_values():
     exported = subprocess.run([str(CODE / 'bin/sniffbox'), 'ppgw', '-ini-export', str(CONFIG)],
                               capture_output=True, text=True, check=True, timeout=5)
@@ -382,6 +465,7 @@ class Admin:
             else:
                 notice = '当前不是 LovestSub 模式，请先在“配置来源”切换到 LovestSub。'
         return {'config': data, 'source': source, 'notice': notice, 'node_cache': self.node_cache(raw),
+                'geo_catalog': geo_catalog(layout),
                 'base_revision': revision(raw), 'edit_kind': 'ppsub', 'write_allowed': source != 'empty',
                 'settings_revision': full_revision, 'source_details': details}
 
@@ -400,6 +484,7 @@ class Admin:
                 'running_mode': running_mode, 'ready': ready,
                 'mihomo_installed': (CODE / 'bin/clash').is_file(), 'operation': operation, 'node_cache': self.node_cache(raw),
                 'ppsub_write_allowed': ready and native_ppsub_source(values),
+                'group_icons': saved_group_icons(management_layout()) if native_ppsub_source(values) else {},
                 'edit_kind': 'ppsub'}
 
     def apply(self, body):

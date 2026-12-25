@@ -1,4 +1,4 @@
-import {labels} from './gateway-copy.js';
+import {accessNames,labels} from './gateway-copy.js';
 
 export function el(tag, attributes = {}, children = []) {
   const node = document.createElement(tag);
@@ -82,6 +82,13 @@ export function previewDescription(data, kind, schema) {
   if (kind === 'config') {
     const list = el('ul', {class: 'change-list'});
     for (const [ns, fields] of Object.entries(data.changes || {})) for (const [key, value] of Object.entries(fields)) {
+      if(key==='PPGW_ACCESS_MODE'){
+        list.append(el('li',{},[el('strong',{text:'网关接入方式'}),el('span',{text:accessNames[value]})]));
+        items.push(el('p',{class:'subtext',text:value==='fakeip'
+          ?'重启后只接管 FakeIP 网段。请确保真实 IP 流量走原路由，核对各策略组、DIRECT 和兜底规则。'
+          :'重启后也接管送到网关的非本地真实 IP 流量。请确认网卡、代理允许网段和 Mihomo 分流规则。'}));
+        continue;
+      }
       list.append(el('li', {}, [el('strong', {text: labels[key]?.[0] || (key === 'box' ? '流量阻断选项' : key)}),
         el('span', {text: schema[ns]?.[key]?.secret ? '已更新（不显示内容）' : typeof value === 'boolean' ? value ? '开启' : '关闭' : Array.isArray(value) ? value.join('、') || '清空' : String(value) || '清空'})]));
     }

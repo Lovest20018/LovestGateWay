@@ -21,3 +21,6 @@ __pycache__/
 *.pyc
 /docs/validation/
 /docs/superpowers/
+/.build/routing-data.previous.js
+/.build/routing-release-*.tar
+/exports/

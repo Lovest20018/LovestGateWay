@@ -8,8 +8,7 @@
 
 运行在 **Debian 12/13 · amd64 · systemd** 上的独立维护 Rust FakeIP 网关，通过 Web 管理订阅、节点、分流策略和运行状态。项目源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)，保留上游版权与 GPL-3.0 许可，现已面向原生 Debian 场景独立演进与发版。
 
-> **重要提示：强烈建议配合 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 一起使用。**
-> LovestGateWay 专注透明代理转发、FakeIP 拦截与 Mihomo 分流调度，**不包含完整的国内外分流/防污染 DNS 解析服务**，单独部署较难完整运行。推荐由 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 负责上游 DNS 解析与缓存，将需要走代理的域名转发至 LovestGateWay 的 FakeIP DNS，以获得最稳健的解析与分流体验。
+> **两种接入方式，都支持 Mihomo 策略组。** 独立网关可直接使用常规 DNS，按 Mihomo 规则决定直连、代理或拒绝。也可以配合 [LovestDNS](https://github.com/Lovest20018/LovestDNS)，让直连流量留在原网络，仅把 FakeIP 流量交给网关按服务选代理组。详见[接入方式与初始化](docs/gateway-access.md)。
 
 [安装](#一键安装) · [升级](#升级) · [智能测速](#智能测速smart说明与操作) · [架构与来源](#架构与来源说明) · [使用文档](docs/README.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/Lovest20018/LovestGateWay/issues)
 
@@ -62,6 +61,8 @@
 
 ## 一键安装
 
+安装时可以选择接入方式，也可稍后在「系统设置 → 网络与出站」初始化。先在一台终端验证，再调整全网设置。
+
 在目标 Debian 机器执行：
 
 ```sh
@@ -73,7 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 1. 打开安装器显示的 Web 地址，使用设置的管理密码登录。
 2. 在 **系统设置 → 维护与 API** 安装 Mihomo；CPU 型号通常保持“自动”。
 3. 在 **订阅与策略 → 配置来源** 导入 LovestSub JSON，再按需设置节点组和规则。
-4. 推荐搭配 [LovestDNS](https://github.com/Lovest20018/LovestDNS) 承担局域网主 DNS 与国内外分流解析，并在主路由配置对应的 DNS 转发与 FakeIP 路由，最后从实际终端验证网络。
+4. 独立使用时配置测试终端的网关或应用代理。选择协作时参照 [LovestDNS 接入指南](docs/lovestdns-first-run.md) 配置 DNS 转发与 FakeIP 静态路由。
 
 新安装默认直连，可选功能按需启用。安装器不修改宿主 IP、默认路由或主路由。离线安装、端口占用与恢复方法见[安装与升级](docs/debian-deployment.md)。
 

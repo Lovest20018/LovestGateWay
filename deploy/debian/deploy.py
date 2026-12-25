@@ -142,6 +142,7 @@ def main(argv=None):
     parser.add_argument('--interface', help='全新安装的服务网卡，例如 ens18；升级沿用原配置')
     parser.add_argument('--web-listen', help='全新安装 Web 监听，默认 0.0.0.0:80')
     parser.add_argument('--dns-listen', help='全新安装 DNS 监听，默认 0.0.0.0:53；可指定网关 LAN 地址')
+    parser.add_argument('--access-mode', choices=('standalone', 'fakeip'), help='独立网关或 LovestDNS 协作，未指定时可在 Web 初始化')
     parser.add_argument('--startup', choices=('auto', 'manual', 'disabled', 'preserve'),
                         help='auto 开机自启并立即启动；manual 仅本次启动；disabled 只安装；preserve 升级保留原状态')
     parser.add_argument('--install-deps', action='store_true', default=None, help='确认使用 apt 安装系统依赖')
@@ -167,10 +168,17 @@ def main(argv=None):
             completion(layout, ConfigManager(layout).recover())
             return 0
         fresh = not any(layout.path('etc/paopaogw/' + name).exists() for name in ('instance-id', 'files/ppgw.ini'))
-        if not fresh and any(value is not None for value in (args.interface, args.web_listen, args.dns_listen)):
+        if not fresh and any(value is not None for value in (args.interface, args.web_listen, args.dns_listen, args.access_mode)):
             raise ManagementError('FRESH_OPTIONS_ON_UPGRADE')
         initial_password = None
         if fresh:
+            if interactive and args.access_mode is None:
+                print('接入方式可在系统设置中切换。两种方式都可使用 Mihomo 策略组。')
+                while True:
+                    choice = input('1 独立网关（不依赖 LovestDNS）  2 LovestDNS 协作（仅 FakeIP）  回车稍后设置: ').strip()
+                    if choice in ('', '1', '2'):
+                        args.access_mode = {'1': 'standalone', '2': 'fakeip'}.get(choice)
+                        break
             if not args.interface and interactive: args.interface = choose_interface()
             if not args.interface: raise ManagementError('FIRST_INSTALL_INTERFACE_REQUIRED')
             validate('service', 'PPGW_INTERFACE', args.interface)
@@ -192,6 +200,8 @@ def main(argv=None):
         print('Web 监听: ' + (args.web_listen or ('0.0.0.0:80' if fresh else settings['service']['PPGW_WEB_LISTEN'])))
         print('DNS 监听: ' + (args.dns_listen or ('0.0.0.0:53' if fresh else settings['service']['PPGW_DNS_LISTEN'])))
         print('服务启动: ' + STARTUP_LABELS[args.startup])
+        selected = args.access_mode if fresh else settings['service']['PPGW_ACCESS_MODE']
+        print('接入方式: ' + {'standalone': '独立网关', 'fakeip': 'LovestDNS 协作（仅 FakeIP）'}.get(selected, '保持原行为，可在 Web 初始化'))
         print('管理密码: ' + ('沿用原密码' if not fresh else '手动设置（不显示内容）' if initial_password is not None else '自动生成随机密码'))
         print('系统依赖: ' + ('通过 apt 更新索引并安装' if args.install_deps else '使用已安装依赖'))
         if fresh: print('初始功能: 直连；代理、UDP、统计、IPv6、对外观测 API、历史和自动更新关闭。')
@@ -211,7 +221,7 @@ def main(argv=None):
             with tarfile.open(archive, 'w:gz') as tar:
                 for name in ['manifest.json', *manifest]: tar.add(package / name, arcname='release/' + name, recursive=False)
             sha = hashlib.sha256(archive.read_bytes()).hexdigest()
-            result = Deployer(layout).deploy(archive, sha, args.interface, args.startup, args.web_listen, args.dns_listen, initial_password=initial_password)
+            result = Deployer(layout).deploy(archive, sha, args.interface, args.startup, args.web_listen, args.dns_listen, initial_password=initial_password, access_mode=args.access_mode)
         completion(layout, result)
         return 0
     except ManagementError as error:

@@ -14,7 +14,7 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     {name:'docker0',ipv4:[],ipv6:[],mac:'00:00:00:00:00:00',link:true},{name:'veth-test',gateway:'192.0.2.1',ipv4:[],ipv6:[],link:true},{name:'<img src=x onerror="window.untrustedRan=true">',ipv4:[],ipv6:[],link:false}],
   dns:{trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
   features:{net_rec:true,dns_burn:false,openport:false,openport_port:1080,udp_enable:true,max_rec:9000,net_cleanday:7},
-  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'198.18.0.0/15',mapped:82},
+  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'198.18.0.0/15',mapped:82,listen:'0.0.0.0:5353'},
   connections:{tcp:12,udp:3,active:15,clients:4,fakeip:10,realip:5},traffic:{downloadTotal:1024**3,uploadTotal:1024**2},
   pool:{idle:8,min:10,max:20,cold_acquires:3,discarded_dead:1,warmed:15,acquires:100}};
 (async()=>{
@@ -63,6 +63,10 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     assert.ok(heroInsets.length===2&&heroInsets.every(padding=>padding>0),'both overview summary cards have inner spacing');
     assert.equal(requests.filter(row=>/\/(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\.[a-f0-9]+\.js$/.test(row.target)).length,0,'unvisited routes must not load on the overview');
     assert.equal(await overview.locator('[data-field=mode]').textContent(),'订阅');await page.evaluate(()=>window.documentIdentity='overview-source');
+    await overview.locator('.overview-setup summary').click();
+    assert.equal(await overview.locator('[data-field=setup-forward]').textContent(),'192.0.2.10:5353');
+    assert.match(await overview.locator('[data-field=setup-route]').textContent(),/198\.18\.0\.0\/15.*192\.0\.2\.10/);
+    await overview.locator('.overview-setup summary').click();
     assert.equal(requests.filter(row=>row.target.includes('bundle.')).length,0,'overview must not mount the compatibility runtime');
     assert.equal(await page.locator('#runtime-panel').count(),0);
     const history=overview.getByRole('region',{name:'运行历史',exact:true});

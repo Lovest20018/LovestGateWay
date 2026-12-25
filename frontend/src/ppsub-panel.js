@@ -94,6 +94,7 @@ async function api(path, body, signal, groupIssueLocation, onUnauthorized) {
     if (response.status === 401 && !staleSession) onUnauthorized();
     const error = Error(staleSession ? '登录状态已更新，请重新预览后再提交。' : response.status === 401 ? loginRequired :
       knownEditorError(data, groupIssueLocation) || localizedMessage(data.message) || localizedMessage(data.error) || '请求未完成，请核对配置后重试。');
+    error.code = data.error;
     error.issue = data.issue;
     error.status = response.status;
     error.staleSession = staleSession;
@@ -213,13 +214,13 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
 
   function showEditorError(error) {
     show(error.message, true);
-    if (error.issue) editor.showIssue?.(error.issue, error.message);
+    if (error.issue) editor.showIssue?.(error.issue, error.message, error.code);
   }
   function showOperation(operation, prefix = '') {
     const failed = ['failed', 'interrupted'].includes(operation.status);
     const message = failed && knownEditorError(operation, editor.groupIssueLocation) || operation.message;
     show(prefix + message, failed);
-    if (failed && operation.issue) editor.showIssue?.(operation.issue, message);
+    if (failed && operation.issue) editor.showIssue?.(operation.issue, message, operation.error);
   }
 
   function lockEditing(busy) {
@@ -284,8 +285,14 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
   editor.header.parentElement.addEventListener('input',event=>{
     if(event.target.matches('.subs [data-field="name"]'))providerControls();
   },{signal:lifetime.signal});
+  function isLocked() {
+    return state.stopped || state.loading || state.active || state.settingsBusy || !state.loaded || !state.writeAllowed;
+  }
+
   function syncEditing() {
-    lockEditing(state.loading || state.active || state.settingsBusy || (state.loaded && !state.writeAllowed));
+    const locked = state.loading || state.active || state.settingsBusy || (state.loaded && !state.writeAllowed);
+    lockEditing(locked);
+    editor.onLockChange?.(locked || !state.loaded);
     providerControls();
     settings.setEditorBusy(state.loading||state.active);
   }
@@ -296,7 +303,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
     return JSON.stringify(config);
   }
 
-  function hasChanges() { return state.loaded && fingerprint() !== state.baseline; }
+  function hasChanges() { return state.loaded && (fingerprint() !== state.baseline || Boolean(editor.hasPendingDrafts?.())); }
 
   for(const type of ['input','change','click'])editor.header.parentElement.addEventListener(type,()=>updateApply(),{signal:lifetime.signal});
 
@@ -368,6 +375,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
       await settings.syncEditor(data);
       if (state.stopped) return false;
       state.nodeChoices = data.node_choices || [];
+      editor.setGeoCatalog?.(data.geo_catalog);
       editor.importConfig(data.config);
       showCache(data.node_cache);
       state.loaded = true;
@@ -390,6 +398,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
   apply.onclick = async () => {
     if (state.loading || state.active || state.settingsBusy || !state.loaded || !state.writeAllowed || !(hasChanges()||settings.editorOptionsChanged())) return;
     try {
+      editor.beforeSave?.();
       const config=editor.exportConfig();
       if (!config.subs?.length||config.subs.some(item=>!item.name?.trim()||!item.url?.trim())) throw Error('请先填写订阅提供商的名称和订阅链接。');
       if(config.subs.some(row=>row.update_mode==='auto'&&!/^[1-9][0-9]{0,3}[mhd]$/.test(row.update_interval||'')))throw Error('机场自动更新间隔请填写 30m、6h、1d 等有效值。');
@@ -459,7 +468,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
   }
 
   return {
-    destroy, hasChanges, loadCurrent, resumeAfterLogin, setSettingsBusy, refreshIfNeeded,
+    destroy, hasChanges, loadCurrent, resumeAfterLogin, setSettingsBusy, refreshIfNeeded, isLocked,
     isBusy: () => Boolean(state.active),
     nodeChoices: () => state.nodeChoices.map(name => ({name, type:'group'})),
     invalidate: () => { state.needsReload = true; },

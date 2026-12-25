@@ -60,7 +60,12 @@ export function setGroupFailover(row,enabled) {
     row.retries ??= 3;
   }else delete row.failover;
 }
-export function ruleType(row) {return row.type==='rule-set'?'rule-set':row.type==='url'||row.url?'url':'manual';}
+export function ruleType(row) {
+  const kind=typeof row?.type==='string'?row.type:'';
+  if(kind==='rule-set')return 'rule-set';
+  if(kind==='url'||(!kind&&row?.url))return 'url';
+  return 'manual';
+}
 export const ruleSetDefaults=()=>({behavior:'classical',format:'auto',interval:86400});
 export function setRuleType(row,type) {
   delete row.type;delete row.url;

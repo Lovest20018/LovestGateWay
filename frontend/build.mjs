@@ -44,7 +44,8 @@ export async function build(output=join(here,'dist')) {
     'feedback.js','format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js',
     'monitor-model.js','dialog.js','monitor-view.js','client-remarks.js','connection-model.js',
     'traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js',
-    'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor.js','gateway.js',
+    'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor-rules.js','routing-data.js','routing-library.js',
+    'routing-icons-data.js','routing-icons.js','routing-dialog.js','editor.js','gateway.js',
     'recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js',
     'connections.js','traffic.js','distribution.js','logs.js','region.js','route-assets.js','shell.js',
   ]) {

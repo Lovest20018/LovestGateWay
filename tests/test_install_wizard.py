@@ -96,7 +96,7 @@ class InstallWizardTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('wizard_under_test', self.package / 'deploy.py')
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
         output = io.StringIO()
-        answers = iter(['2', '127.0.0.1:18080', '127.0.0.1:1053', '3', '是'])
+        answers = iter(['1', '2', '127.0.0.1:18080', '127.0.0.1:1053', '3', '是'])
         with patch.object(module, 'interfaces', return_value=[('ens18', '192.0.2.1'), ('ens19', '192.0.2.2')]), \
              patch('sys.stdin.isatty', return_value=True), patch.object(module.getpass, 'getpass', return_value=''), patch('builtins.input', side_effect=lambda _: next(answers)), redirect_stdout(output):
             self.assertEqual(module.main(['--root', str(self.root)]), 0)
@@ -104,6 +104,7 @@ class InstallWizardTests(unittest.TestCase):
         self.assertIn('暂不启动', output.getvalue())
         settings = load_settings(Layout(self.root))
         self.assertEqual(settings['service']['PPGW_INTERFACE'], 'ens19')
+        self.assertEqual(settings['service']['PPGW_ACCESS_MODE'], 'standalone')
         self.assertEqual(settings['service']['PPGW_DNS_LISTEN'], '127.0.0.1:1053')
 
     def test_interactive_password_retries_confirms_and_does_not_print_secret(self):
@@ -114,7 +115,8 @@ class InstallWizardTests(unittest.TestCase):
         with patch('sys.stdin.isatty', return_value=True), patch.object(module.getpass, 'getpass', side_effect=answers), \
              patch('builtins.input', return_value='是'), redirect_stdout(output):
             result = module.main(['--root', str(self.root), '--interface', 'ens18', '--web-listen', '127.0.0.1:18080',
-                                  '--dns-listen', '127.0.0.1:1053', '--startup', 'disabled'])
+                                  '--dns-listen', '127.0.0.1:1053', '--startup', 'disabled', '--access-mode', 'fakeip'])
+        self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'fakeip')
         self.assertEqual(result, 0)
         self.assertEqual(load_settings(Layout(self.root))['ini']['clash_web_password'], password)
         self.assertIn('密码需至少 8 个字符', output.getvalue()); self.assertIn('两次输入的密码不一致', output.getvalue())

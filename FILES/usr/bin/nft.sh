@@ -18,8 +18,21 @@ fi
 dns1=${dns1:-$dns_ip}
 dns2=${dns2:-$dns1}
 ingress_rule=""
+scope4=""
+scope6=""
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
     ingress_rule="                iifname != \"$PPGW_INTERFACE\" return"
+    case "${PPGW_ACCESS_MODE:-legacy}" in
+        legacy|standalone) ;;
+        fakeip)
+            # Normalize the same IPv4 pool the core uses before emitting nft syntax.
+            pool=$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Network(sys.argv[1], strict=False))' "${fake_cidr:-7.0.0.0/8}") || exit 1
+            scope4="                ip daddr != $pool return"
+            # The FakeIP pool currently only issues IPv4 addresses.
+            scope6="                return"
+            ;;
+        *) exit 1 ;;
+    esac
 fi
 
 if [ -z "$udp_enable" ]; then
@@ -157,6 +170,7 @@ table ip6 ppgw {
         chain ppgw_tproxy6 {
                 type filter hook prerouting priority mangle; policy accept;
 $ingress_rule
+$scope6
                 meta l4proto != { tcp, udp } return
 $cf_tproxy_rule6
                 iif "lo" return
@@ -220,6 +234,7 @@ table ip ppgw {
         chain ppgw_tproxy {
                 type filter hook prerouting priority mangle; policy accept;
 $ingress_rule
+$scope4
                 ip protocol != { tcp, udp } return
 $cf_tproxy_rule
                 iif "lo" return

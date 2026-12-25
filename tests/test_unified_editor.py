@@ -17,6 +17,18 @@ from test_manage_config import FakeSystem
 
 
 class UnifiedEditorTests(unittest.TestCase):
+    def test_geo_catalog(self):
+        with tempfile.TemporaryDirectory() as root:
+            layout = Layout(Path(root))
+            folder = layout.path('var/lib/paopaogw/clash')
+            folder.mkdir(parents=True)
+            self.assertEqual(source.geo_catalog(layout), {})
+            (folder / 'GeoSite.dat').write_bytes(b'\x0a\x08\x0a\x06DISNEY')
+            (folder / 'GeoIP.dat').write_bytes(b'\x0a\x04\x0a\x02cn')
+            self.assertEqual(source.geo_catalog(layout), {'GEOSITE':['disney'], 'GEOIP':['CN']})
+            (folder / 'GeoIP.dat').write_bytes(b'\x0a\xff')
+            self.assertEqual(source.geo_catalog(layout), {'GEOSITE':['disney']})
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

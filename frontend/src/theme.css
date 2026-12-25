@@ -236,12 +236,16 @@ input[type=checkbox]:checked:after{content:"";position:absolute;left:4.5px;top:1
 .ui-segmented>*{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:6px 10px;border:0;border-radius:var(--ui-radius-sm);background:transparent;color:var(--ui-muted);font-size:12px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background var(--t-fast) ease,color var(--t-fast) ease}
 .ui-segmented>*:hover{color:var(--text)}
 .ui-segmented :is([aria-pressed=true],[aria-current=page],.active){background:var(--ui-surface);color:var(--ui-accent);font-weight:600;box-shadow:var(--ui-shadow-sm)}
-.suite-page-tabs{display:flex;overflow-x:auto;scrollbar-width:none;align-items:stretch;gap:4px;margin:0;border-bottom:1px solid var(--edge)}
+.suite-page-tabs{display:flex;overflow-x:auto;scrollbar-width:none;scroll-padding-inline:12px;align-items:stretch;gap:4px;margin:0;border-bottom:1px solid var(--edge)}
 .suite-page-tabs::-webkit-scrollbar{display:none}
 .suite-page-tabs>:is(a,button){flex:none;min-width:44px;min-height:44px;white-space:nowrap;gap:6px;font:inherit;font-weight:450;line-height:20px;cursor:pointer;background:transparent;border:0;border-radius:0;display:inline-flex;align-items:center;justify-content:center;padding:10px 14px;border-bottom:2px solid transparent;color:var(--ui-muted);font-size:14px;text-decoration:none;transition:color var(--t-fast) ease,background var(--t-fast) ease}
 .suite-page-tabs>:is(a,button):hover{color:var(--text);background:var(--ui-surface-soft)}
 .suite-page-tabs>:is([aria-current=page],[aria-selected=true],[aria-pressed=true],.active){color:var(--ui-accent);border-bottom-color:currentColor;font-weight:650}
 .suite-page-tabs>:focus-visible{outline:2px solid var(--brand);outline-offset:-3px}
+@media(max-width:639.5px){
+  .suite-page-tabs{gap:0}
+  .suite-page-tabs>:is(a,button){padding:10px 9px;font-size:13px}
+}
 input[type=checkbox].ui-switch{appearance:none;-webkit-appearance:none;-moz-appearance:none;position:relative;display:inline-block;flex:none;width:34px;height:20px;margin:0;padding:0;border:1px solid var(--ui-border-input);border-radius:999px;background:var(--ui-surface);cursor:pointer;vertical-align:middle;transition:background var(--t-fast) ease,border-color var(--t-fast) ease}
 input[type=checkbox].ui-switch::before{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--ui-muted);transition:transform var(--t-fast) var(--ease-out),background var(--t-fast) ease}
 input[type=checkbox].ui-switch::after{content:none;display:none}

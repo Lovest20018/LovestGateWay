@@ -41,7 +41,8 @@ html,body,#app{min-height:100%;margin:0}
 #shell-nav a:focus-visible,#shell-nav button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 
 .shell-nav-footer{display:grid;gap:10px;flex:none;padding:12px;border-top:1px solid var(--edge);color:var(--ui-muted);font-size:12px}
-.shell-version-line{margin:0 6px;font-size:12px;color:var(--ui-muted);overflow-wrap:anywhere;line-height:1.4}
+.shell-version-line{display:flex;flex-direction:column;gap:2px;margin:0 6px;font-size:12px;color:var(--ui-muted);line-height:1.4}
+.shell-version-line span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .shell-appearance{width:100%}
 .shell-appearance>*{flex:1 1 0;min-width:0;padding:6px 4px;font-size:12px}
 .shell-appearance .shell-icon{width:14px;height:14px}
@@ -51,7 +52,7 @@ html,body,#app{min-height:100%;margin:0}
 #shell-nav [hidden],[hidden]{display:none!important}
 
 /* Unified sticky 58px topbar (desktop + mobile, mirrors LovestDNS .suite-topbar). */
-.shell-bar{position:sticky;top:0;z-index:80;height:var(--suite-topbar-height);padding:0 max(34px,calc((100% - var(--content-width)) / 2));display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--nav-bg);border-bottom:1px solid var(--edge);flex:none}
+.shell-bar{position:sticky;top:0;z-index:80;height:var(--suite-topbar-height);padding:0 34px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--nav-bg);border-bottom:1px solid var(--edge);flex:none}
 .shell-bar-left{display:flex;align-items:center;gap:10px;min-width:0}
 #shell-menu{display:none;flex:none;align-items:center;justify-content:center;min-width:44px;min-height:44px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--ui-muted);cursor:pointer}
 #shell-menu:hover{background:var(--ui-surface-soft);color:var(--text)}
@@ -70,17 +71,18 @@ html,body,#app{min-height:100%;margin:0}
 .shell-account{position:relative}
 .shell-account>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border:1px solid var(--ui-border-input);border-radius:var(--ui-radius-pill);background:var(--panel);color:var(--ui-ink-secondary);font-size:13px;font-weight:500;cursor:pointer;user-select:none;transition:color var(--t-fast) ease,background var(--t-fast) ease,border-color var(--t-fast) ease}
 .shell-account>summary::-webkit-details-marker{display:none}
-.shell-account>summary::before{content:none;display:none}
-.shell-account>summary::after{content:"›";display:inline-block;margin-left:2px;font-size:15px;line-height:1;color:var(--ui-muted);transition:transform var(--t-fast) ease}
-.shell-account[open]>summary::after{transform:rotate(90deg)}
+.shell-account>summary::before,.shell-account>summary::after{content:none;display:none}
+.shell-account-caret{width:14px;height:14px;color:var(--ui-muted);transition:transform var(--t-fast) ease}
+.shell-account[open]>summary .shell-account-caret{transform:rotate(180deg)}
 .shell-account[open]>summary,.shell-account>summary:hover{color:var(--ui-accent);background:var(--ui-accent-soft);border-color:var(--ui-accent)}
+.shell-account[open]>summary .shell-account-caret,.shell-account>summary:hover .shell-account-caret{color:currentColor}
 .shell-account-menu{position:absolute;right:0;top:calc(100% + 6px);min-width:184px;padding:8px;border:1px solid var(--edge);border-radius:10px;background:var(--panel-solid);box-shadow:var(--shadow-pop);display:grid;gap:6px;z-index:110}
 .shell-account-menu .btn{justify-content:flex-start;width:100%;min-height:32px;padding:0 10px;font-size:12px}
 .shell-account-menu .shell-icon{width:15px;height:15px}
 
-/* Content area aligned with LovestDNS max-width: 1480px. */
-#shell-content-wrap{width:100%;max-width:calc(var(--content-width) + 68px);margin:0 auto;padding:20px 34px 48px;min-width:0;display:flex;flex-direction:column;gap:16px}
-#shell-section-tabs{margin-bottom:2px}
+/* Content area aligned with LovestDNS max-width: 1480px (left-aligned flush with sidebar). */
+#shell-content-wrap{width:100%;max-width:calc(var(--content-width) + 68px);margin:0;padding:20px 34px 48px;min-width:0;display:flex;flex-direction:column;gap:16px}
+#shell-section-tabs{margin-bottom:0}
 #shell-content{width:100%;min-width:0}
 #shell-status{margin:0;padding:12px 15px;border:1px solid color-mix(in srgb,var(--ui-error) 28%,var(--edge));border-radius:11px;background:var(--ui-error-soft);color:var(--ui-error);font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #shell-loading{margin:0;padding:12px 0;color:var(--ui-muted);font-size:13px}
@@ -149,8 +151,10 @@ html,body,#app{min-height:100%;margin:0}
   #shell-menu{display:inline-flex}
   .shell-topbar-theme{display:inline-flex}
   .shell-bar{padding:0 16px;gap:10px}
+  .shell-top-actions{gap:4px}
   .shell-top-actions :is(button,summary){min-width:44px;min-height:44px}
-  .shell-account>summary{height:44px}
+  .shell-icon-button,.shell-refresh,.shell-account>summary{border-color:transparent;background:transparent}
+  .shell-account>summary{height:44px;padding:0 10px}
   #shell-nav .shell-nav-link{min-height:44px}
   #shell-content-wrap{padding:16px 16px 40px}
   .shell-reauth-dialog .ui-dialog-footer .btn{min-height:40px}
@@ -159,7 +163,8 @@ html,body,#app{min-height:100%;margin:0}
   .shell-bar{padding:0 12px;gap:6px}
   .shell-refresh{width:44px;padding:0}
   .shell-refresh span{display:none}
-  .shell-account>summary span{display:none}
+  .shell-account>summary{width:44px;padding:0;justify-content:center}
+  .shell-account>summary span,.shell-account-caret{display:none}
   #shell-content-wrap{padding:14px 12px 36px}
   .shell-login{padding:24px 20px}
 }

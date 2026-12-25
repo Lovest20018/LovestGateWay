@@ -1,13 +1,18 @@
 """Owner-confirmed gateway releases, executed outside the services they replace."""
+import base64
+import binascii
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from manage_common import Layout, ManagementError, read_bytes, write_json, operation_lock, require_idle
+from manage_common import Layout, ManagementError, atomic_write, read_bytes, write_json, operation_lock, require_idle
+from manage_deploy import verify_package
 from manage_operations import ACTIVE, alive, execution, interrupted, lifecycle_lock, record, service_state
 from manage_release import RELEASES, download, identity, unpack
 
@@ -15,7 +20,12 @@ BASE = 'var/lib/paopaogw/admin/gateway-update/'
 BUILD = 'usr/local/lib/paopaogw/build.json'
 JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
 ID = re.compile(r'[0-9a-f]{32}')
+SHA256 = re.compile(r'[0-9a-f]{64}')
 TTL = 1800
+UPLOAD_CHUNK_BYTES = 1024 * 1024
+MAX_ARCHIVE = 256 * 1024 * 1024
+UPLOAD_TTL = 3600
+MAX_UPLOADS = 2
 
 
 def version(value):
@@ -85,7 +95,146 @@ class GatewayUpdate:
 
     @staticmethod
     def public_job(job):
-        return {k: v for k, v in job.items() if k not in {'request', 'candidate', 'execution'}} if job else None
+        return {k: v for k, v in job.items() if k not in {'request', 'candidate', 'local_upload', 'execution'}} if job else None
+
+    def _upload_dir(self, identifier):
+        if not isinstance(identifier, str) or not ID.fullmatch(identifier):
+            raise ManagementError('INVALID_GATEWAY_UPLOAD')
+        return self.layout.path(BASE + 'uploads/' + identifier)
+
+    def _upload_meta(self, identifier):
+        directory = self._upload_dir(identifier)
+        path = directory / 'metadata.json'; self.layout.check(path)
+        if not path.is_file() or path.stat().st_size > 2048:
+            raise ManagementError('GATEWAY_UPLOAD_EXPIRED')
+        try: value = json.loads(path.read_bytes())
+        except (OSError, ValueError): raise ManagementError('INVALID_GATEWAY_UPLOAD') from None
+        if not isinstance(value, dict) or value.get('id') != identifier:
+            raise ManagementError('INVALID_GATEWAY_UPLOAD')
+        return value
+
+    def _upload_asset(self, identifier):
+        path = self._upload_dir(identifier) / 'archive.tar.gz'; self.layout.check(path)
+        if not path.is_file():
+            raise ManagementError('GATEWAY_UPLOAD_EXPIRED')
+        return path
+
+    def _upload_clear(self, identifier):
+        directory = self._upload_dir(identifier)
+        if not directory.exists(): return
+        for name in ('archive.tar.gz', 'metadata.json'):
+            path = directory / name; self.layout.check(path); path.unlink(missing_ok=True)
+        try: directory.rmdir()
+        except OSError: pass
+
+    def _prune_jobs(self, keep_id):
+        paths = sorted(self.layout.path(BASE).glob('*.json'), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in paths[100:]:
+            if ID.fullmatch(path.stem) and path.stem != keep_id: path.unlink(missing_ok=True)
+
+    def upload(self, body):
+        if not isinstance(body, dict): raise ManagementError('INVALID_GATEWAY_UPLOAD')
+        operation = body.get('operation')
+        if operation == 'begin':
+            if set(body) != {'operation', 'id', 'sha256', 'size'}: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            identifier, sha, size = body.get('id'), body.get('sha256'), body.get('size')
+            if (not isinstance(sha, str) or not SHA256.fullmatch(sha)
+                    or type(size) is not int or not 0 < size <= MAX_ARCHIVE):
+                raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            directory = self._upload_dir(identifier)
+            with lifecycle_lock(self.layout):
+                latest = self.read('latest.json')
+                if latest and self.job(latest['id'])['status'] in ACTIVE: raise ManagementError('MANAGEMENT_BUSY')
+                with operation_lock(self.layout): require_idle(self.layout)
+                uploads = self.layout.path(BASE + 'uploads'); uploads.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if directory.exists():
+                    meta = self._upload_meta(identifier)
+                    if meta.get('sha256') != sha or meta.get('size') != size or meta.get('ready'):
+                        raise ManagementError('INVALID_GATEWAY_UPLOAD')
+                    return {'id': identifier, 'received': self._upload_asset(identifier).stat().st_size, 'chunk_bytes': UPLOAD_CHUNK_BYTES}
+                active = 0
+                now = time.time()
+                for child in list(uploads.iterdir()):
+                    if not child.is_dir() or child.is_symlink() or not ID.fullmatch(child.name):
+                        raise ManagementError('INVALID_GATEWAY_UPLOAD')
+                    try: meta = self._upload_meta(child.name)
+                    except ManagementError: self._upload_clear(child.name); continue
+                    if now - float(meta.get('created_at', 0)) > UPLOAD_TTL: self._upload_clear(child.name)
+                    else: active += 1
+                if active >= MAX_UPLOADS: raise ManagementError('GATEWAY_UPLOAD_BUSY')
+                if shutil.disk_usage(uploads).free < size * 2 + 256 * 1024 * 1024: raise ManagementError('GATEWAY_DISK_FULL')
+                directory.mkdir(mode=0o700)
+                try:
+                    atomic_write(self.layout, BASE + 'uploads/' + identifier + '/archive.tar.gz', b'')
+                    write_json(self.layout, BASE + 'uploads/' + identifier + '/metadata.json',
+                               {'id': identifier, 'sha256': sha, 'size': size, 'created_at': now, 'ready': False})
+                except Exception:
+                    self._upload_clear(identifier)
+                    raise
+                return {'id': identifier, 'received': 0, 'chunk_bytes': UPLOAD_CHUNK_BYTES}
+        if operation == 'chunk':
+            if set(body) != {'operation', 'id', 'offset', 'data'}: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            identifier, offset, encoded = body.get('id'), body.get('offset'), body.get('data')
+            max_encoded = 4 * ((UPLOAD_CHUNK_BYTES + 2) // 3)
+            if type(offset) is not int or offset < 0 or not isinstance(encoded, str) or not 0 < len(encoded) <= max_encoded:
+                raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            try: raw = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error): raise ManagementError('INVALID_GATEWAY_UPLOAD') from None
+            if not 0 < len(raw) <= UPLOAD_CHUNK_BYTES: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            with lifecycle_lock(self.layout):
+                meta = self._upload_meta(identifier)
+                if meta.get('ready') or offset + len(raw) > meta['size']: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+                asset = self._upload_asset(identifier); received = asset.stat().st_size
+                with asset.open('r+b') as stream:
+                    if offset < received:
+                        stream.seek(offset)
+                        if offset + len(raw) > received or stream.read(len(raw)) != raw: raise ManagementError('GATEWAY_UPLOAD_OFFSET')
+                    elif offset == received:
+                        stream.seek(offset); stream.write(raw); stream.flush(); os.fsync(stream.fileno())
+                        received += len(raw)
+                    else: raise ManagementError('GATEWAY_UPLOAD_OFFSET')
+                return {'id': identifier, 'received': received}
+        if operation == 'cancel':
+            if set(body) != {'operation', 'id'}: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            identifier = body.get('id'); self._upload_dir(identifier)
+            with lifecycle_lock(self.layout): self._upload_clear(identifier)
+            return {'status': 'cancelled', 'id': identifier}
+        if operation == 'commit':
+            if set(body) != {'operation', 'id'}: raise ManagementError('INVALID_GATEWAY_UPLOAD')
+            identifier = body.get('id'); self._upload_dir(identifier)
+            request = {'action': 'update-local', 'id': identifier}
+            with lifecycle_lock(self.layout):
+                old = self.read(identifier + '.json')
+                if old:
+                    if old['request'] != request: raise ManagementError('JOB_ID_REUSED')
+                    return self.public_job(self.job(identifier))
+                latest = self.read('latest.json')
+                if latest and self.job(latest['id'])['status'] in ACTIVE: raise ManagementError('MANAGEMENT_BUSY')
+                with operation_lock(self.layout): require_idle(self.layout)
+                meta = self._upload_meta(identifier); asset = self._upload_asset(identifier)
+                if meta.get('ready'): raise ManagementError('INVALID_GATEWAY_UPLOAD')
+                if asset.stat().st_size != meta['size']: raise ManagementError('GATEWAY_UPLOAD_INCOMPLETE')
+                with asset.open('rb') as stream:
+                    actual_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+                if actual_sha != meta['sha256']:
+                    self._upload_clear(identifier)
+                    raise ManagementError('GATEWAY_RELEASE_INVALID')
+                meta['ready'] = True
+                write_json(self.layout, BASE + 'uploads/' + identifier + '/metadata.json', meta)
+                installed = self.installed()
+                job = {'id': identifier, 'kind': 'gateway_update_local', 'action': 'update-local', 'request': request,
+                       'status': 'queued', 'stage': 'queued', 'created_at': time.time(),
+                       'local_upload': {'id': identifier, 'sha256': meta['sha256'], 'size': meta['size'],
+                                        'base_commit': installed['build_commit']}}
+                self.save(job); write_json(self.layout, BASE + 'latest.json', {'id': identifier})
+                try: self.start(identifier)
+                except Exception:
+                    self._upload_clear(identifier)
+                    job.update(status='failed', stage='complete', error='GATEWAY_UPDATE_START_FAILED', finished_at=time.time())
+                    self.save(job)
+                self._prune_jobs(identifier)
+                return self.public_job(job)
+        raise ManagementError('INVALID_GATEWAY_UPLOAD')
 
     def submit(self, action, body):
         keys = {'id'} if action == 'check' else {'id', 'candidate'}
@@ -134,9 +283,9 @@ with operation_lock(layout):
         raise ManagementError('GATEWAY_UPDATE_CHECK_REQUIRED')
     Deployer(layout).deploy(sys.argv[2],sys.argv[3],startup='preserve')
 '''
-        _, _, _, asset = identity(candidate['manifest'])
+        sha256 = candidate['sha256'] if 'sha256' in candidate else identity(candidate['manifest'])[3]['sha256']
         result = subprocess.run([sys.executable, '-B', '-X', 'utf8', '-c', script, str(package / 'lib'),
-                                 str(archive), asset['sha256'], candidate['base_commit'], str(self.layout.root)], stdin=subprocess.DEVNULL,
+                                 str(archive), sha256, candidate['base_commit'], str(self.layout.root)], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if result.returncode:
             journal = json.loads(read_bytes(self.layout, JOURNAL, b'{}'))
@@ -148,7 +297,7 @@ with operation_lock(layout):
         with lifecycle_lock(self.layout):
             job = self.job(identifier)
             if job['status'] != 'queued': return
-            job.update(status='running', stage='checking' if job['action'] == 'check' else 'downloading',
+            job.update(status='running', stage='checking' if job['action'] == 'check' else 'verifying' if job['action'] == 'update-local' else 'downloading',
                        started_at=time.time(), execution=execution(self.unit(identifier)))
             self.save(job)
         try:
@@ -167,6 +316,46 @@ with operation_lock(layout):
                     candidate['token'] = hashlib.sha256(json.dumps(candidate, sort_keys=True).encode()).hexdigest()
                     write_json(self.layout, BASE + 'candidate.json', candidate)
                     job['outcome'] = 'update_available' if self.eligible(candidate) else 'checked'
+                elif job['action'] == 'update-local':
+                    upload = job.get('local_upload') or {}
+                    upload_id, sha256 = upload.get('id'), upload.get('sha256')
+                    if not isinstance(upload_id, str) or not ID.fullmatch(upload_id) or not isinstance(sha256, str) or not SHA256.fullmatch(sha256):
+                        raise ManagementError('INVALID_GATEWAY_UPLOAD')
+                    try:
+                        installed = self.installed()
+                        if (installed['architecture'] != 'amd64'
+                                or not re.fullmatch(r'[0-9a-f]{40}', installed['build_commit'] or '')
+                                or installed['build_commit'] != upload.get('base_commit')):
+                            raise ManagementError('GATEWAY_UPDATE_CHECK_REQUIRED')
+                        staged = self._upload_asset(upload_id)
+                        archive = stage / 'lovestgateway-local.tar.gz'
+                        shutil.copyfile(staged, archive)
+                        try:
+                            with verify_package(archive, sha256) as package:
+                                target = package.build.get('version')
+                                commit = package.build.get('build_commit')
+                                current_ver, target_ver = version(installed['version']), version(target)
+                                if not current_ver or not target_ver or not re.fullmatch(r'[0-9a-f]{40}', commit or ''):
+                                    raise ManagementError('GATEWAY_RELEASE_INVALID')
+                                if target_ver < current_ver:
+                                    raise ManagementError('GATEWAY_UPDATE_VERSION_INVALID')
+                                job['stage'] = 'installing'; self.save(job)
+                                self.install(package.path, archive, {'version': target, 'commit': commit,
+                                                                     'sha256': sha256, 'base_commit': upload['base_commit']})
+                        except ManagementError as err:
+                            if str(err) in {'GATEWAY_UPDATE_VERSION_INVALID', 'DEPLOY_FAILED_ROLLED_BACK',
+                                            'EXTERNAL_CONFIG_CONFLICT', 'ROLLBACK_UNCONFIRMED',
+                                            'GATEWAY_INSTALL_FAILED', 'GATEWAY_UPDATE_CHECK_REQUIRED'}:
+                                raise
+                            raise ManagementError('GATEWAY_RELEASE_INVALID') from None
+                        if self.installed()['build_commit'] != commit or self.installed()['version'] != target:
+                            raise ManagementError('GATEWAY_INSTALLED_VERSION_MISMATCH')
+                        journal = json.loads(read_bytes(self.layout, JOURNAL, b'{}'))
+                        if journal.get('phase') != 'complete': raise ManagementError('RECOVERY_REQUIRED')
+                        if journal.get('backup'): job['backup'] = journal['backup']
+                        job['outcome'] = 'upgraded'
+                    finally:
+                        with lifecycle_lock(self.layout): self._upload_clear(upload_id)
                 else:
                     candidate = job['candidate']
                     if not self.eligible(candidate): raise ManagementError('GATEWAY_UPDATE_CHECK_REQUIRED')

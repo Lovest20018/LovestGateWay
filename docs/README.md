@@ -6,6 +6,7 @@
 
 | 需求 | 文档 |
 | --- | --- |
+| 独立网关和 LovestDNS 协作如何选择 | [接入方式与初始化](gateway-access.md) |
 | 安装、升级、离线包与常见问题 | [安装与升级](debian-deployment.md) |
 | 面板导航、订阅、策略及设置 | [Web 使用说明](debian-web-settings.md) |
 | 代理账号、故障转移和运行历史 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |

@@ -32,6 +32,20 @@ class ConfigTests(unittest.TestCase):
         self.ini.write_bytes(self.original)
         self.manager = ConfigManager(self.layout, self.system)
     def apply(self, patch, **kw): return self.manager.apply(patch, settings_revision(self.layout), **kw)
+    def test_access_mode_switch_is_independent_and_reversible(self):
+        from manage_model import access_mode
+        self.assertEqual(access_mode(self.layout), 'legacy')
+        for mode in ('standalone', 'fakeip', 'standalone'):
+            patch = {'service': {'PPGW_ACCESS_MODE': mode}}
+            preview = self.apply(patch, dry_run=True)
+            self.assertEqual(preview['action'], 'restart')
+            self.assertEqual(preview['changes'], patch)
+            self.apply(patch)
+            self.assertEqual(access_mode(self.layout), mode)
+            self.assertEqual(self.ini.read_bytes(), self.original)
+        with self.assertRaises(ManagementError):
+            self.apply({'service': {'PPGW_ACCESS_MODE': 'invalid'}})
+        self.assertEqual(access_mode(self.layout), 'standalone')
     def test_noop_and_dryrun_have_no_file_or_service_effect(self):
         self.assertEqual(self.apply({'ini': {'mode': 'free'}})['status'], 'unchanged')
         self.apply({'ini': {'mode': 'yaml'}}, dry_run=True)

@@ -181,5 +181,68 @@ class GatewayUpdateTests(unittest.TestCase):
         self.assertEqual(self.updater.installed(),old)
         self.assertEqual(settings_revision(self.layout),before)
 
+    def test_local_upload_chunks_verify_install_and_reject_bad_digest_or_downgrade(self):
+        import base64
+        root = Path(__file__).resolve().parents[1]
+        work = self.layout.root / 'local-release'; work.mkdir()
+        binary = work / 'sniffbox'
+        binary.write_bytes(b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00' + bytes(12))
+        subprocess.run([sys.executable, str(root/'scripts/package-debian.py'), '--binary', str(binary),
+                        '--version','0.2.5','--commit','e'*40,'--source-sha256','f'*64,
+                        '--arch','amd64','--output',str(work)], check=True, capture_output=True)
+        archive = work/'lovestgateway-0.2.5-debian-amd64.tar.gz'
+        raw = archive.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        uid = 'a' * 32
+        self.updater.fetch = Mock(side_effect=AssertionError('local upload must not access network'))
+        self.updater.install = lambda pkg, arc, cand: (
+            self.installs.append(pkg),
+            write_json(self.layout, BUILD, {'version': cand['version'], 'build_commit': cand['commit'], 'architecture': 'amd64'}),
+            write_json(self.layout, JOURNAL, {'phase': 'complete', 'backup': '20261225080000-abcdef012345'}),
+        )
+        begin = self.updater.upload({'operation': 'begin', 'id': uid, 'sha256': sha, 'size': len(raw)})
+        self.assertEqual(begin['received'], 0)
+        chunk_size = begin['chunk_bytes']
+        offset = 0
+        while offset < len(raw):
+            part = raw[offset:offset + chunk_size]
+            res = self.updater.upload({'operation': 'chunk', 'id': uid, 'offset': offset, 'data': base64.b64encode(part).decode('ascii')})
+            offset = res['received']
+        committed = self.updater.upload({'operation': 'commit', 'id': uid})
+        self.assertEqual(committed['action'], 'update-local')
+        self.assertEqual(committed, self.updater.upload({'operation': 'commit', 'id': uid}))
+        self.updater.run(uid)
+        status = self.updater.status(uid)
+        self.assertEqual(status['operation']['status'], 'succeeded')
+        self.assertEqual(status['operation']['backup'], '20261225080000-abcdef012345')
+        self.assertFalse(self.layout.path(BASE + 'uploads/' + uid).exists())
+        self.assertEqual(len(self.installs), 1)
+
+        # Downgrade must be rejected after unpacking.
+        write_json(self.layout, BUILD, {'version': '0.9.0', 'build_commit': 'b'*40, 'architecture': 'amd64'})
+        uid2 = 'b' * 32
+        self.updater.upload({'operation': 'begin', 'id': uid2, 'sha256': sha, 'size': len(raw)})
+        offset = 0
+        while offset < len(raw):
+            part = raw[offset:offset + chunk_size]
+            offset = self.updater.upload({'operation': 'chunk', 'id': uid2, 'offset': offset, 'data': base64.b64encode(part).decode('ascii')})['received']
+        self.updater.upload({'operation': 'commit', 'id': uid2})
+        self.updater.run(uid2)
+        self.assertEqual(self.updater.status(uid2)['operation']['error'], 'GATEWAY_UPDATE_VERSION_INVALID')
+        self.assertFalse(self.layout.path(BASE + 'uploads/' + uid2).exists())
+
+        # Mismatched digest and cancel must clean up staging directory.
+        uid3 = 'c' * 32
+        self.updater.upload({'operation': 'begin', 'id': uid3, 'sha256': '0'*64, 'size': 4})
+        self.updater.upload({'operation': 'chunk', 'id': uid3, 'offset': 0, 'data': base64.b64encode(b'test').decode('ascii')})
+        with self.assertRaisesRegex(ManagementError, 'GATEWAY_RELEASE_INVALID'):
+            self.updater.upload({'operation': 'commit', 'id': uid3})
+        self.assertFalse(self.layout.path(BASE + 'uploads/' + uid3).exists())
+
+        uid4 = 'd' * 32
+        self.updater.upload({'operation': 'begin', 'id': uid4, 'sha256': '0'*64, 'size': 4})
+        self.assertEqual(self.updater.upload({'operation': 'cancel', 'id': uid4})['status'], 'cancelled')
+        self.assertFalse(self.layout.path(BASE + 'uploads/' + uid4).exists())
+
 
 if __name__ == '__main__': unittest.main()

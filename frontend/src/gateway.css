@@ -2,6 +2,11 @@
 /* Settings live inside the dashboard shell and inherit all theme tokens. */
 .ppgw-workspace {max-width:1240px;width:100%;margin:0 auto;min-width:0}
 .ppgw-workspace [hidden] {display:none!important}
+.gateway-access-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:14px 0}
+.gateway-access-option{display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:14px;border:1px solid var(--edge);border-radius:12px;line-height:1.6}
+.gateway-access-option:has(:checked){border-color:var(--brand);background:var(--brand-soft)}
+.gateway-access-option input[type=radio]{width:16px;height:16px;flex:none;margin:4px 0 0;accent-color:var(--brand)}
+.gateway-access-option small{display:block;color:var(--text-2);margin-top:4px;font-size:13px}
 .ppgw-subscription-editor {min-width:0}
 .ppgw-subscription-editor .phead > img,.ppgw-subscription-editor .phead > h1,.ppgw-subscription-editor .phead > .geo {display:none}
 .ppgw-subscription-editor .phead {margin-top:0}
@@ -99,9 +104,10 @@
 /* Subscription content follows one vertical page flow. */
 .ppgw-workspace[data-page="subscriptions"] {display:flex;flex-direction:column;align-items:stretch;gap:20px}
 .ppgw-workspace[data-page="subscriptions"] > .ppgw-gateway {display:flex;flex-direction:column;gap:16px}
-.ppgw-subscription-editor .phead {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0}
-.ppgw-subscription-editor .phead .btn {min-height:36px;font-size:12px;padding:7px 13px;border-radius:9px}
+.ppgw-subscription-editor .phead {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0;padding:0;border:0;background:transparent}
+.ppgw-subscription-editor .phead .btn {min-height:32px;font-size:12px;padding:4px 10px;border-radius:8px}
 .ppgw-subscription-editor .phead .btn:not([data-ppsub-apply]):not(:disabled) {background:var(--panel);border-color:var(--edge);box-shadow:none;color:var(--text-2)}
+.ppgw-subscription-editor .phead .btn:not([data-ppsub-apply]):not(:disabled):hover {background:var(--ui-surface-soft);color:var(--text)}
 .ppgw-editor-status {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;color:var(--text-2);font-size:12px;line-height:1.7;min-width:0}
 .ppgw-editor-status > span {min-width:0;overflow-wrap:anywhere}
 .ppgw-read-note {font-size:12px;color:var(--text-2)}
@@ -204,6 +210,7 @@
 .ppgw-gateway .proxy-connection-grid dt {font-size:11px;color:var(--text-2);margin-bottom:6px}
 .ppgw-gateway .proxy-connection-grid dd {margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .ppgw-gateway .proxy-connection code {color:var(--brand-text);user-select:all;overflow-wrap:anywhere}
+.ppgw-gateway .proxy-connection code.is-placeholder {color:var(--text-2);font-weight:500;user-select:none}
 .ppgw-gateway .proxy-password-control {display:flex;align-items:stretch;gap:8px;min-width:0}
 .ppgw-gateway .proxy-password-control input {flex:1}
 .ppgw-gateway .proxy-password-control .btn {flex:none;font-size:12px;padding:6px 10px}

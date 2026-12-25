@@ -1,5 +1,7 @@
 // Settings field help and management operation messages.
+export const accessNames={legacy:'沿用原接入方式',standalone:'独立网关',fakeip:'LovestDNS 协作 · 仅 FakeIP'};
 export const labels = {
+  PPGW_ACCESS_MODE: ['网关接入方式','选择哪些透明流量交给网关。策略组与出站配置单独保存。'],
   mode: ['网关出站模式', '订阅与本地配置使用 Mihomo；直连、SOCKS5 和 OpenVPN 是独立出站模式。'],
   fake_cidr: ['FakeIP 网段', '请选择 /27 或更大的 IPv4 网段，并避开现有 LAN、VPN 和其他 DNS 服务。'],
   dns_ip: ['DNS 上游地址', '信任 DNS：网关本地解析使用的基础上游。'], dns_port: ['DNS 上游端口', '通常为 53；与上游 DNS 实际端口一致。'],
@@ -120,6 +122,13 @@ const errors = {
   GATEWAY_RELEASE_CHECK_FAILED: '无法读取 GitHub 正式发行信息，请检查网络或稍后重试。尚未更改网关。',
   GATEWAY_DOWNLOAD_FAILED: '发行包下载失败，请检查网络或稍后重新检查。尚未执行安装。',
   GATEWAY_RELEASE_INVALID: '发行包校验未通过，已停止安装。',
+  GATEWAY_UPDATE_VERSION_INVALID: '本地发行包版本低于当前已安装版本，已拒绝降级安装。',
+  INVALID_GATEWAY_UPLOAD: '本地发行包参数、大小或编码无效，请重新选择文件上传。',
+  GATEWAY_UPLOAD_EXPIRED: '本地上传会话已失效，请重新选择文件上传。',
+  GATEWAY_UPLOAD_BUSY: '已有未完成的本地上传会话，请稍后重试。',
+  GATEWAY_DISK_FULL: '磁盘可用空间不足，无法接收本地发行包。',
+  GATEWAY_UPLOAD_OFFSET: '上传分片偏移异常，请重新上传。',
+  GATEWAY_UPLOAD_INCOMPLETE: '本地发行包上传未完成，请重新上传。',
   GATEWAY_UPDATE_CHECK_REQUIRED: '版本检查已过期或当前版本已变化，请重新检查并确认。',
   GATEWAY_UPDATE_START_FAILED: '后台更新任务未能启动，请检查系统服务后重试。',
   GATEWAY_INSTALL_FAILED: '升级未完成，请在“诊断与恢复”核对事务及服务状态。',

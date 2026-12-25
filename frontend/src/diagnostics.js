@@ -4,7 +4,7 @@ import {showDialog} from './dialog.js';
 import {showToast} from './feedback.js';
 export {pendingRecoveryJob} from './recovery-job.js';
 const services={'paopaogw':'转发核心','paopaogw-settings':'管理任务服务','paopaogw-subscription':'订阅任务服务','paopaogw-api':'观测 API','paopaogw-observe':'历史采集','paopaogw-maintenance':'核心维护','paopaogw-maintenance.timer':'维护计划'};
-const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'应用策略',refresh_nodes:'订阅更新'};
+const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',gateway_update_local:'本地上传升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'应用策略',refresh_nodes:'订阅更新'};
 const sections={configuration:'配置与凭据',assets:'订阅与资源',program:'管理程序与页面',services:'服务定义',runtime_data:'运行数据'};
 const phases={queued:'等待处理',prepared:'准备恢复',validating:'校验',stopping:'停止受影响服务',saving:'保存备份',restoring:'恢复文件',applying:'应用',verifying:'验证运行状态',rolling_back:'回退',rollback_verifying:'验证回退结果',rollback_unconfirmed:'回退待核实',interrupted:'任务中断',complete:'完成',rolled_back:'已回退'};
 const errors={
@@ -32,7 +32,8 @@ const errors={
 };
 const message=code=>Object.hasOwn(errors,code)?errors[code]:'操作未完成，请核对下方诊断与最近操作记录。';
 export const operationError=row=>row?.error==='MANAGEMENT_BUSY'&&!row.recovery_required&&!['queued','running','applying'].includes(row.status)?'该次操作因其他管理任务占用未执行。':message(row?.error);
-const time=value=>Number.isFinite(value)?new Date(value*1000).toLocaleString():'未知';
+export const formatDiagnosticTime=value=>Number.isFinite(value)&&value>=86400?new Date(value*1000).toLocaleString():'时间未记录';
+const time=formatDiagnosticTime;
 const el=(tag,attrs={},children=[])=>{const node=document.createElement(tag);for(const[key,value]of Object.entries(attrs)){if(key==='text')node.textContent=value;else if(key.startsWith('on'))node.addEventListener(key.slice(2),value);else node.setAttribute(key,value);}node.append(...children);return node;};
 const button=(text,onclick,extra={})=>el('button',{type:'button',class:'btn',text,onclick,...extra});
 
@@ -128,7 +129,18 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
     const source={none:'未配置订阅',local_yaml:'本地 YAML',remote_yaml:'远程完整配置',native_ppsub:'LovestSub',unknown:'尚未确认'};
     const policy={active:'本地覆盖生效',none:'无本地覆盖',invalid:'本地策略无法校验',source_mismatch:'本地策略与当前来源不一致',unknown:'尚未确认'};
     const causes=(value.causes||[]).map(code=>el('li',{text:message(code)}));
-    const recent=(value.recent||[]).slice(0,20).map(row=>el('li',{},[el('div',{class:'operation-heading'},[el('strong',{text:(kinds[row.kind]||'管理操作')+' · '+({succeeded:'成功',failed:'失败',interrupted:'中断',running:'执行中',queued:'等待中',applying:'应用中',applied:'已应用',unchanged:'未变化',complete:'已完成'}[row.status]||'待核对')})]),el('p',{class:'subtext',text:time(row.updated_at)+(row.error?' · '+operationError(row):'')} )]));
+    const statusMeta={
+      succeeded:['成功','good'],applied:['已应用','good'],complete:['已完成','good'],
+      failed:['失败','error'],interrupted:['中断','error'],
+      running:['执行中','info'],queued:['等待中','info'],applying:['应用中','info'],
+      unchanged:['未变化',''],
+    };
+    const recent=(value.recent||[]).slice(0,20).map(row=>{
+      const [label,tone]=statusMeta[row.status]||['待核对',''];
+      const badgeAttrs={class:'ui-badge',text:label};
+      if(tone)badgeAttrs['data-tone']=tone;
+      return el('li',{},[el('div',{class:'operation-heading'},[el('strong',{text:kinds[row.kind]||'管理操作'}),el('span',badgeAttrs)]),el('p',{class:'subtext',text:time(row.updated_at)+(row.error?' · '+operationError(row):'')})]);
+    });
     const serviceStates=Object.entries(value.services||{}).filter(([name])=>Object.hasOwn(services,name)).map(([,state])=>state);
     const serviceDetails=el('details',{class:'diagnostic-service-details'},[el('summary',{text:'服务状态 · '+serviceStates.filter(state=>state.active).length+'/'+rows.length+' 运行'}),el('ul',{class:'diagnostic-services'},rows)]);
     serviceDetails.open=!!overview.querySelector('.diagnostic-service-details')?.open||serviceStates.some(state=>!state.active||!state.enabled);

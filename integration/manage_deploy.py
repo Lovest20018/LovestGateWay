@@ -87,7 +87,7 @@ class Deployer:
                                     capture_output=True, timeout=120, **inherited)
         if result.returncode: raise ManagementError('INSTALLER_FAILED')
     @contextmanager
-    def candidate(self, package, fresh, interface, web_listen=None, dns_listen=None, startup=None, initial_password=None):
+    def candidate(self, package, fresh, interface, web_listen=None, dns_listen=None, startup=None, initial_password=None, access_mode=None):
         """Precompute generated credentials/defaults in a staging root, before live writes."""
         from manage_common import Layout, atomic_write
         from manage_model import render_updates
@@ -107,6 +107,7 @@ class Deployer:
             if result.returncode: raise ManagementError('INSTALLER_PREFLIGHT_FAILED')
             if fresh:
                 service = {'PPGW_INTERFACE': interface}
+                if access_mode is not None: service['PPGW_ACCESS_MODE'] = access_mode
                 if web_listen is not None: service['PPGW_WEB_LISTEN'] = web_listen
                 if dns_listen is not None: service['PPGW_DNS_LISTEN'] = dns_listen
                 patch = {'service': service}
@@ -130,7 +131,7 @@ class Deployer:
                 self.system.preflight(load_settings(stage))
                 if fresh and startup != 'disabled': self.system.preflight_listeners(load_settings(stage))
             yield candidates, baseline
-    def deploy(self, archive, sha256, interface=None, startup=None, web_listen=None, dns_listen=None, initial_password=None):
+    def deploy(self, archive, sha256, interface=None, startup=None, web_listen=None, dns_listen=None, initial_password=None, access_mode=None):
         with verify_package(archive, sha256) as package, operation_lock(self.layout):
             current = read_bytes(self.layout, JOURNAL)
             if current and json.loads(current)['phase'] not in {'complete', 'rolled_back'}: raise ManagementError('RECOVERY_REQUIRED')
@@ -138,7 +139,7 @@ class Deployer:
             if fresh and not interface: raise ManagementError('FIRST_INSTALL_INTERFACE_REQUIRED')
             if startup not in {None, 'auto', 'manual', 'disabled', 'preserve'}: raise ManagementError('INVALID_STARTUP')
             if fresh and startup == 'preserve': raise ManagementError('FRESH_STARTUP_REQUIRED')
-            if not fresh and (interface is not None or web_listen is not None or dns_listen is not None or initial_password is not None):
+            if not fresh and any(v is not None for v in (interface, web_listen, dns_listen, initial_password, access_mode)):
                 raise ManagementError('FRESH_OPTIONS_ON_UPGRADE')
             if initial_password is not None:
                 from manage_model import validate
@@ -146,7 +147,7 @@ class Deployer:
                 if len(initial_password) < 8: raise ManagementError('DASHBOARD_PASSWORD_TOO_SHORT')
             startup = startup or ('auto' if fresh else 'preserve')
             if hasattr(self.system, 'install_preflight'): self.system.install_preflight()
-            with self.candidate(package, fresh, interface, web_listen, dns_listen, startup, initial_password) as (candidates, baseline):
+            with self.candidate(package, fresh, interface, web_listen, dns_listen, startup, initial_password, access_mode) as (candidates, baseline):
                 return self._apply(package, candidates, fresh, startup, baseline)
 
     def _apply(self, package, candidates, fresh, startup=None, baseline=None):

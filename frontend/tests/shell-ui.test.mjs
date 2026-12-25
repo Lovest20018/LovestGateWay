@@ -58,10 +58,15 @@ test('overview surfaces health hero and alerts and settings provides cross-tab s
   assert.match(gateway, /firstInvalidDirtyField/);
   assert.match(gateway, /refreshStatus/);
   assert.match(gateway, /focusPassword/);
+  assert.match(gateway, /localGatewayForm/);
+  assert.match(gateway, /update-local/);
   assert.match(gateway, /notifyDraftChange/);
   assert.match(shell, /function replaceRoute\(/);
   assert.match(shell, /toggleAttribute\('hidden',!hasSub\)/);
   assert.match(shell, /'aria-label':'账户'/);
+  assert.match(shell, /shell-account-caret/);
+  assert.match(shell, /function placeSectionTabs\(/);
+  assert.match(source('icons.js'), /"chevron-down":/);
   assert.match(pageLayoutCss, /calc\(var\(--suite-topbar-height\)\s*\+\s*6px\)/);
   assert.match(ppsub, /notifyDraftChange/);
 });

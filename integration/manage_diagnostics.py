@@ -24,7 +24,7 @@ BACKUP_ID = re.compile(r'^[0-9]{14}-[0-9a-f]{12}$')
 KINDS = {'manual', 'config', 'deploy', 'restore-rescue', 'asset', 'policy', 'policy-reset', 'subscription'}
 OP_KINDS = {'config', 'policy', 'policy_reset', 'asset', 'backup', 'restore', 'recover',
             'check', 'update', 'rollback', 'install-local', 'scheduled', 'apply', 'refresh_nodes',
-            'gateway_check', 'gateway_update'}
+            'gateway_check', 'gateway_update', 'gateway_update_local'}
 STATUSES = {'queued', 'running', 'applying', 'succeeded', 'failed', 'interrupted',
             'applied', 'unchanged', 'complete'}
 PHASES = {'checking', 'downloading', 'queued', 'prepared', 'validating', 'saving', 'applying', 'verifying', 'rolling_back',
@@ -32,7 +32,9 @@ PHASES = {'checking', 'downloading', 'queued', 'prepared', 'validating', 'saving
           'rollback_verifying', 'rollback_unconfirmed', 'interrupted'}
 CODES = {'GATEWAY_RELEASE_CHECK_FAILED', 'GATEWAY_DOWNLOAD_FAILED', 'GATEWAY_RELEASE_INVALID',
          'GATEWAY_UPDATE_CHECK_REQUIRED', 'GATEWAY_UPDATE_START_FAILED', 'GATEWAY_INSTALL_FAILED',
-         'GATEWAY_INSTALLED_VERSION_MISMATCH', 'GATEWAY_UPDATE_FAILED',
+         'GATEWAY_INSTALLED_VERSION_MISMATCH', 'GATEWAY_UPDATE_FAILED', 'GATEWAY_UPDATE_VERSION_INVALID',
+         'INVALID_GATEWAY_UPLOAD', 'GATEWAY_UPLOAD_EXPIRED', 'GATEWAY_UPLOAD_BUSY',
+         'GATEWAY_DISK_FULL', 'GATEWAY_UPLOAD_OFFSET', 'GATEWAY_UPLOAD_INCOMPLETE',
          'OPERATION_FAILED', 'APPLY_FAILED_ROLLED_BACK', 'ROLLBACK_UNCONFIRMED',
          'EXTERNAL_CONFIG_CONFLICT', 'RECOVERY_REQUIRED', 'INTERRUPTED_CHECK_RECOVERY',
          'READINESS_TIMEOUT', 'API_READINESS_TIMEOUT', 'SERVICE_STATE_MISMATCH',

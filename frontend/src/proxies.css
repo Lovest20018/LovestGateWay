@@ -1,5 +1,12 @@
 @layer pages {
 .proxies-page{display:flex;flex-direction:column;gap:20px;min-width:0}
+.proxies-page .routing-icon{display:inline-flex;vertical-align:middle;justify-content:center;align-items:center;flex:none;width:24px;height:24px;margin-right:7px;background:white;color:#213654;border:1px solid #8894ae38;border-radius:7px;font:15px/1 system-ui;pointer-events:none}
+.proxies-page .routing-icon img{width:75%;height:75%;object-fit:contain}
+.proxies-page .routing-icon[data-glyph]::before{content:attr(data-glyph)}
+.proxies-page .routing-icon.routing-disney{background:linear-gradient(145deg,#163366,#036a80);color:white;font:bold 12px/1 system-ui}
+.proxies-page .proxy-jumps .routing-icon,.proxies-page .proxy-node-choice .routing-icon{width:19px;height:19px;font-size:12px;margin-right:3px}
+.proxies-page .proxy-node-choice .routing-icon{margin-right:0;order:1}
+.proxies-page .proxy-node-choice .proxy-node-name{order:2}
 .proxies-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .proxies-head h1{margin:0}
 .proxies-summary{font-size:var(--ui-text-control);color:var(--text-2);margin-right:auto}

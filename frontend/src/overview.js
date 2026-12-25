@@ -184,10 +184,27 @@ export function selectProxyHost(hostname,interfaces){
     .find(isRoutableIpv4)||'';
 }
 
+export function dnsHandoff(data,hostname){
+  const listen=String(data.fakeip?.listen||'');
+  const parsed=/^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(listen);
+  const ips=[...new Set(list(data.interfaces)
+    .filter(item=>item?.link!==false&&!/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*)/.test(item.name||''))
+    .flatMap(item=>list(item.ipv4)).map(ip=>String(ip).split('/')[0]).filter(isRoutableIpv4))];
+  const lan=ips.includes(hostname)?hostname:ips.length===1?ips[0]:'';
+  const ip=parsed?.[1]==='0.0.0.0'?lan:parsed?.[1];
+  const endpoint=ip&&isRoutableIpv4(ip)&&Number(parsed[2])>0&&Number(parsed[2])<=65535?ip+':'+parsed[2]:'';
+  const cidr=data.fakeip?.cidr;
+  if(cidr==='7.0.0.0/8')return {lan,endpoint,route:'当前 7.0.0.0/8 属于公网分配地址。请先评估真实目标冲突，再决定路由；已有部署不要单独修改一端。',
+    warning:'请先检查 FakeIP 网段，避免把真实公网流量误送到网关。'};
+  return {lan,endpoint,route:cidr&&lan?'目标 '+cidr+' → 下一跳 '+lan:'',
+    warning:!listen?'未读取到 FakeIP 监听地址，请检查网络与出站。':!endpoint?'无法唯一确定可达的 IPv4 地址，请核对网关 LAN 网卡和监听端口。':
+      endpoint===data.dns?.trusted?.ip+':'+data.dns?.trusted?.port?'信任 DNS 与 FakeIP 入口相同，请改用返回真实 IP 的上游。':''};
+}
+
 export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInfo=()=>{},onError=()=>{}}={}){
   const page=make('div',undefined,'page overview-page layout-page');page.id='overview-page';
   // Fixed application template; all dynamic values use textContent.
-  page.innerHTML=`<header class="overview-head layout-heading"><div class="layout-title"><h1 class="page-title">概览</h1></div><div class="layout-actions"><div class="overview-clock"><small data-field="date"></small><strong data-field="clock">—</strong></div><button class="btn" type="button" data-refresh>刷新</button></div></header>
+  page.innerHTML=`<header class="overview-head layout-heading"><div class="layout-title"><h1 class="page-title">概览</h1></div><div class="layout-actions"><div class="overview-clock" hidden><small data-field="date"></small><strong data-field="clock">—</strong></div></div></header>
   <p class="overview-status" role="status" hidden></p>
   <div class="overview-hero">
     <section class="glass overview-health" data-health-card data-tone="good">
@@ -197,11 +214,46 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     </section>
     <section class="glass overview-entry" aria-label="网关入口与关键参数">
       <div class="overview-entry-row"><span>局域网代理</span><span class="overview-entry-val"><code data-field="entry-proxy">—</code><button type="button" class="btn btn-sm" data-copy-proxy hidden>复制</button></span></div>
-      <div class="overview-entry-row"><span>信任 DNS</span><span class="overview-entry-val"><code data-field="entry-dns">—</code></span></div>
+      <div class="overview-entry-row"><span>信任 DNS（真实 IP）</span><span class="overview-entry-val"><code data-field="entry-dns">—</code></span></div>
+      <div class="overview-entry-row"><span>FakeIP DNS 入口</span><span class="overview-entry-val"><code data-field="fake-endpoint">—</code></span></div>
       <div class="overview-entry-row"><span>FakeIP 网段</span><span class="overview-entry-val"><code data-field="entry-fakeip">—</code></span></div>
     </section>
   </div>
   <div class="overview-alerts" data-alerts></div>
+  <details class="glass overview-setup">
+    <summary>网关初始化与接入 <span data-field="setup-state"></span></summary>
+    <p><a href="#/settings?tab=network">选择或切换接入方式 →</a>　<a href="#/settings?tab=maintenance">安装 Mihomo</a>　<a href="#/subscriptions?tab=source">配置订阅</a></p>
+    <p data-field="setup-outbound"></p>
+    <section data-standalone-guide>
+      <div class="setup-path">独立网关 · 终端或应用 → LovestGateWay → Mihomo 规则 → 直连或代理组</div>
+      <ol>
+        <li><strong>选择入口</strong><p>先试一台终端。将其 IPv4 默认网关指向下方网关地址，保留可用的常规 DNS。也可以只在<a href="#/settings?tab=access">访问与统计</a>开启带认证的 HTTP / SOCKS5 代理，单独配置应用。</p><code data-field="setup-lan"></code></li>
+        <li><strong>设置分流</strong><p>在<a href="#/proxies">代理页</a>确认 Mihomo 使用规则模式。为要代理的服务指定策略组，直连规则选择 DIRECT，最后添加 MATCH 兜底。分别从终端访问两类目标，在<a href="#/observe?tab=connections">实时连接</a>核对出口。</p></li>
+      </ol>
+      <p>独立模式不需要 LovestDNS。FakeIP 监听只提供合成地址，请勿直接当作通用 DNS。透明入口按 IP 和可识别的域名匹配，UDP、IPv6 需要分别启用与验证。</p>
+    </section>
+    <section data-fakeip-guide>
+    <div class="setup-path">终端 → LovestDNS → 需要代理的域名交给网关 → 主路由把 FakeIP 流量送回网关</div>
+    <ol>
+      <li><strong>按服务选择代理组</strong><p>直连流量留在原网络。Mihomo 保持规则模式，分别设置各服务的代理组，MATCH 兜底也选代理组。已有 DIRECT 规则和组成员仍会生效。</p>
+        <a href="#/settings?tab=maintenance">维护与 API</a> · <a href="#/subscriptions?tab=source">配置来源</a> · <a href="#/proxies">代理测速</a></li>
+      <li><strong>让 LovestDNS 只转发需要代理的查询</strong>
+        <p>开启「CN 智能分流」，在「自定义转发 DNS」填写下方地址。先在「强制转发域名列表」添加一行 <code>full:www.example.com</code>。需要扩大范围时再评估「自动转发非 CN」。</p>
+        <code data-field="setup-forward"></code> <button type="button" class="btn btn-sm" data-copy-forward>复制地址</button>
+        <p data-field="setup-warning" role="status"></p>
+        <p>网关的信任 DNS 要返回真实 IP。节点域名不要再转回 FakeIP 入口，以免循环。两项服务同机时请分开监听地址或端口。</p>
+        <a href="#/settings?tab=network">检查网络与出站</a></li>
+      <li><strong>配置主路由和一台测试终端</strong>
+        <p>在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。</p>
+        <code data-field="setup-route"></code>
+        <p>只把测试终端的 DNS 指向 LovestDNS。确认可用后再通过 DHCP 推广。</p></li>
+      <li><strong>从终端验证解析和流量</strong>
+        <p>运行 <code>nslookup -type=A www.example.com</code>，确认 DNS 服务器为 LovestDNS，返回的 IPv4 落在上方 FakeIP 网段。再访问该域名，到<a href="#/observe?tab=connections">实时连接</a>核对目标和出口。验收后删除测试条目。</p>
+        <p>返回真实 IP 时检查转发名单、缓存和浏览器加密 DNS。返回 FakeIP 却没有连接时检查静态路由、代理允许网段和防火墙。失败时先恢复测试终端原 DNS。</p></li>
+    </ol>
+    <p>可选观测：在<a href="#/settings?tab=maintenance">维护与 API</a>配置只读观测，再到 LovestDNS「系统设置 → 外部接入」启用网关联动并测试连接。观测功能不会配置 DNS 转发或路由。</p>
+    </section>
+  </details>
   <section class="glass overview-traffic"><h2>流量总览</h2><div class="overview-traffic-stats">
   <div class="overview-stat total"><small>总速率</small><strong data-field="rate-total">—</strong><b data-field="traffic-total">—</b><span>核心累计流量</span></div><div class="overview-stat down"><small>↓ 下载</small><strong data-field="rate-down">—</strong><b data-field="traffic-down">—</b><span>核心累计流量</span></div><div class="overview-stat up"><small>↑ 上传</small><strong data-field="rate-up">—</strong><b data-field="traffic-up">—</b><span>核心累计流量</span></div>
   <div class="overview-stat mini"><small>TCP / UDP</small><strong data-field="protocols">—</strong><span data-field="active">活跃连接 —</span></div><div class="overview-stat mini"><small>已映射域名</small><strong data-field="mapped">—</strong><span data-field="mapped-active"></span></div><div class="overview-stat mini"><small>客户端</small><strong data-field="clients">—</strong><span>唯一客户端 IP</span></div></div><div data-chart="traffic"></div>
@@ -214,7 +266,6 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   host.replaceChildren(page);
 
   page.querySelector('[data-health-icon]').append(icon('activity'));
-  page.querySelector('[data-refresh]').prepend(icon('refresh'));
   for(const [section,label,selectors]of [['cpu','每核与进程详情',['[data-cores]','[data-cpu-processes]']],['memory','内存分配与进程详情',['[data-memory-blocks]','[data-field=memory-block-size]','[data-memory-processes]']]]){
     const parent=page.querySelector('.overview-'+section),details=make('details',undefined,'overview-resource-details');details.append(make('summary',label));for(const selector of selectors)details.append(parent.querySelector(selector));parent.append(details);
   }
@@ -222,6 +273,14 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   const fields=Object.fromEntries([...page.querySelectorAll('[data-field]')].map(node=>[node.dataset.field,node]));
   const put=(key,value)=>{if(fields[key])fields[key].textContent=value??'—';};
   const copyProxyBtn=page.querySelector('[data-copy-proxy]');
+  const setup=page.querySelector('.overview-setup'),copyForward=page.querySelector('[data-copy-forward]');
+  let setupInitialized=false;
+  copyForward.addEventListener('click',async()=>{
+    const endpoint=dnsHandoff(data,location.hostname).endpoint;
+    if(!endpoint)return;
+    const ok=await copyText(endpoint);
+    showToast(ok?'已复制 FakeIP DNS 地址。':'请选中地址手动复制。',{tone:ok?'success':'error'});
+  });
   let currentProxyEndpoint='';
   copyProxyBtn.addEventListener('click',async()=>{
     if(!currentProxyEndpoint)return;
@@ -307,7 +366,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   let cloudflaredSeen=false,pollFailed=false;
   let data={},history=[],poolHistory=[],previous=null,disposed=false,paused=false,timer=null,controller=null,sequence=0,clockAt=performance.now(),lastFull=0;
   let cacheChecked=false;const authIdentity=sessionContext();
-  const button=page.querySelector('[data-refresh]'),status=page.querySelector('[role=status]');
+  const clockBox=page.querySelector('.overview-clock'),status=page.querySelector('[role=status]');
   const currentBoot=()=>text(data.integration?.data?.boot_id??data.integration?.boot_id);
   function merge(value){
     const previous=data;data={...data,...value};for(const key of ['memory','cpu','fakeip'])if(previous[key]||value[key])data[key]={...previous[key],...value[key]};
@@ -315,7 +374,9 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   function rows(target,values){target.replaceChildren(...values.flatMap(([label,value,title,className])=>{const dt=make('dt',label),dd=make('dd',value);if(title)dd.title=title;if(className)dd.className=className;return [dt,dd];}));}
   function legend(target,values){target.replaceChildren(...values.map(([label,color])=>{const item=make('span',label),swatch=make('i');swatch.style.background='var('+color+')';item.prepend(swatch);return item;}));}
   function clock(){
-    if(disposed)return;const timestamp=number(data.timestamp);if(timestamp===null){put('date','');put('clock','—');return;}
+    if(disposed)return;const timestamp=number(data.timestamp);
+    if(clockBox)clockBox.hidden=timestamp===null;
+    if(timestamp===null){put('date','');put('clock','—');return;}
     const date=new Date(timestamp*1000+performance.now()-clockAt);put('date',date.toLocaleDateString('zh-CN'));put('clock',date.toLocaleTimeString('zh-CN',{hour12:false}));
   }
   function render(){
@@ -341,6 +402,20 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     }
     put('entry-dns',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—');
     put('entry-fakeip',text(data.fakeip?.cidr));
+    const handoff=dnsHandoff(data,location.hostname);
+    const access=savedManagement?.access_mode;
+    if(!setupInitialized&&data.mode){setup.open=data.mode==='free';setupInitialized=true;}
+    page.querySelector('[data-standalone-guide]').hidden=access==='fakeip';
+    page.querySelector('[data-fakeip-guide]').hidden=access==='standalone';
+    put('setup-lan',handoff.lan?'网关 LAN 地址 · '+handoff.lan:'请在网卡信息中核对网关 LAN 地址');
+    put('fake-endpoint',handoff.endpoint||data.fakeip?.listen||'未启用');
+    put('setup-state',access==='fakeip'?'LovestDNS 协作 · 仅 FakeIP':access==='standalone'?'独立网关':access==='legacy'?'尚未选择 · 沿用原配置':'查看两种接入方式');
+    put('setup-outbound',data.mode==='free'?'当前为直连。要按订阅分流，请先安装 Mihomo，再切换配置来源并导入 LovestSub JSON。':
+      '当前出口为「'+modeLabel(data)+'」。使用订阅或 YAML 时，请先在代理页确认节点可用。节点测速无法验证终端路径。');
+    put('setup-forward',handoff.endpoint||'请核对网关 LAN 地址与 FakeIP DNS 端口');
+    put('setup-warning',handoff.warning);
+    copyForward.hidden=!handoff.endpoint;
+    put('setup-route',handoff.route||'目标网段或下一跳尚不明确，请在网卡信息中核对 LAN 地址。');
     renderAlerts();
     const count=value=>number(value)===null?'—':String(value);
     put('traffic-down',formatBytes(traffic.downloadTotal));put('traffic-up',formatBytes(traffic.uploadTotal));put('traffic-total',formatBytes(number(traffic.downloadTotal)!==null&&number(traffic.uploadTotal)!==null?traffic.downloadTotal+traffic.uploadTotal:null));
@@ -393,7 +468,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   }
   async function request(url,signal){const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});if(response.status===401){const error=new Error('登录已失效。');error.unauthorized=true;throw error;}if(!response.ok)throw Error('读取状态失败（HTTP '+response.status+'）。');const value=await response.json();if(!value||typeof value!=='object'||Array.isArray(value))throw Error('状态数据格式无效。');return value;}
   async function refresh(full=true){
-    clearTimeout(timer);controller?.abort();const current=++sequence,active=new AbortController();controller=active;const timeout=setTimeout(()=>active.abort(),10000);button.disabled=true;paused=false;
+    clearTimeout(timer);controller?.abort();const current=++sequence,active=new AbortController();controller=active;const timeout=setTimeout(()=>active.abort(),10000);paused=false;
     try{
       const [value,geo,saved]=await Promise.all([request(full?'/sniffbox/info':'/sniffbox/info/dynamic',active.signal),full?request('/sniffbox/geo',active.signal).catch(()=>null):null,full?request('/sniffbox/settings/status',active.signal).catch(error=>{if(error.unauthorized)throw error;return null;}):null]);if(disposed||current!==sequence)return;
       if(full){
@@ -424,10 +499,9 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
       }
       accept(value);status.hidden=true;
     }catch(error){if(disposed||current!==sequence)return;status.hidden=false;status.textContent=error.name==='AbortError'?'状态读取超时，稍后自动重试。':error.message;if(error.unauthorized){overviewCache=null;history=[];poolHistory=[];previous=null;paused=true;onUnauthorized();}else{pollFailed=true;onError(error);renderAlerts();}}
-    finally{clearTimeout(timeout);if(!disposed&&current===sequence){button.disabled=false;if(!paused)timer=setTimeout(()=>refresh(performance.now()-lastFull>30000),1000);}}
+    finally{clearTimeout(timeout);if(!disposed&&current===sequence){if(!paused)timer=setTimeout(()=>refresh(performance.now()-lastFull>30000),1000);}}
   }
-  button.addEventListener('click',()=>refresh());
-  const visibility=()=>{if(document.hidden){clearTimeout(timer);controller?.abort();sequence++;button.disabled=false;}else if(!disposed&&!paused)refresh();};document.addEventListener('visibilitychange',visibility);
+  const visibility=()=>{if(document.hidden){clearTimeout(timer);controller?.abort();sequence++;}else if(!disposed&&!paused)refresh();};document.addEventListener('visibilitychange',visibility);
   if(initialInfo)accept(initialInfo,false);else render();
   if(!document.hidden)refresh();const clockTimer=setInterval(clock,1000);
   return {refresh,dispose(){if(!paused&&authIdentity===sessionContext())overviewCache={auth:authIdentity,identity:[currentBoot(),data.version,data.mode,data.clash_version,data.integration?.core?.start_time].join('|'),at:Date.now(),history:history.slice(-40),poolHistory:poolHistory.slice(-40),previous,cloudflaredSeen};else overviewCache=null;disposed=true;sequence++;clearTimeout(timer);clearInterval(clockTimer);controller?.abort();document.removeEventListener('visibilitychange',visibility);trafficChart.dispose();cpuChart.dispose();memoryChart.dispose();persistedChart?.dispose();host.replaceChildren();}};

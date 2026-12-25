@@ -1,4 +1,19 @@
 import test from 'node:test';
+import {dnsHandoff} from '../src/overview.js';
+
+test('LovestDNS guide separates wildcard listener, trusted upstream and route next hop',()=>{
+  const data={interfaces:[{ipv4:['192.168.8.99/24']}],fakeip:{listen:'0.0.0.0:5353',cidr:'198.18.0.0/15'}};
+  assert.deepEqual(dnsHandoff(data,'dashboard.test'),{lan:'192.168.8.99',endpoint:'192.168.8.99:5353',route:'目标 198.18.0.0/15 → 下一跳 192.168.8.99',warning:''});
+  data.interfaces.push({ipv4:['10.0.0.1/24']});
+  assert.equal(dnsHandoff(data,'dashboard.test').endpoint,'');
+  data.dns={trusted:{ip:'192.168.8.99',port:5353}};
+  assert.match(dnsHandoff(data,'192.168.8.99').warning,/信任 DNS/);
+  data.fakeip.listen='127.0.0.1:53';
+  assert.equal(dnsHandoff(data,'192.168.8.99').endpoint,'');
+  assert.equal(dnsHandoff({},'').endpoint,'');
+  data.fakeip={listen:'0.0.0.0:53',cidr:'7.0.0.0/8'};
+  assert.match(dnsHandoff(data,'192.168.8.99').route,/公网分配/);
+});
 import assert from 'node:assert/strict';
 import {formatBytes,trafficSample,poolWindow,modeLabel,classifyOverviewAlerts,isRoutableIpv4,selectProxyHost} from '../src/overview.js';
 

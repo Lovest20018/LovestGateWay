@@ -148,6 +148,11 @@ class SettingsAdmin:
             value['management'] = {'state': 'unknown', 'policy_state': 'saved_unconfirmed', 'recent': rows,
                                    'latest': rows[0] if rows else None, 'error': 'STATE_SAMPLE_UNAVAILABLE'}
         value['source'] = {'local_policy': self.layout.path('etc/paopaogw/files/clash-policy.json').exists()}
+        from manage_model import access_mode
+        try:
+            value['access_mode'] = access_mode(self.layout)
+        except (ManagementError, OSError, ValueError):
+            value['access_mode'] = None
         value['history'] = self.history_summary.read()
         return value
 
@@ -356,14 +361,20 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == '/api/backups/list': value = self.server.admin.diagnostics.backups(body)
             elif self.path == '/api/restore/preview': value = self.server.admin.diagnostics.preview_restore(body)
             elif self.path == '/api/recover/preview': value = self.server.admin.diagnostics.preview_recover(body)
-            elif self.path in {'/api/gateway-update/check', '/api/gateway-update/update'}:
-                return self.respond(202, self.server.admin.gateway_update.submit(self.path.rsplit('/', 1)[1], body))
+            elif self.path == '/api/gateway-update/check':
+                return self.respond(202, self.server.admin.gateway_update.submit('check', body))
+            elif self.path == '/api/gateway-update/update':
+                if isinstance(body, dict) and 'operation' in body:
+                    value = self.server.admin.gateway_update.upload(body)
+                    return self.respond(202 if body.get('operation') == 'commit' else 200, value)
+                return self.respond(202, self.server.admin.gateway_update.submit('update', body))
             else: return self.respond(404, {'error': 'NOT_FOUND'})
             self.respond(200, value)
         except Exception as error:
             code = public_error(error)
             self.respond(409 if code in {'CONFIG_REVISION_CONFLICT', 'STALE_POLICY_SNAPSHOT', 'MANAGEMENT_BUSY', 'JOB_ID_REUSED',
-                                        'PREVIEW_EXPIRED', 'STALE_RECOVERY_PREVIEW', 'EXTERNAL_CONFIG_CONFLICT', 'RECOVERY_REQUIRED'} else 400,
+                                        'PREVIEW_EXPIRED', 'STALE_RECOVERY_PREVIEW', 'EXTERNAL_CONFIG_CONFLICT', 'RECOVERY_REQUIRED',
+                                        'GATEWAY_UPLOAD_BUSY'} else 400,
                          {'error': code})
 
 

@@ -34,6 +34,7 @@ SCHEMA = {
   'pplog': ('endpoint_optional', ''), 'pplog_uuid': ('optional_uuid', ''), 'box': ('box', ''),
   'splice_threshold': ('optional_int', '', 0, 1073741824), 'traffic_window_min': ('optional_int', '', 1, 1440)},
  'service': {'PPGW_INTERFACE': ('interface', ''), 'PPGW_IPV6': ('bool', False),
+             'PPGW_ACCESS_MODE': ('choice', 'legacy', ('legacy', 'standalone', 'fakeip')),
              'TZ': ('timezone', 'Asia/Shanghai'), 'PPGW_WEB_LISTEN': ('endpoint', '0.0.0.0:80'),
              'PPGW_DNS_LISTEN': ('endpoint', '0.0.0.0:53')},
  'api': {'enabled': ('bool', False), 'listen': ('ipv4', '127.0.0.1'), 'port': ('int', 8788, 1, 65535),
@@ -152,6 +153,12 @@ def validate(namespace, key, value, stored=False):
         return value
     except (ValueError, TypeError, ZoneInfoNotFoundError):
         raise ManagementError('INVALID_SETTING:' + namespace + '.' + key) from None
+
+
+def access_mode(layout):
+    raw = read_bytes(layout, PATHS['service'], b'')
+    value = parse_assignments(raw).get('PPGW_ACCESS_MODE', 'legacy')
+    return validate('service', 'PPGW_ACCESS_MODE', value, stored=True)
 
 
 def load_settings(layout):
