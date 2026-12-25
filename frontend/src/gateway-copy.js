@@ -1,9 +1,9 @@
 // Settings field help and management operation messages.
-export const accessNames={legacy:'沿用原接入方式',standalone:'独立网关',fakeip:'LovestDNS 协作 · 仅 FakeIP'};
+export const accessNames={legacy:'当前沿用旧版行为（未初始化）',standalone:'独立网关',fakeip:'LovestDNS 协作 · 仅 FakeIP'};
 export const labels = {
   PPGW_ACCESS_MODE: ['网关接入方式','选择哪些透明流量交给网关。策略组与出站配置单独保存。'],
   mode: ['网关出站模式', '订阅与本地配置使用 Mihomo；直连、SOCKS5 和 OpenVPN 是独立出站模式。'],
-  fake_cidr: ['FakeIP 网段', '请选择 /27 或更大的 IPv4 网段，并避开现有 LAN、VPN 和其他 DNS 服务。'],
+  fake_cidr: ['FakeIP 网段', '推荐 7.0.0.0/8，避免 Chrome LNA 拦截和 @localnetwork 直接放行。禁止填写 RFC1918 私网段。'],
   dns_ip: ['DNS 上游地址', '信任 DNS：网关本地解析使用的基础上游。'], dns_port: ['DNS 上游端口', '通常为 53；与上游 DNS 实际端口一致。'],
   clash_web_password: ['管理密码', '留空保留；至少 8 个字符。应用后需要重新登录。'],
   openport: ['允许局域网显式代理', 'HTTP / SOCKS5 共用 1080 端口；启用前请设置代理用户名和密码。'],
@@ -47,6 +47,7 @@ export const helpTopics = {
   ],
   fake_cidr: [
     ['作用', '为域名分配虚拟 IP，供网关识别连接并恢复对应域名。虚拟 IP 与机场节点的真实入口 IP 用途不同。'],
+    ['网段要求', '请使用 /27 或更大的 IPv4 网段，避开本地、回环、链路本地、组播和保留地址。198.18.0.0/15 可保存，但可能触发 Chrome 本地网络访问（LNA）弹窗。'],
     ['何时调整', '现有 LAN、VPN 或其他 DNS 服务已使用同一网段时，需要选择互不重叠的网段，并同步检查路由。'],
   ],
   PPGW_DNS_LISTEN: [
@@ -136,6 +137,7 @@ const errors = {
   RUNNING_CONFIG_MISMATCH: '保存的网关配置与运行配置不一致。',
   SERVICE_ENV_MISMATCH: '服务启动环境与保存设置不一致。',
   SERVICE_STATE_MISMATCH: '管理服务的运行状态与设置不一致。',
+  NFT_SCOPE_MISMATCH: '实际透明接管范围与接入方式或 FakeIP 网段不符，请核对网关规则。',
   DNS_NOT_READY: 'FakeIP 地址池或 DNS 监听与保存设置不一致，请核对网段和监听地址。',
   SOURCE_NOT_CONFIRMED: '当前使用的配置资源尚未通过核对。',
   POLICY_NOT_CONFIRMED: '本地覆盖策略与已加载版本不一致。',

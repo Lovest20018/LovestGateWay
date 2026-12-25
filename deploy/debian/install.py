@@ -127,7 +127,7 @@ def main():
             install_file(source, dest)
     write_new(config / 'instance-id', str(uuid.uuid4()) + '\n', 0o640)
     write_new(config / 'revision-key', secrets.token_hex(32) + '\n', 0o600)
-    write_new(config / 'service.env', 'PPGW_INTERFACE=\nPPGW_IPV6=no\n', 0o640)
+    write_new(config / 'service.env', 'PPGW_INTERFACE=\nPPGW_IPV6=no\n' + ('' if existing_install else 'PPGW_ACCESS_MODE=standalone\n'), 0o640)
     write_new(config / 'network', '# Debian: IPv6 disabled unless configured explicitly\n', 0o640)
     write_new(config / 'maintenance.json', json.dumps({'auto_update': False, 'core_variant': 'auto',
               'timezone': 'Asia/Shanghai', 'test_defaults': False}, indent=2) + '\n', 0o640)

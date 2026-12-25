@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Merge local policy sections after each Debian subscription refresh."""
 from copy import deepcopy
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,27 @@ POLICY = Path('/etc/paopaogw/files/clash-policy.json')
 SECTIONS = ('proxy-groups', 'rule-providers', 'rules', 'proxy-providers')
 STATE = Path('/var/lib/paopaogw/admin')
 LAST_GOOD = STATE / 'clash.last-good.yaml'
+
+
+FAKE_IP_FILTER = (
+    'localhost', '*.lan', '*.local', '*.localhost', '+.arpa', '+.home.arpa',
+    'time.*.com', 'time.*.gov', 'time.*.edu.cn', 'ntp.*.com', '+.pool.ntp.org',
+    'time.windows.com', '+.msftconnecttest.com', '+.msftncsi.com',
+    'connectivitycheck.gstatic.com', 'connectivitycheck.android.com',
+    'captive.apple.com', 'detectportal.firefox.com', 'localhost.ptlogin2.qq.com',
+)
+
+
+def render_dns_base(target, pool):
+    # Render before the Rust merge so subscription policies and hosts survive.
+    document = yaml.safe_load(target.read_bytes())
+    dns = document['dns']
+    dns.update({'enable': True, 'listen': os.environ.get('PPGW_DNS_LISTEN', '0.0.0.0:53'),
+                'enhanced-mode': 'fake-ip', 'fake-ip-range': str(ipaddress.IPv4Network(pool, strict=False)),
+                'respect-rules': True, 'fake-ip-filter': list(FAKE_IP_FILTER)})
+    for field in ('default-nameserver', 'proxy-server-nameserver', 'direct-nameserver'):
+        dns[field] = list(dns['nameserver'])
+    target.write_text(yaml.safe_dump(document, sort_keys=False), encoding='utf-8')
 
 
 def protected_revision(value, key):
@@ -111,6 +133,8 @@ def apply_candidate(target, identity, policy, key, validate):
 
 
 def main():
+    if sys.argv[1] == '--dns-base':
+        return render_dns_base(Path(sys.argv[2]), sys.argv[3])
     target = Path(sys.argv[1])
     export = subprocess.run(['/usr/local/lib/paopaogw/bin/sniffbox', 'ppgw', '-ini-export', '/tmp/ppgw.ini'],
                             capture_output=True, text=True, check=True, timeout=5)

@@ -61,6 +61,7 @@ class InstallWizardTests(unittest.TestCase):
         self.assertIn('只安装', result.stdout); self.assertIn('全新安装完成', result.stdout)
         settings = load_settings(Layout(self.root))
         self.assertEqual(settings['service']['PPGW_INTERFACE'], 'ens18')
+        self.assertEqual(settings['service']['PPGW_ACCESS_MODE'], 'standalone')
         self.assertEqual(settings['service']['PPGW_WEB_LISTEN'], '0.0.0.0:18080')
         self.assertEqual(settings['service']['PPGW_DNS_LISTEN'], '192.0.2.1:53')
         self.assertEqual(settings['ini']['mode'], 'free')
@@ -69,6 +70,20 @@ class InstallWizardTests(unittest.TestCase):
         self.assertFalse(settings['service']['PPGW_IPV6'])
         self.assertEqual(len(settings['ini']['clash_web_password']), 8)
         self.assertNotIn(settings['ini']['clash_web_password'], result.stdout + result.stderr)
+
+    def test_admin_deploy_and_upgrade_without_mode(self):
+        import hashlib
+        archive = self.base / 'lovestgateway-wizard-test-debian-amd64.tar.gz'
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'integration/manage.py'),
+            '--root', str(self.root), 'deploy', '--archive', str(archive), '--sha256',
+            hashlib.sha256(archive.read_bytes()).hexdigest(), '--interface', 'ens18',
+            '--access-mode', 'fakeip', '--startup', 'disabled', '--yes'], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'fakeip')
+        env = self.root / 'etc/paopaogw/service.env'
+        env.write_text('PPGW_INTERFACE=ens18\n')
+        self.assertEqual(self.run_install('--yes').returncode, 0)
+        self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'legacy')
 
     def test_missing_confirmation_interface_and_invalid_startup_never_install(self):
         for args, expected in [(('--interface', 'ens18'), '显式提供 --yes'),
@@ -103,7 +118,7 @@ class InstallWizardTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('wizard_under_test', self.package / 'deploy.py')
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
         output = io.StringIO()
-        answers = iter(['1', '2', '127.0.0.1:18080', '127.0.0.1:1053', '3', '是'])
+        answers = iter(['', '2', '127.0.0.1:18080', '127.0.0.1:1053', '3', '是'])
         with patch.object(module, 'interfaces', return_value=[('ens18', '192.0.2.1'), ('ens19', '192.0.2.2')]), \
              patch('sys.stdin.isatty', return_value=True), patch.object(module.getpass, 'getpass', return_value=''), patch('builtins.input', side_effect=lambda _: next(answers)), redirect_stdout(output):
             self.assertEqual(module.main(['--root', str(self.root)]), 0)

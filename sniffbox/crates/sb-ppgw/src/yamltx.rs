@@ -80,19 +80,24 @@ fn merge_hosts(existing: &Hash, base: &Hash) -> Hash {
 fn merge_dns(existing: &Hash, base: &Hash, merged_hosts: Option<&Hash>) -> Hash {
     let mut dns = base.clone();
     let policy_key = ystr("proxy-server-nameserver-policy");
-    let policy: Hash = existing
-        .get(&policy_key)
-        .and_then(Yaml::as_hash)
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| {
-            key.as_str().filter(|key| !key.trim().is_empty())?;
-            let servers = sanitize_dns_list(value, sanitize_mihomo_dns_spec);
-            (!servers.is_empty()).then(|| (key.clone(), server_array(servers)))
-        })
-        .collect();
-    if !policy.is_empty() {
-        dns.insert(policy_key.clone(), Yaml::Hash(policy));
+    // Keep scoped DoH/DoT overrides, never the subscription's listener or pool.
+    for field in ["nameserver-policy", "proxy-server-nameserver-policy"] {
+        let key = ystr(field);
+        let mut policy = base.get(&key).and_then(Yaml::as_hash).cloned().unwrap_or_default();
+        if let Some(entries) = existing.get(&key).and_then(Yaml::as_hash) {
+            for (domain, value) in entries {
+                if domain.as_str().is_none_or(|name| name.trim().is_empty()) {
+                    continue;
+                }
+                let servers = sanitize_dns_list(value, sanitize_mihomo_dns_spec);
+                if !servers.is_empty() {
+                    policy.insert(domain.clone(), server_array(servers));
+                }
+            }
+        }
+        if !policy.is_empty() {
+            dns.insert(key, Yaml::Hash(policy));
+        }
     }
     let has_policy = dns
         .get(&policy_key)
@@ -111,7 +116,7 @@ fn merge_dns(existing: &Hash, base: &Hash, merged_hosts: Option<&Hash>) -> Hash 
             })
         })
         .unwrap_or_default();
-    if !proxy_servers.is_empty() {
+    if !proxy_servers.is_empty() && !base.contains_key(&proxy_key) {
         dns.insert(proxy_key, server_array(proxy_servers));
     } else if has_policy
         && dns
@@ -143,7 +148,7 @@ fn merge_dns(existing: &Hash, base: &Hash, merged_hosts: Option<&Hash>) -> Hash 
     {
         bootstrap = sanitize_bootstrap(nameservers);
     }
-    if !bootstrap.is_empty() {
+    if !bootstrap.is_empty() && !base.contains_key(&default_key) {
         dns.insert(default_key, server_array(bootstrap));
     }
 
@@ -489,6 +494,28 @@ hosts:
         assert_eq!(hosts["node.example"].as_str(), Some("8.8.8.8"));
         assert_eq!(hosts["alias.example"].as_str(), Some("target.example"));
         assert_eq!(hosts["dns.example"].as_str(), Some("9.9.9.9"));
+    }
+
+    #[test]
+    fn standalone_keeps_gateway_resolvers_and_both_scoped_policies() {
+        let doc = combine_fixture(
+            r#"dns:
+  nameserver-policy: {example.org: 'tls://dns.example'}
+  proxy-server-nameserver-policy: {node.example: 'https://dns.example/query'}
+  proxy-server-nameserver: [1.1.1.1]
+  default-nameserver: [8.8.8.8]"#,
+            r#"dns:
+  enhanced-mode: fake-ip
+  listen: 0.0.0.0:1053
+  proxy-server-nameserver: ['223.5.5.5:53#ens33']
+  default-nameserver: ['223.5.5.5:53#ens33']"#,
+        );
+        let dns = &doc["dns"];
+        for key in ["default-nameserver", "proxy-server-nameserver"] {
+            assert_eq!(servers(&dns[key]), ["223.5.5.5:53#ens33"]);
+        }
+        assert_eq!(servers(&dns["nameserver-policy"]["example.org"]), ["tls://dns.example:853"]);
+        assert_eq!(servers(&dns["proxy-server-nameserver-policy"]["node.example"]), ["https://dns.example/query"]);
     }
 
     #[test]

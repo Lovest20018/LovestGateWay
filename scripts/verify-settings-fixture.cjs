@@ -150,12 +150,18 @@ async function main() {
     if(process.argv.includes('--access-mode')){
       await page.getByRole('tab',{name:'网络与出站',exact:true}).click();
       const options=page.getByRole('radiogroup',{name:'网关接入方式'});
+      await page.getByText('当前沿用旧版行为（未初始化）。',{exact:false}).first().waitFor();
+      const pool=page.locator('#setting-ini-fake_cidr');
+      await pool.fill('198.18.0.0/15');
+      await page.getByText(/该网段可保存/).waitFor();
+      await pool.fill('7.0.0.0/8');
       for(const mode of ['standalone','fakeip','standalone']){
         await options.locator('input[value="'+mode+'"]').check();
         await page.locator('#preview').click();
         await page.locator('#preview-dialog').waitFor({state:'visible'});
         assert.deepEqual(previews.at(-1).patch,{service:{PPGW_ACCESS_MODE:mode}});
         assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/仅 FakeIP/:/独立网关/);
+        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/sniffbox 接管 FakeIP DNS/:/Mihomo 接管 DNS/);
         await page.locator('#cancel-preview').click();
       }
       assert.equal(submitted.length,0);

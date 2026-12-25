@@ -19,6 +19,17 @@ SERVICES = ('paopaogw', 'paopaogw-subscription',
             'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local')
 
 
+def dns_owner(settings):
+    if settings['service'].get('PPGW_ACCESS_MODE', 'legacy') != 'standalone':
+        return 'sniffbox'
+    return 'mihomo' if settings['ini']['mode'] in {'yaml', 'suburl'} else 'disabled'
+
+
+def dns_address(value):
+    host, port = value.rsplit(':', 1)
+    return ipaddress.ip_address(host.strip('[]')), int(port)
+
+
 def native_schedule_only(ini, changes):
     return (set(changes) == {'ini'} and bool(changes['ini'])
             and set(changes['ini']) <= {'subtime', 'subcron'}
@@ -130,9 +141,10 @@ class System:
         """Check initial bind addresses before stopping services or writing a new instance."""
         if not self.layout.live: return
         endpoints = [(settings['service']['PPGW_WEB_LISTEN'], socket.SOCK_STREAM),
-                     (settings['service']['PPGW_DNS_LISTEN'], socket.SOCK_DGRAM),
-                     (settings['service']['PPGW_DNS_LISTEN'], socket.SOCK_STREAM),
                      ('127.0.0.1:8789', socket.SOCK_STREAM), ('127.0.0.1:8790', socket.SOCK_STREAM)]
+        if dns_owner(settings) != 'disabled':
+            endpoints.extend((settings['service']['PPGW_DNS_LISTEN'], kind)
+                             for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM))
         from urllib.parse import urlsplit
         import ipaddress
         web = urlsplit('http://' + settings['service']['PPGW_WEB_LISTEN'])
@@ -228,20 +240,66 @@ class System:
             if value == '' and SCHEMA['ini'][key][1] != '': value = SCHEMA['ini'][key][1]
             if validate('ini', key, value, stored=True) != expected: raise ValueError()
     @staticmethod
-    def verify_dns(settings, info):
-        # Production exposes the web endpoint only after both DNS sockets bind.
-        pool = info.get('fakeip') or {}
-        expected = ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False)
-        if (pool.get('cidr') != str(expected) or type(pool.get('mapped')) is not int
-                or pool['mapped'] < 0):
+    def verify_scope(settings, info):
+        scope = 'full'
+        if settings['service'].get('PPGW_ACCESS_MODE') == 'fakeip':
+            scope = 'fakeip:' + str(ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False))
+        if (info.get('nft') or {}).get('scope') != scope:
+            raise ManagementError('NFT_SCOPE_MISMATCH')
+
+    def verify_mihomo_dns(self, listen, expected):
+        import yaml
+        pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
+            raise ManagementError('CORE_NOT_RUNNING')
+        target = Path('/proc') / pid / 'root/tmp/clash.yaml'
+        if not 0 < target.stat().st_size <= 2 * 1024 * 1024:
             raise ManagementError('DNS_NOT_READY')
-        # A rollback may restore a core predating the listener field.
-        if 'listen' in pool:
-            def address(value):
-                host, port = value.rsplit(':', 1)
-                return ipaddress.ip_address(host.strip('[]')), int(port)
-            if not pool['listen'] or address(pool['listen']) != address(settings['service']['PPGW_DNS_LISTEN']):
+        try:
+            dns = yaml.safe_load(target.read_bytes())['dns']
+        except yaml.YAMLError:
+            raise ManagementError('DNS_NOT_READY') from None
+        if (dns.get('enable') is not True or dns.get('enhanced-mode') != 'fake-ip'
+                or dns_address(dns['listen']) != listen or dns['fake-ip-range'] != expected):
+            raise ManagementError('DNS_NOT_READY')
+        # Go may expose an IPv4 wildcard as a dual-stack "*" socket.
+        host, port = listen
+        sockets = self.command('ss', '-Hlnutp', 'sport', '=', ':' + str(port)).stdout
+        found = {}
+        service = (Path('/proc') / pid / 'cgroup').read_bytes()
+        for row in sockets.splitlines():
+            fields = row.split()
+            process = re.search(r'\("clash",pid=(\d+),', row)
+            if len(fields) < 6 or not process:
+                continue
+            local = fields[4]
+            if local == f'*:{port}' and host.is_unspecified or (
+                    not local.startswith('*:') and dns_address(local) == listen):
+                found.setdefault(process[1], set()).add(fields[0])
+        if not any({'tcp', 'udp'} <= protocols and (Path('/proc') / child / 'cgroup').read_bytes() == service
+                   for child, protocols in found.items()):
+            raise ManagementError('DNS_NOT_READY')
+
+    def verify_dns(self, settings, info):
+        owner = dns_owner(settings)
+        pool = info.get('fakeip') or {}
+        # Restored versions may predate the owner and listener fields.
+        if (info.get('dns') or {}).get('owner', owner) != owner:
+            raise ManagementError('DNS_NOT_READY')
+        if owner != 'sniffbox' and (pool.get('listen') or pool.get('cidr')):
+            raise ManagementError('DNS_NOT_READY')
+        if owner == 'disabled':
+            return
+        expected = str(ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False))
+        listen = dns_address(settings['service']['PPGW_DNS_LISTEN'])
+        try:
+            if owner == 'mihomo':
+                self.verify_mihomo_dns(listen, expected)
+            elif (pool.get('cidr') != expected or type(pool.get('mapped')) is not int
+                  or pool['mapped'] < 0 or ('listen' in pool and dns_address(pool['listen']) != listen)):
                 raise ManagementError('DNS_NOT_READY')
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            raise ManagementError('DNS_NOT_READY') from None
 
     def verify_mihomo(self, settings, pid=None):
         import yaml
@@ -273,8 +331,10 @@ class System:
         if not states.get('paopaogw', {}).get('active'): raise ManagementError('CORE_NOT_RUNNING')
         try: self.verify_loaded(settings)
         except (ValueError, OSError): raise ManagementError('RUNNING_CONFIG_MISMATCH') from None
-        self.verify_dns(settings, self.client().request('/sniffbox/info'))
-        checks = ['core_ini', 'dns']
+        info = self.client().request('/sniffbox/info')
+        self.verify_dns(settings, info)
+        self.verify_scope(settings, info)
+        checks = ['core_ini', 'dns', 'nft_scope']
         pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
         raw = (Path('/proc') / pid / 'environ').read_bytes()
@@ -335,6 +395,8 @@ class System:
                 if action == 'restart' and previous.get('boot_id') and actual.get('boot_id') == previous.get('boot_id'): raise ValueError()
                 self.verify_loaded(settings)
                 self.verify_dns(settings, info)
+                if 'nft' in info:  # Allow rollback to versions predating scope reporting.
+                    self.verify_scope(settings, info)
                 if settings['ini']['mode'] in {'yaml', 'suburl'}:
                     if not info.get('clash_version'): raise ValueError()
                     self.verify_mihomo(settings)

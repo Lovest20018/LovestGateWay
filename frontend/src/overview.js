@@ -132,7 +132,7 @@ function chart(label,series,format){
   },dispose(){observer.disconnect();themeObserver.disconnect();}};
 }
 
-const MISMATCH_CODES=new Set(['RUNNING_CONFIG_MISMATCH','SERVICE_ENV_MISMATCH','SERVICE_STATE_MISMATCH']);
+const MISMATCH_CODES=new Set(['RUNNING_CONFIG_MISMATCH','SERVICE_ENV_MISMATCH','SERVICE_STATE_MISMATCH','NFT_SCOPE_MISMATCH','DNS_NOT_READY']);
 export function classifyOverviewAlerts({recoveryNeeded=false,pollFailed=false,managementReadFailed=false,savedManagement=null,adminCidr=null}={}){
   const items=[];
   if(pollFailed)items.push({tone:'error',title:'无法连接网关状态接口',text:'状态轮询暂时失败，以下指标可能不是最新数据，正在自动重试。'});
@@ -179,7 +179,7 @@ export function selectProxyHost(hostname,interfaces){
 }
 
 export function dnsHandoff(data,hostname){
-  const listen=String(data.fakeip?.listen||'');
+  const listen=String(data.dns?.listen||data.fakeip?.listen||'');
   const parsed=/^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(listen);
   const ips=[...new Set(list(data.interfaces)
     .filter(item=>item?.link!==false&&!/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*)/.test(item.name||''))
@@ -187,9 +187,7 @@ export function dnsHandoff(data,hostname){
   const lan=ips.includes(hostname)?hostname:ips.length===1?ips[0]:'';
   const ip=parsed?.[1]==='0.0.0.0'?lan:parsed?.[1];
   const endpoint=ip&&isRoutableIpv4(ip)&&Number(parsed[2])>0&&Number(parsed[2])<=65535?ip+':'+parsed[2]:'';
-  const cidr=data.fakeip?.cidr;
-  if(cidr==='7.0.0.0/8')return {lan,endpoint,route:'当前 7.0.0.0/8 属于公网分配地址。请先评估真实目标冲突，再决定路由；已有部署不要单独修改一端。',
-    warning:'请先检查 FakeIP 网段，避免把真实公网流量误送到网关。'};
+  const cidr=data.dns?.fake_cidr||data.fakeip?.cidr;
   return {lan,endpoint,route:cidr&&lan?'目标 '+cidr+' → 下一跳 '+lan:'',
     warning:!listen?'未读取到 FakeIP 监听地址，请检查网络与出站。':!endpoint?'无法唯一确定可达的 IPv4 地址，请核对网关 LAN 网卡和监听端口。':
       endpoint===data.dns?.trusted?.ip+':'+data.dns?.trusted?.port?'信任 DNS 与 FakeIP 入口相同，请改用返回真实 IP 的上游。':''};
@@ -209,6 +207,8 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     <section class="glass overview-entry" aria-label="网关入口与关键参数">
       <div class="overview-entry-row"><span>局域网代理</span><span class="overview-entry-val"><code data-field="entry-proxy">—</code><button type="button" class="btn btn-sm" data-copy-proxy hidden>复制</button></span></div>
       <div class="overview-entry-row"><span>信任 DNS（真实 IP）</span><span class="overview-entry-val"><code data-field="entry-dns">—</code></span></div>
+      <div class="overview-entry-row"><span>DNS 归属</span><span class="overview-entry-val"><code data-field="dns-owner">—</code></span></div>
+      <div class="overview-entry-row"><span>透明接管范围</span><span class="overview-entry-val"><code data-field="nft-scope">—</code></span></div>
       <div class="overview-entry-row"><span>FakeIP DNS 入口</span><span class="overview-entry-val"><code data-field="fake-endpoint">—</code></span></div>
       <div class="overview-entry-row"><span>FakeIP 网段</span><span class="overview-entry-val"><code data-field="entry-fakeip">—</code></span></div>
     </section>
@@ -221,10 +221,11 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     <section data-standalone-guide>
       <div class="setup-path">独立网关 · 终端或应用 → LovestGateWay → Mihomo 规则 → 直连或代理组</div>
       <ol>
-        <li><strong>选择入口</strong><p>先试一台终端。将其 IPv4 默认网关指向下方网关地址，保留可用的常规 DNS。也可以只在<a href="#/settings?tab=access">访问与统计</a>开启带认证的 HTTP / SOCKS5 代理，单独配置应用。</p><code data-field="setup-lan"></code></li>
-        <li><strong>设置分流</strong><p>在<a href="#/proxies">代理页</a>确认 Mihomo 使用规则模式。为要代理的服务指定策略组，直连规则选择 DIRECT，最后添加 MATCH 兜底。分别从终端访问两类目标，在<a href="#/observe?tab=connections">实时连接</a>核对出口。</p></li>
+        <li><strong>安装 Mihomo</strong><p>在<a href="#/settings?tab=maintenance">维护与更新</a>安装核心。直连、SOCKS5 和 OpenVPN 出站不提供独立网关 DNS。</p></li>
+        <li><strong>配置订阅与分流规则</strong><p>在<a href="#/subscriptions?tab=source">配置来源</a>导入订阅或本地 YAML。使用规则模式，设置国内直连、各服务的代理组和 MATCH 兜底。</p></li>
+        <li><strong>接入一台测试终端</strong><p>确认 Mihomo 已接管 DNS 后，将默认网关与 DNS 均指向 LovestGW 的 LAN 地址。若 DNS 使用非 53 端口，需在客户端指定端口或配置转发。也可在<a href="#/settings?tab=access">访问与统计</a>启用带认证的 1080 显式代理，供应用使用 HTTP / SOCKS5。</p><code data-field="setup-lan"></code></li>
       </ol>
-      <p>独立模式不需要 LovestDNS。FakeIP 监听只提供合成地址，请勿直接当作通用 DNS。透明入口按 IP 和可识别的域名匹配，UDP、IPv6 需要分别启用与验证。</p>
+      <p>分别访问直连和代理目标，在<a href="#/observe?tab=connections">实时连接</a>核对出口。UDP 和 IPv6 需单独验证。</p>
     </section>
     <section data-fakeip-guide>
     <div class="setup-path">终端 → LovestDNS → 需要代理的域名交给网关 → 主路由把 FakeIP 流量送回网关</div>
@@ -238,7 +239,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
         <p>网关的信任 DNS 要返回真实 IP。节点域名不要再转回 FakeIP 入口，以免循环。两项服务同机时请分开监听地址或端口。</p>
         <a href="#/settings?tab=network">检查网络与出站</a></li>
       <li><strong>配置主路由和一台测试终端</strong>
-        <p>在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。</p>
+        <p>默认网段为 7.0.0.0/8。按实际地址池在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。</p>
         <code data-field="setup-route"></code>
         <p>只把测试终端的 DNS 指向 LovestDNS。确认可用后再通过 DHCP 推广。</p></li>
       <li><strong>从终端验证解析和流量</strong>
@@ -356,16 +357,20 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
       copyProxyBtn.hidden=true;
     }
     put('entry-dns',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—');
-    put('entry-fakeip',text(data.fakeip?.cidr));
+    put('entry-fakeip',text(data.dns?.fake_cidr||data.fakeip?.cidr));
     const handoff=dnsHandoff(data,location.hostname);
     const access=savedManagement?.access_mode;
-    if(!setupInitialized&&data.mode){setup.open=data.mode==='free';setupInitialized=true;}
-    page.querySelector('[data-standalone-guide]').hidden=access==='fakeip';
-    page.querySelector('[data-fakeip-guide]').hidden=access==='standalone';
+    const owner=data.dns?.owner||(data.fakeip?.listen?'sniffbox':null);
+    put('dns-owner',({sniffbox:'sniffbox',mihomo:'Mihomo',disabled:'未启用'})[owner]||'待确认');
+    const scope=data.nft?.scope;
+    put('nft-scope',scope==='full'?'全量（豁免本地）':scope?.startsWith('fakeip:')?'仅 '+scope.slice(7):'待确认');
+    if(!setupInitialized&&data.mode&&access){setup.open=access!=='legacy'&&data.mode==='free';setupInitialized=true;}
+    page.querySelector('[data-standalone-guide]').hidden=access!=='standalone';
+    page.querySelector('[data-fakeip-guide]').hidden=access!=='fakeip';
     put('setup-lan',handoff.lan?'网关 LAN 地址 · '+handoff.lan:'请在网卡信息中核对网关 LAN 地址');
-    put('fake-endpoint',handoff.endpoint||data.fakeip?.listen||'未启用');
-    put('setup-state',access==='fakeip'?'LovestDNS 协作 · 仅 FakeIP':access==='standalone'?'独立网关':access==='legacy'?'尚未选择 · 沿用原配置':'查看两种接入方式');
-    put('setup-outbound',data.mode==='free'?'当前为直连。要按订阅分流，请先安装 Mihomo，再切换配置来源并导入 LovestSub JSON。':
+    put('fake-endpoint',handoff.endpoint||data.dns?.listen||data.fakeip?.listen||'未启用');
+    put('setup-state',access==='fakeip'?'LovestDNS 协作 · 仅 FakeIP':access==='standalone'?'独立网关':access==='legacy'?'尚未选择接入方式 · 沿用旧版行为':'接入方式待确认');
+    put('setup-outbound',access==='legacy'?'当前沿用旧版行为（未初始化）。请在网络与出站中选择接入方式。':data.mode==='free'?'当前为直连。要按订阅分流，请先安装 Mihomo，再切换配置来源并导入 LovestSub JSON。':
       '当前出口为「'+modeLabel(data)+'」。使用订阅或 YAML 时，请先在代理页确认节点可用。节点测速无法验证终端路径。');
     put('setup-forward',handoff.endpoint||'请核对网关 LAN 地址与 FakeIP DNS 端口');
     put('setup-warning',handoff.warning);
@@ -397,7 +402,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     const blocks=page.querySelector('[data-memory-blocks]');blocks.replaceChildren(...Array.from({length:80},(_,index)=>make('i',undefined,index<Math.round(fraction*80)?'used':'')));put('memory-block-size',number(m.total)!==null?'80 块 · 每块 ≈ '+formatBytes(m.total/80):'');
     rows(page.querySelector('[data-cpu-processes]'),[['系统运行时长',duration(data.uptime)],...processes.map(([label,key])=>[label,percent(c[key])])]);
     rows(page.querySelector('[data-memory-processes]'),processes.map(([label,key])=>[label,formatBytes(m[key+'_rss'])+' · '+duration(m[key+'_uptime'])]));
-    rows(page.querySelector('[data-config]'),[['允许管理 IP 段',Array.isArray(data.acl?.admin_cidr)?data.acl.admin_cidr.join(', ')||'全部（建议限制可信网段）':'—',Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'允许所有可到达网关的来源访问管理页面':undefined,Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'overview-acl-warning':undefined],['允许代理客户端 IP 段（含透明 TCP）',Array.isArray(data.acl?.proxy_cidr)?data.acl.proxy_cidr.join(', ')||'全部':'—'],['信任 DNS',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—'],['扩展 DNS',list(data.dns?.ex_dns).join(', ')||'—'],['系统 DNS',list(data.dns?.system).join(', ')||'—'],['FakeIP CIDR 段',text(data.fakeip?.cidr)],...(data.pplog?[['pplog 上报',text(data.pplog)]]:[])]);
+    rows(page.querySelector('[data-config]'),[['允许管理 IP 段',Array.isArray(data.acl?.admin_cidr)?data.acl.admin_cidr.join(', ')||'全部（建议限制可信网段）':'—',Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'允许所有可到达网关的来源访问管理页面':undefined,Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'overview-acl-warning':undefined],['允许代理客户端 IP 段（含透明 TCP）',Array.isArray(data.acl?.proxy_cidr)?data.acl.proxy_cidr.join(', ')||'全部':'—'],['信任 DNS',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—'],['扩展 DNS',list(data.dns?.ex_dns).join(', ')||'—'],['系统 DNS',list(data.dns?.system).join(', ')||'—'],['FakeIP CIDR 段',text(data.dns?.fake_cidr||data.fakeip?.cidr)],...(data.pplog?[['pplog 上报',text(data.pplog)]]:[])]);
     const featureValues=[['流量记录',features.net_rec],['DNS 硬烧录',features.dns_burn],['SOCKS5/HTTP '+(features.openport_port??'')+' 端口入站',features.openport],['启用 UDP',features.udp_enable],['禁止 BT 下载',data.route?.block_bittorrent],['禁止 QUIC 流量',data.route?.block_quic],['禁止未识别流量',data.route?.block_unknown]];
     page.querySelector('[data-features]').replaceChildren(...featureValues.map(([label,value])=>{const item=make('span',label+' · '+(typeof value==='boolean'?value?'开启':'关闭':'—'),'overview-feature');item.dataset.enabled=String(value===true);return item;}),make('span','记录上限 '+count(features.max_rec)+' · 自动清理 '+(features.net_cleanday===0?'关闭':count(features.net_cleanday)+' 天'),'overview-feature'));
     const pool=data.pool,debug=localStorage.getItem('debug')==='1';page.querySelector('[data-section=pool]').hidden=!pool||!debug;

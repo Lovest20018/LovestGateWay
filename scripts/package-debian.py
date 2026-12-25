@@ -71,7 +71,8 @@ def main():
         for filename in ('LICENSE',):
             copy(ROOT / filename, filename)
         for filename in ('debian-deployment.md', 'debian-management.md', 'debian-web-settings.md',
-                         'browser-sessions.md', 'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md'):
+                         'browser-sessions.md', 'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md',
+                         'gateway-access.md', 'lovestdns-first-run.md', 'routing-library.md'):
             copy(ROOT / 'docs' / filename, 'docs/' + filename)
         (stage / 'lib/build.json').write_text(json.dumps({'version': args.version,
             'build_commit': args.commit, 'source_sha256': args.source_sha256,

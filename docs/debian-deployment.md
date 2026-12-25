@@ -16,13 +16,15 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 sudo apt-get update && sudo apt-get install -y curl ca-certificates
 ```
 
-按提示选择服务网卡、Web/DNS 监听和启动方式。管理密码可自行设置，留空则生成随机密码；安装结束会显示 Web 地址和密码存放位置。现有机器的 80/53 端口被占用时，在向导中改用空闲端口或专用 LAN 地址。
+安装向导中按回车选择「1 独立网关（默认）」，或输入 2 选择「LovestDNS 协作（仅 FakeIP）」。随后选择服务网卡、Web/DNS 监听和启动方式。管理密码可自行设置，留空则生成随机密码；安装结束会显示 Web 地址和密码存放位置。现有机器的 80/53 端口被占用时，在向导中改用空闲端口或专用 LAN 地址。
 
 无人值守首次安装示例（将 `ens18` 换成实际网卡）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/install.sh | sudo sh -s -- --interface ens18 --install-deps --yes
 ```
+
+无人值守安装和 `ppgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式。管理菜单 7 也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
 
 ## 升级
 
@@ -57,7 +59,9 @@ sudo ppgw-admin status          # 服务与事务状态
 sudo journalctl -u paopaogw -n 80 --no-pager
 ```
 
-配置主路由的 DNS 转发和 FakeIP/真实地址段路由后，用实际终端验证网络。服务启动成功不等于主路由已配置完成。
+独立模式的直连、SOCKS5 和 OpenVPN 出站不启用 FakeIP DNS。使用订阅或本地 YAML 后由 Mihomo 监听 DNS。先配置国内直连和服务分流规则，再把测试终端的默认网关与 DNS 都指向网关，或使用 1080 显式代理。
+
+协作模式由 sniffbox 监听 FakeIP DNS。依照[单终端协作流程](lovestdns-first-run.md)配置 LovestDNS 转发和主路由的 FakeIP 静态路由。两种模式均可在概览核对 DNS 归属和实际透明接管范围。
 
 ## 常见问题与恢复
 

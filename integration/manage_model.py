@@ -78,6 +78,13 @@ def endpoint(value):
     if not parsed.port or not 1 <= parsed.port <= 65535: raise ValueError()
 
 
+# Must mirror the bypass set in FILES/usr/bin/nft.sh.
+LOCAL_NETWORKS = tuple(map(ipaddress.IPv4Network, (
+    '0.0.0.0/8', '10.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16',
+    '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4',
+)))
+
+
 def validate(namespace, key, value, stored=False):
     spec = SCHEMA[namespace][key]; kind = spec[0]
     if value is None:
@@ -111,7 +118,8 @@ def validate(namespace, key, value, stored=False):
             if kind == 'v4net':
                 network = ipaddress.IPv4Network(value, strict=False)
                 # FakeIpPool reserves the first four addresses and broadcast.
-                if network.num_addresses - 5 < 16: raise ValueError()
+                if network.num_addresses - 5 < 16 or any(network.overlaps(n) for n in LOCAL_NETWORKS):
+                    raise ValueError()
             if kind == 'cidrs' and value:
                 for item in value.split(','): ipaddress.ip_network(item.strip(), strict=False)
             if kind == 'asset' and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}', value): raise ValueError()

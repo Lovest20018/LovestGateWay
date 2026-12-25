@@ -26,6 +26,7 @@ class InstallerTests(unittest.TestCase):
                 for name in ('lib/core_client.py', 'lib/manage_web.py', 'lib/manage_policy.py', 'lib/manage_subscription.py', 'lib/manage_subscription_schedule.py', 'lib/clash_selection.py', 'units/paopaogw-settings.service',
                              'ui/gateway.html', 'ui/ui-build.json', 'docs/debian-web-settings.md',
                              'lib/mihomo_reload.py', 'docs/browser-sessions.md',
+                             'docs/gateway-access.md', 'docs/lovestdns-first-run.md', 'docs/routing-library.md',
                              'docs/mihomo-reload-assessment.md', 'docs/mihomo-selection-window.md'):
                     self.assertIn(name, verified.manifest)
             with tarfile.open(work / 'lovestgateway-test-debian-amd64.tar.gz') as archive:

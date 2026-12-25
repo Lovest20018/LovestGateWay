@@ -8,11 +8,12 @@ const CHAIN_TPROXY: &str = "ppgw_tproxy";
 
 const OPENPORT_DPORT: &str = "dport 1080";
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct NftFacts {
 
     pub openport_open: Option<bool>,
 
+    pub scope: Option<String>,
     pub udp_open: Option<bool>,
 }
 
@@ -44,6 +45,7 @@ fn parse_facts(text: &str) -> NftFacts {
     let mut facts = NftFacts::default();
     let mut chain: Option<&str> = None;
 
+    let mut scope = Some("full".to_owned());
     for line in text.lines() {
         let line = line.trim();
         if line == "}" {
@@ -69,8 +71,22 @@ fn parse_facts(text: &str) -> NftFacts {
             Some(CHAIN_INPUT) if is_drop(line) && line.contains(OPENPORT_DPORT) => {
                 facts.openport_open = Some(false);
             }
-            Some(CHAIN_TPROXY) if is_drop(line) && is_udp_rule(line) => {
-                facts.udp_open = Some(false);
+            Some(CHAIN_TPROXY) => {
+                if is_drop(line) && is_udp_rule(line) {
+                    facts.udp_open = Some(false);
+                }
+                // Report a scope only for an actual TCP interception rule.
+                if let Some(rule) = line.strip_prefix("ip daddr != ") {
+                    scope = match (scope.as_deref(), rule.strip_suffix(" return")) {
+                        (Some("full"), Some(cidr)) => cidr.parse::<ipnet::Ipv4Net>().ok()
+                            .map(|net| format!("fakeip:{}", net.trunc())),
+                        _ => None,
+                    };
+                } else if line == "return" {
+                    scope = None;
+                } else if line.contains("tcp tproxy to 127.0.0.1:1081 ") {
+                    facts.scope = scope.clone();
+                }
             }
             _ => {}
         }
@@ -147,6 +163,16 @@ mod tests {
             "empty ppgw_input = not blocked"
         );
         assert_eq!(f.udp_open, Some(true), "udp tproxy rule = udp allowed");
+    }
+
+    #[test]
+    fn scope_requires_an_effective_chain_and_a_valid_guard() {
+        assert_eq!(parse_facts(OPEN).scope.as_deref(), Some("full"));
+        let guarded = |rule: &str| parse_facts(&OPEN.replace("iif \"lo\" return", rule)).scope;
+        assert_eq!(guarded("ip daddr != 7.0.0.0/8 return").as_deref(), Some("fakeip:7.0.0.0/8"));
+        assert_eq!(guarded("ip daddr != garbage return"), None);
+        assert_eq!(guarded("return"), None);
+        assert_eq!(parse_facts("chain ppgw_tproxy {\n}").scope, None);
     }
 
     #[test]

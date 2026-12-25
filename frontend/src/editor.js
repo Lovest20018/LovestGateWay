@@ -2070,6 +2070,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
       addPill(summary.unverified,'warn','待核验');
       addPill(summary.missingSource,'warn','来源缺失');
       addPill(summary.routeOverlap,'warn','可能覆盖');
+      addPill(summary.accessMode,'warn','接入方式建议');
       addPill(summary.routeConflict,'warn','跨组冲突');
       alertBar.append(button(onlyIssueRules?'显示全部规则':'仅看异常规则',()=>{
         onlyIssueRules=!onlyIssueRules;
@@ -2558,7 +2559,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
     const rulesetList=el('datalist',{id:'editor-ruleset-choices'});
     for(const name of ruleProviderNames())rulesetList.append(el('option',{value:name}));
 
-    const analysis=inspectRouting(doc,geoCatalog);
+    const analysis=inspectRouting(doc,geoCatalog,settings?.accessMode?.());
     const createFromLibraryBtn=button('从服务库创建',event=>openLibrary(event.currentTarget),{class:'btn editor-add-template'});
     const createFromTemplateBtn=button('从模板创建',event=>openTemplateDialog({mode:'create',trigger:event.currentTarget}),{class:'btn editor-add-template'});
 

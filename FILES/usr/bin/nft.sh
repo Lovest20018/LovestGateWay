@@ -190,7 +190,6 @@ else
 fi
 
 reset="flush ruleset"
-ingress_rule=""
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
     reset=""
     for family in ip ip6; do
@@ -199,7 +198,6 @@ if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
 delete table $family ppgw"
         fi
     done
-    ingress_rule="                iifname != \"$PPGW_INTERFACE\" return"
 fi
 
 rules=$(mktemp)

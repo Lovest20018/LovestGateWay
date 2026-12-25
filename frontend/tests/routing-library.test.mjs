@@ -53,3 +53,22 @@ test('transitive broad rules, unknown local tags and online source collisions',(
     assert.equal(summary.missingGeo,1);
   }
 });
+
+test('access diagnostics follow active mode and rule order without changing targets',()=>{
+  const check=(mode,...rules)=>{
+    const doc=fixture();
+    doc.rules[0].fixrule=rules;
+    const analysis=inspectRouting(doc,catalog,mode);
+    return [...analysis.issuesById.values()].flat().filter(i=>i.code==='accessMode').map(i=>i.message);
+  };
+  const direct=['GEOSITE,cn,DIRECT','GEOIP,CN,DIRECT,no-resolve','DOMAIN,test.example,DIRECT','MATCH,DIRECT'];
+  assert.equal(check('fakeip',...direct).length,4);
+  assert.match(check('fakeip','MATCH,DIRECT')[0],/协作模式直连流量/);
+  assert.deepEqual(check('legacy',...direct),[]);
+  assert.deepEqual(check('fakeip','MATCH,A'),[]);
+  assert.match(check('standalone','MATCH,A')[0],/独立模式建议添加国内直连/);
+  for(const rule of direct.slice(0,2))assert.deepEqual(check('standalone',rule,'MATCH,A'),[]);
+  assert.deepEqual(check('standalone','MATCH,DIRECT'),[]);
+  assert.deepEqual(check('standalone','MATCH,REJECT'),[]);
+  assert.equal(check('standalone','MATCH,A',direct[0]).length,1);
+});

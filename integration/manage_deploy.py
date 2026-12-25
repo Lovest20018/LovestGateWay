@@ -23,7 +23,15 @@ LIB = {'runtime.sh', 'network.py', 'launch.py', 'test_profile.py', 'ppg.sh', 'nf
        'manage_backup.py', 'manage_deploy.py', 'manage_assets.py', 'manage_web.py', 'manage_policy.py', 'manage_subscription.py', 'manage_subscription_schedule.py', 'manage_operations.py', 'manage_acceptance.py', 'manage_gateway_update.py', 'manage_release.py', 'ppgw-admin'}
 TOP = {'install.py', 'uninstall.sh', 'install.sh', 'deploy.py', 'LICENSE'}
 DOCS = {'debian-deployment.md', 'debian-management.md', 'debian-web-settings.md', 'browser-sessions.md',
-        'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md'}
+        'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md',
+        'gateway-access.md', 'lovestdns-first-run.md', 'routing-library.md'}
+
+
+def choose_access_mode():
+    while True:
+        choice = input('1 独立网关（默认）  2 LovestDNS 协作（仅 FakeIP）: ').strip()
+        if choice in ('', '1', '2'):
+            return 'fakeip' if choice == '2' else 'standalone'
 
 
 def allowed(name):
@@ -108,7 +116,7 @@ class Deployer:
             if result.returncode: raise ManagementError('INSTALLER_PREFLIGHT_FAILED')
             if fresh:
                 service = {'PPGW_INTERFACE': interface}
-                if access_mode is not None: service['PPGW_ACCESS_MODE'] = access_mode
+                service['PPGW_ACCESS_MODE'] = 'standalone' if access_mode is None else access_mode
                 if web_listen is not None: service['PPGW_WEB_LISTEN'] = web_listen
                 if dns_listen is not None: service['PPGW_DNS_LISTEN'] = dns_listen
                 patch = {'service': service}

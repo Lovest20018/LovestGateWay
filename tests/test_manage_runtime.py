@@ -25,6 +25,87 @@ class RuntimeTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout='loaded')
         self.system.command = command
 
+    def test_launch_rejects_invalid_access_before_reading_ini(self):
+        import runpy
+        import os
+        from unittest.mock import patch
+        launch = Path(__file__).resolve().parents[1] / 'deploy/debian/launch.py'
+        with patch.dict(os.environ, PPGW_ACCESS_MODE='invalid'), self.assertRaisesRegex(
+                ManagementError, 'INVALID_SETTING:service.PPGW_ACCESS_MODE'):
+            runpy.run_path(str(launch))['main']()
+
+    def test_disabled_dns_and_sniffbox_modes(self):
+        settings = load_settings(self.layout)
+        info = {'dns': {'owner': 'sniffbox'}, 'fakeip': {'cidr': '7.0.0.0/8', 'mapped': 0, 'listen': '0.0.0.0:53'}}
+        for mode in ('legacy', 'fakeip'):
+            settings['service']['PPGW_ACCESS_MODE'] = mode
+            self.system.verify_dns(settings, info)
+            with self.assertRaises(ManagementError): self.system.verify_dns(settings, {})
+        settings['service']['PPGW_ACCESS_MODE'] = 'standalone'
+        for mode in ('free', 'socks5', 'ovpn'):
+            settings['ini']['mode'] = mode
+            self.system.verify_dns(settings, {'dns': {'owner': 'disabled'}})
+            with self.assertRaises(ManagementError): self.system.verify_dns(settings, info)
+
+    def test_standalone_validates_generated_dns_and_both_mihomo_sockets(self):
+        from unittest.mock import patch
+        from clash_policy import render_dns_base
+        import os
+        import yaml
+        settings = load_settings(self.layout)
+        settings['service'].update(PPGW_ACCESS_MODE='standalone', PPGW_DNS_LISTEN='0.0.0.0:1053')
+        settings['ini']['fake_cidr'] = '198.18.0.0/15'
+        target = self.layout.path('123/root/tmp/clash.yaml')
+        target.parent.mkdir(parents=True)
+        self.layout.path('123/cgroup').write_bytes(b'unit')
+        self.layout.path('20').mkdir()
+        self.layout.path('20/cgroup').write_bytes(b'unit')
+        template = (Path(__file__).resolve().parents[1] / 'FILES/etc/config/clash/base.yaml').read_text()
+        target.write_text(template.replace('{clashmode}', 'rule').replace('{dns_ip}', '1.1.1.1')
+                          .replace('{dns_port}', '53').replace('#eth0', '#ens33'))
+        with patch.dict(os.environ, PPGW_DNS_LISTEN='0.0.0.0:1053'):
+            render_dns_base(target, '198.18.0.0/15')
+        dns = yaml.safe_load(target.read_bytes())['dns']
+        for key in ('nameserver', 'default-nameserver', 'proxy-server-nameserver', 'direct-nameserver'):
+            self.assertEqual(dns[key], ['1.1.1.1:53#ens33'])
+        self.assertTrue(dns['respect-rules'])
+        self.assertIn('*.lan', dns['fake-ip-filter'])
+        self.assertIn('time.*.com', dns['fake-ip-filter'])
+        info = {'dns': {'owner': 'mihomo'}}
+        sockets = 'tcp LISTEN 0 4096 *:1053 *:* users:(("clash",pid=20,fd=6))\n'
+        self.system.command = lambda cmd,*args: SimpleNamespace(stdout='123' if cmd == 'systemctl' else sockets)
+        with patch('manage_runtime.Path', return_value=self.layout.root):
+            for mode in ('yaml', 'suburl'):
+                settings['ini']['mode'] = mode
+                with self.assertRaisesRegex(ManagementError, 'DNS_NOT_READY'):
+                    self.system.verify_dns(settings, info)
+            sockets += 'udp UNCONN 0 0 0.0.0.0:1053 *:* users:(("clash",pid=20,fd=7))\n'
+            self.layout.path('20/cgroup').write_bytes(b'unrelated')
+            with self.assertRaisesRegex(ManagementError, 'DNS_NOT_READY'):
+                self.system.verify_dns(settings, info)
+            self.layout.path('20/cgroup').write_bytes(b'unit')
+            self.system.verify_dns(settings, info)
+            for key, value in [('listen','127.0.0.1:1053'), ('fake-ip-range','7.0.0.0/8'), ('enable',False)]:
+                target.write_text(yaml.safe_dump({'dns': {**dns, key: value}}))
+                with self.assertRaisesRegex(ManagementError, 'DNS_NOT_READY'):
+                    self.system.verify_dns(settings, info)
+
+    def test_verify_current_rejects_wrong_or_missing_scope(self):
+        from unittest.mock import patch
+        settings = load_settings(self.layout)
+        self.system.status = lambda: {'paopaogw': {'active': True}}
+        self.system.verify_loaded = lambda _: None
+        info = {}
+        self.system.client = lambda: SimpleNamespace(request=lambda _: info)
+        with patch.object(self.system, 'verify_dns'):
+            for mode, scope in [('legacy','full'), ('standalone','full'), ('fakeip','fakeip:7.0.0.0/8')]:
+                settings['service']['PPGW_ACCESS_MODE'] = mode
+                for wrong in (None, 'fakeip:198.18.0.0/15', 'full' if mode=='fakeip' else 'fakeip:7.0.0.0/8'):
+                    info['nft'] = {'scope': wrong}
+                    with self.assertRaisesRegex(ManagementError, 'NFT_SCOPE_MISMATCH'):
+                        self.system.verify_current(settings)
+                self.system.verify_scope(settings, {'nft': {'scope': scope}})
+
     def test_dns_pool_geometry_and_runtime_are_required(self):
         from manage_model import validate
         self.assertEqual(validate('ini', 'fake_cidr', '198.18.0.0/27'), '198.18.0.0/27')
@@ -225,6 +306,9 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(occupied=occupied), patch('manage_runtime.socket.socket', Listener):
                 with self.assertRaisesRegex(ManagementError, 'LISTENER_UNAVAILABLE'):
                     self.system.preflight_listeners(settings)
+                settings['service']['PPGW_ACCESS_MODE'] = 'standalone'
+                self.system.preflight_listeners(settings)
+                settings['service']['PPGW_ACCESS_MODE'] = 'legacy'
 
     def test_missing_fib_table_is_empty_but_route_query_errors_are_not_ignored(self):
         from unittest.mock import patch

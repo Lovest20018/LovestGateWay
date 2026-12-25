@@ -12,9 +12,9 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
   cpu:{model:'Fixture CPU 4-core',cores:4,freq_min:800,freq_max:4200,usage:12.5,per_core:[10,15,20,5],freq:2400,freq_per_core:[2200,2400,2600,2400],temp:51.5,temp_sensor:'Fixture sensor',sniffbox:2.5,clash:3.5,cloudflared:1},
   interfaces:[{name:'ens18',ipv4:['192.0.2.10/24'],ipv6:['2001:db8::10/64'],gateway:'192.0.2.1',mac:'00:11:22:33:44:55',model:'Fixture NIC',speed:1000,duplex:'full',link:true},
     {name:'docker0',ipv4:[],ipv6:[],mac:'00:00:00:00:00:00',link:true},{name:'veth-test',gateway:'192.0.2.1',ipv4:[],ipv6:[],link:true},{name:'<img src=x onerror="window.untrustedRan=true">',ipv4:[],ipv6:[],link:false}],
-  dns:{trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
+  nft:{scope:'fakeip:7.0.0.0/8'},dns:{owner:'sniffbox',trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
   features:{net_rec:true,dns_burn:false,openport:false,openport_port:1080,udp_enable:true,max_rec:9000,net_cleanday:7},
-  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'198.18.0.0/15',mapped:82,listen:'0.0.0.0:5353'},
+  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'7.0.0.0/8',mapped:82,listen:'0.0.0.0:5353'},
   connections:{tcp:12,udp:3,active:15,clients:4,fakeip:10,realip:5},traffic:{downloadTotal:1024**3,uploadTotal:1024**2},
   pool:{idle:8,min:10,max:20,cold_acquires:3,discarded_dead:1,warmed:15,acquires:100}};
 (async()=>{
@@ -23,6 +23,7 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     const context=await browser.newContext({viewport:{width:1440,height:1100},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(()=>{localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]}));localStorage.setItem('debug','1');});
+    let access='fakeip';
     let expectedSecret='fixture-token',dynamic=0,status=200,boot='fixture-boot-1',reset=false,hold=false,releaseHeld;
     async function capture(name){const viewport=page.viewportSize(),height=await page.evaluate(()=>document.documentElement.scrollHeight);await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,height)});await page.evaluate(async()=>{scrollTo(0,0);await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.screenshot({path:path.join(evidence,name),fullPage:true,animations:'disabled'});await page.setViewportSize(viewport);}
     const sessions=sessionFixture({proof:()=>expectedSecret});
@@ -42,7 +43,7 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
         }
         if(target==='/sniffbox/info')return reply({...fixture,integration:{data:{boot_id:boot}}});
         if(target==='/sniffbox/geo')return reply({version:'2026-11-05.fixture'});
-        if(target==='/sniffbox/settings/status')return reply({});
+        if(target==='/sniffbox/settings/status')return reply({access_mode:access});
         if(target==='/sniffbox/proxies')return reply({proxies:{GLOBAL:{name:'GLOBAL',type:'Selector',now:'Fixture Node',all:['Fixture Node','DIRECT'],history:[]},'Fixture Node':{name:'Fixture Node',type:'Shadowsocks',history:[]},DIRECT:{name:'DIRECT',type:'Direct',history:[]}}});
         return reply({});
       }
@@ -58,7 +59,10 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     assert.equal(await overview.locator('[data-field=mode]').textContent(),'订阅');await page.evaluate(()=>window.documentIdentity='overview-source');
     await overview.locator('.overview-setup summary').click();
     assert.equal(await overview.locator('[data-field=setup-forward]').textContent(),'192.0.2.10:5353');
-    assert.match(await overview.locator('[data-field=setup-route]').textContent(),/198\.18\.0\.0\/15.*192\.0\.2\.10/);
+    assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'sniffbox');
+    assert.equal(await overview.locator('[data-standalone-guide]').isVisible(),false);
+    assert.equal(await overview.locator('[data-fakeip-guide]').isVisible(),true);
+    assert.equal(await overview.locator('[data-field=setup-route]').textContent(),'目标 7.0.0.0/8 → 下一跳 192.0.2.10');
     await overview.locator('.overview-setup summary').click();
     assert.equal(requests.filter(row=>row.target.includes('bundle.')).length,0,'overview must not mount the compatibility runtime');
     assert.equal(await page.locator('#runtime-panel').count(),0);
@@ -130,7 +134,24 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=observe]').click();
     await page.locator('#overview-page').waitFor({state:'detached'});hold=false;releaseHeld();await page.waitForTimeout(100);assert.equal(await page.locator('#overview-page').count(),0);assert.deepEqual(errors,[]);
     delete fixture.cpu.cloudflared;delete fixture.memory.cloudflared_rss;expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?without-cloudflared#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
-    const report={syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
+    for(access of ['standalone','legacy']){
+      fixture.dns.owner=access==='standalone'?'mihomo':'sniffbox';
+      fixture.nft.scope='full';
+      sessions.reset();await page.goto(origin+'/ui/?'+access+'#/overview');
+      const summary=overview.locator('.overview-setup summary');
+      await summary.filter({hasText:access==='legacy'?'尚未选择接入方式':'独立网关'}).waitFor();
+      assert.equal(await overview.locator('.overview-setup').getAttribute('open'),null);
+      await summary.click();
+      assert.equal(await overview.locator('[data-fakeip-guide]').isVisible(),false);
+      assert.equal(await overview.locator('[data-standalone-guide]').isVisible(),access==='standalone');
+      if(access==='standalone'){
+        assert.equal(await overview.locator('[data-standalone-guide] li').count(),3);
+        assert.match(await overview.locator('[data-standalone-guide]').innerText(),/默认网关与 DNS 均指向/);
+        assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'Mihomo');
+      }
+    }
+    assert.deepEqual(errors,[]);
+    const report={accessModes:true,syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'overview-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));await context.close();
   }finally{await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

@@ -40,6 +40,7 @@ export function mountGateway(root, options) {
   const unknownReview = el('section', {class:'card glass unknown-task-review', hidden:true, 'data-unknown-settings-job':'', 'aria-label':'任务结果核对'});
   $('notice').after(unknownReview);
   const editorSettings = {
+    accessMode: () => model?.settings?.service?.PPGW_ACCESS_MODE,
     setEditorBusy: busy => { if(editorBusy!==busy){editorBusy=busy;if(!updatingDirty)updateDirty();} },
     notifyDraftChange: () => { if(!updatingDirty)updateDirty(); },
     syncEditor: data => {
@@ -213,6 +214,11 @@ export function mountGateway(root, options) {
     });
     describeInput();
     wrap.append(title, input, help, ...(detail ? [detail] : []));
+    if (key === 'fake_cidr') {
+      const hint = el('small', {role:'status', text:'该网段可保存，部分网站可能触发 Chrome LNA 本地网络访问弹窗。'});
+      const update = () => { hint.hidden = input.value.trim() !== '198.18.0.0/15'; };
+      input.addEventListener('input', update); update(); wrap.append(hint);
+    }
     if (key === 'admin_cidr') {
       const warning = el('small', {class: 'setting-warning', 'data-admin-acl-warning': '', text: '当前允许所有可到达网关的来源访问管理页面。建议填写可信网段，并保留当前设备的访问范围。'});
       const update = () => { warning.hidden = Boolean(input.value.trim()); };
@@ -342,9 +348,9 @@ export function mountGateway(root, options) {
     const choices=el('div',{class:'gateway-access-options',role:'radiogroup','aria-label':'网关接入方式'});
     const note=el('p',{class:'subtext',role:'status'});
     const update=value=>{
-      note.textContent=(value==='legacy'?'尚未初始化，继续沿用原有透明接管范围。':
-        value==='standalone'?'让测试终端使用网关作为下一跳，保留可用的常规 DNS。也可仅启用带认证的 HTTP / SOCKS5 供应用使用。':
-        '主路由仅将 FakeIP 网段送到网关。请将 MATCH 指向代理组，检查 DIRECT、组成员和失败直连，避免代理流量再次直连。')+
+      note.textContent=(value==='legacy'?'当前沿用旧版行为（未初始化）。':
+        value==='standalone'?'订阅或 YAML 出站由 Mihomo 接管 DNS。启用后将测试终端的默认网关和 DNS 都指向本机。也可仅启用带认证的 HTTP / SOCKS5 供应用使用。':
+        'sniffbox 接管 FakeIP DNS，主路由仅将 FakeIP 网段送到网关。请将 MATCH 指向代理组，检查 DIRECT、组成员和失败直连，避免代理流量再次直连。')+
         (!['suburl','yaml'].includes(valueOf('ini','mode'))?' 当前出站未使用 Mihomo，请先安装核心并配置订阅或 YAML，才能使用策略分流。':'');
     };
     for(const [value,description] of [

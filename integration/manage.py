@@ -12,7 +12,7 @@ from manage_model import SCHEMA, SECRET_KEYS, load_settings, public_settings, se
 from manage_runtime import System
 from manage_config import ConfigManager, JOURNAL
 from manage_backup import BackupStore
-from manage_deploy import Deployer
+from manage_deploy import Deployer, choose_access_mode
 from manage_common import ChineseParser, error_text, choose_startup, STARTUP_LABELS
 from manage_assets import import_asset
 
@@ -171,13 +171,14 @@ def menu(layout, system):
             elif choice == '7':
                 archive = input('本地 tar.gz: ').strip(); sha = input('可信 SHA256: ').strip()
                 fresh = not any(layout.path('etc/paopaogw/' + name).exists() for name in ('instance-id', 'files/ppgw.ini'))
+                access = choose_access_mode() if fresh else None
                 interface = input('首次安装服务网卡: ').strip() if fresh else None
                 web = (input('Web 监听 [0.0.0.0:80]: ').strip() or '0.0.0.0:80') if fresh else None
                 dns = (input('DNS 监听 [0.0.0.0:53]: ').strip() or '0.0.0.0:53') if fresh else None
                 startup = choose_startup(fresh)
                 print('服务计划: ' + STARTUP_LABELS[startup])
                 if input('输入 yes 确认安装/升级: ').strip().lower() in {'yes', '是'}:
-                    emit(Deployer(layout, system).deploy(archive, sha, interface, startup, web, dns))
+                    emit(Deployer(layout, system).deploy(archive, sha, interface, startup, web, dns, access_mode=access))
             elif choice == '8':
                 emit(manager.journal())
                 if input('输入 yes 确认回退中断事务: ') == 'yes': emit(manager.recover())
@@ -219,6 +220,7 @@ def main(argv=None):
     p.add_argument('--archive', required=True, help='本地发布包 tar.gz 路径'); p.add_argument('--sha256', required=True, help='可信外部 SHA256 摘要')
     p.add_argument('--interface', help='全新安装的服务网卡；升级不填写')
     p.add_argument('--web-listen', help='全新安装 Web 监听，例如 0.0.0.0:80')
+    p.add_argument('--access-mode', choices=('standalone', 'fakeip'), help='全新安装默认独立网关，升级保留接入方式')
     p.add_argument('--dns-listen', help='全新安装 DNS 监听，例如 192.0.2.10:53')
     p.add_argument('--startup', choices=('auto', 'manual', 'disabled', 'preserve'), help='auto 开机自启；manual 仅本次启动；disabled 只安装；preserve 升级保留原状态')
     p.add_argument('--yes', action='store_true', help='确认执行安装或升级')
@@ -244,7 +246,7 @@ def main(argv=None):
             else: result = create_backup(layout, system)
         elif args.command == 'restore': confirm(args); result = restore_backup(layout, system, args.id)
         elif args.command == 'recover': confirm(args); result = manager.recover()
-        elif args.command == 'deploy': confirm(args); result = Deployer(layout, system).deploy(args.archive, args.sha256, args.interface, args.startup, args.web_listen, args.dns_listen)
+        elif args.command == 'deploy': confirm(args); result = Deployer(layout, system).deploy(args.archive, args.sha256, args.interface, args.startup, args.web_listen, args.dns_listen, access_mode=args.access_mode)
         elif args.command == 'assets': confirm(args); result = import_asset(layout, args.file, args.type, args.name, args.overwrite)
         emit(result); return 0
     except ManagementError as error:

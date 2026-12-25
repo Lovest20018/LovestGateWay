@@ -141,7 +141,7 @@ def main(argv=None):
     parser.add_argument('--interface', help='全新安装的服务网卡，例如 ens18；升级沿用原配置')
     parser.add_argument('--web-listen', help='全新安装 Web 监听，默认 0.0.0.0:80')
     parser.add_argument('--dns-listen', help='全新安装 DNS 监听，默认 0.0.0.0:53；可指定网关 LAN 地址')
-    parser.add_argument('--access-mode', choices=('standalone', 'fakeip'), help='独立网关或 LovestDNS 协作，未指定时可在 Web 初始化')
+    parser.add_argument('--access-mode', choices=('standalone', 'fakeip'), help='独立网关或 LovestDNS 协作，全新安装默认独立网关')
     parser.add_argument('--startup', choices=('auto', 'manual', 'disabled', 'preserve'),
                         help='auto 开机自启并立即启动；manual 仅本次启动；disabled 只安装；preserve 升级保留原状态')
     parser.add_argument('--install-deps', action='store_true', default=None, help='确认使用 apt 安装系统依赖')
@@ -153,7 +153,7 @@ def main(argv=None):
     except (OSError, ValueError, TypeError): parser.exit(1, '安装包清单或摘要校验失败；未执行安装程序。\n')
     sys.path.insert(0, str(package / 'lib'))
     from manage_common import Layout, ManagementError
-    from manage_deploy import Deployer
+    from manage_deploy import Deployer, choose_access_mode
     from manage_model import load_settings, validate
     from manage_common import error_text, choose_startup, STARTUP_LABELS
     try:
@@ -171,13 +171,8 @@ def main(argv=None):
             raise ManagementError('FRESH_OPTIONS_ON_UPGRADE')
         initial_password = None
         if fresh:
-            if interactive and args.access_mode is None:
-                print('接入方式可在系统设置中切换。两种方式都可使用 Mihomo 策略组。')
-                while True:
-                    choice = input('1 独立网关（不依赖 LovestDNS）  2 LovestDNS 协作（仅 FakeIP）  回车稍后设置: ').strip()
-                    if choice in ('', '1', '2'):
-                        args.access_mode = {'1': 'standalone', '2': 'fakeip'}.get(choice)
-                        break
+            if args.access_mode is None:
+                args.access_mode = choose_access_mode() if interactive else 'standalone'
             if not args.interface and interactive: args.interface = choose_interface()
             if not args.interface: raise ManagementError('FIRST_INSTALL_INTERFACE_REQUIRED')
             validate('service', 'PPGW_INTERFACE', args.interface)

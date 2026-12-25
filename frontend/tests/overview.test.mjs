@@ -12,7 +12,7 @@ test('LovestDNS guide separates wildcard listener, trusted upstream and route ne
   assert.equal(dnsHandoff(data,'192.168.8.99').endpoint,'');
   assert.equal(dnsHandoff({},'').endpoint,'');
   data.fakeip={listen:'0.0.0.0:53',cidr:'7.0.0.0/8'};
-  assert.match(dnsHandoff(data,'192.168.8.99').route,/公网分配/);
+  assert.equal(dnsHandoff(data,'192.168.8.99').route,'目标 7.0.0.0/8 → 下一跳 192.168.8.99');
 });
 import assert from 'node:assert/strict';
 import {formatBytes,trafficSample,poolWindow,modeLabel,classifyOverviewAlerts,isRoutableIpv4,selectProxyHost} from '../src/overview.js';

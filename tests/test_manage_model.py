@@ -18,6 +18,16 @@ class ModelTests(unittest.TestCase):
         self.ini.parent.mkdir(parents=True)
         self.ini.write_bytes(b'#paopao-gateway\r\n# retained comment\r\nmode="free"\r\nclash_web_password="old-password-long-enough"\r\ncustom_extra="kept"\r\n')
 
+    def test_fake_pool_cannot_overlap_localnetwork(self):
+        from manage_model import validate
+        for pool in ('0.0.0.0/8', '10.2.0.0/16', '127.0.0.0/8', '169.254.0.0/16',
+                     '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4',
+                     '192.0.0.0/8', '0.0.0.0/0'):
+            with self.subTest(pool=pool), self.assertRaisesRegex(ManagementError, 'ini.fake_cidr'):
+                validate('ini', 'fake_cidr', pool)
+        for pool in ('7.0.0.0/8', '198.18.0.0/15'):
+            self.assertEqual(validate('ini', 'fake_cidr', pool), pool)
+
     def test_roundtrip_preserves_comments_unknown_fields_and_secret_quotes(self):
         updates, changes = render_updates(self.layout, {'ini': {'dns_port': 5353, 'clash_web_password': "new'p#ass$word-long"}})
         raw = updates['etc/paopaogw/files/ppgw.ini']

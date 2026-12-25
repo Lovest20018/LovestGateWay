@@ -34,6 +34,22 @@ class CliTests(unittest.TestCase):
     def test_headless_menu_does_not_hang_and_no_secret_args(self):
         self.assertNotEqual(self.run_cli().returncode, 0)
         self.assertNotEqual(self.run_cli('config', 'apply', '--password', 'secret').returncode, 0)
+    def test_menu_seven_asks_only_on_install(self):
+        import io
+        from contextlib import redirect_stdout
+        from manage import menu
+        from manage_runtime import System
+        for selection, expected in [(None, None), ('', 'standalone'), ('2', 'fakeip')]:
+            layout = self.layout if selection is None else Layout(self.layout.root / 'fresh')
+            answers = ['7', 'release.tar.gz', 'sha']
+            if selection is not None:
+                answers.extend([selection, 'ens18', '', ''])
+            answers.extend(['', 'yes', '0'])
+            with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=answers), \
+                    patch('manage.Deployer.deploy', return_value={}) as deploy, redirect_stdout(io.StringIO()):
+                self.assertEqual(menu(layout, System(layout)), 0)
+                self.assertEqual(deploy.call_args.kwargs['access_mode'], expected)
+
     def test_alternate_loopback_listener(self):
         env = self.layout.path('etc/paopaogw/service.env'); env.write_text('PPGW_WEB_LISTEN="0.0.0.0:8080"\n')
         self.assertEqual(core_base_url(env), 'http://127.0.0.1:8080')

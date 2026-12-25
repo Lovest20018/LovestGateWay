@@ -22,11 +22,11 @@ dns:
   enable: true
   use-hosts: false
   use-system-hosts: false
-  listen: 
+  listen: ''
   ipv6: false
   enhanced-mode: normal
   nameserver:
-    - {dns_ip}:{dns_port}#eth0
+    - "{dns_ip}:{dns_port}#eth0"
 
 #mihomo exclude
 tls:

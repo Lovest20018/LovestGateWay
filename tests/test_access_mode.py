@@ -32,6 +32,14 @@ class AccessModeTests(unittest.TestCase):
             self.assertIn('ip protocol tcp tproxy', rules.stdout)
             self.assertIn('ip protocol udp tproxy', rules.stdout)
 
+    def test_udp_disabled_keeps_local_dns_reachable(self):
+        script = render('standalone', udp='no')
+        self.assertEqual(script.returncode, 0, script.stderr)
+        chain = script.stdout.split('chain ppgw_tproxy {')[1]
+        self.assertLess(chain.index('fib daddr type local return'), chain.index('ip protocol udp drop'))
+        controller = (Path(__file__).resolve().parents[1] / 'FILES/usr/bin/ppg.sh').read_text()
+        self.assertIn('[ "$old_fake_cidr" != "$fake_cidr" ]', controller.split('nft_changed=0')[1].split('nft_changed=1')[0])
+
     def test_only_pool_reaches_tproxy_and_udp_filter(self):
         for udp in ('yes', 'no'):
             rules = render('fakeip', udp=udp)

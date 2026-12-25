@@ -15,6 +15,7 @@ BASE = Path('/usr/local/lib/paopaogw')
 
 def main():
     from manage_model import validate
+    validate('service', 'PPGW_ACCESS_MODE', os.environ.get('PPGW_ACCESS_MODE', 'legacy'))
     # Reject a malformed listener before a wildcard fallback can claim host DNS.
     validate('service', 'PPGW_DNS_LISTEN', os.environ.get('PPGW_DNS_LISTEN', '0.0.0.0:53'))
     interface = os.environ.get('PPGW_INTERFACE', '')
@@ -29,6 +30,7 @@ def main():
         sys.exit('Invalid ppgw.ini.')
     # Never execute source configuration in a shell. Rust emits shell-quoted values.
     values = dict(item.split('=', 1) for item in shlex.split(result.stdout) if '=' in item)
+    validate('ini', 'fake_cidr', values.get('fake_cidr') or '7.0.0.0/8', stored=True)
     if values.get('mode') == 'ovpn':
         tun = Path('/dev/net/tun')
         if not shutil.which('openvpn') or not tun.exists() or not stat.S_ISCHR(tun.stat().st_mode):

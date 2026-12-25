@@ -73,22 +73,20 @@ function ancestors(key){
   return result;
 }
 
-export function inspectRouting(doc,catalog){
+export function inspectRouting(doc,catalog,accessMode){
   const analysis=analyzeRules(doc);
   const providers=new Map(ruleProviderEntries(doc).map(({row})=>[String(row.name||'').trim(),urls.get(row.url)]));
   const local=new Set();
   for(const type of ['GEOSITE','GEOIP'])for(const tag of catalog[type]||[])local.add(type.toLowerCase()+':'+tag.toLowerCase());
   const seen=new Map(), serviceTargets=new Map();
   analysis.labels=new Map();
+  const groups=new Set((doc['node-groups']||[]).map(group=>group.name));
+  let domesticDirect=false;
   for(const entry of analysis.entries){
     const {kind,payload,target,invalid}=entry.parsed;
     if(invalid)continue;
     const ref=kind==='RULE-SET'?providers.get(payload):null;
     const direct=kind==='GEOSITE'||kind==='GEOIP';
-    if(!ref&&!direct)continue;
-    const key=ref?.key||kind.toLowerCase()+':'+payload.toLowerCase();
-    const svc=byKey.get(key);
-    if(svc)analysis.labels.set(entry.id,svc.name);
     const warn=(code,message)=>{
       const issues=analysis.issuesById.get(entry.id)||[];
       if(!issues.length)analysis.summary.totalIssues++;
@@ -96,6 +94,20 @@ export function inspectRouting(doc,catalog){
       analysis.issuesById.set(entry.id,issues);
       analysis.summary[code]=(analysis.summary[code]||0)+1;
     };
+    if(accessMode==='fakeip'&&target==='DIRECT'){
+      warn('accessMode','协作模式直连流量已由 LovestDNS 分流，请确认是否误配直连');
+    }
+    if(target==='DIRECT'&&((direct&&/^cn$/i.test(payload))||
+        (kind==='RULE-SET'&&(/^(?:geosite:|geoip:)cn$/i.test(ref?.key)||/^(?:cn|china|geosite-cn|geoip-cn)$/i.test(payload))))){
+      domesticDirect=true;
+    }
+    if(accessMode==='standalone'&&kind==='MATCH'&&!domesticDirect&&(groups.has(target)||target==='GLOBAL')){
+      warn('accessMode','独立模式建议添加国内直连规则，避免国内流量绕行代理');
+    }
+    if(!ref&&!direct)continue;
+    const key=ref?.key||kind.toLowerCase()+':'+payload.toLowerCase();
+    const svc=byKey.get(key);
+    if(svc)analysis.labels.set(entry.id,svc.name);
     if(direct&&!local.has(key)&&!payload.startsWith('!')){
       if(!catalog[kind]?.length)warn('unverified','本机未提供 '+kind+' 标签库，无法核验');
       else if(payload.includes('@'))warn('unverified','本机未核实属性条件 '+payload);

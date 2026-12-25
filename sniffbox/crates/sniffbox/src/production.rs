@@ -25,6 +25,11 @@ fn build(p: &PpgwIni) -> Config {
 }
 
 fn build_for_environment(p: &PpgwIni, debian: bool) -> Config {
+    let access = std::env::var("PPGW_ACCESS_MODE").ok();
+    build_for_access(p, debian, access.as_deref())
+}
+
+fn build_for_access(p: &PpgwIni, debian: bool, access: Option<&str>) -> Config {
     let workers = auto_workers();
     let (pool_min, pool_max) = auto_pool();
 
@@ -75,7 +80,8 @@ fn build_for_environment(p: &PpgwIni, debian: bool) -> Config {
         traffic_window_min: p.num("traffic_window_min").unwrap_or(60),
     });
 
-    let dns = Some(DnsCfg {
+    // Mihomo owns both DNS sockets and reverse mappings in standalone mode.
+    let dns = (!(debian && access == Some("standalone"))).then(|| DnsCfg {
         enabled: true,
         listen: dns_listener(debian, std::env::var("PPGW_DNS_LISTEN").ok().as_deref()),
         fake_cidr: p
@@ -524,6 +530,20 @@ mod tests {
         assert_eq!(s.max_rec, 12000);
         assert_eq!(s.net_cleanday, 15);
         assert_eq!(cfg.dns.unwrap().fake_cidr, "28.0.0.0/8".parse().unwrap());
+    }
+
+    #[test]
+    fn only_debian_standalone_releases_dns_and_the_fakeip_pool() {
+        let ini = ppgw("mode=yaml");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        let cfg = build_for_access(&ini, true, Some("standalone"));
+        assert!(cfg.dns.is_none());
+        assert!(crate::runtime::SharedState::new(&cfg).fakeip.is_none());
+        for access in [None, Some("legacy"), Some("fakeip")] {
+            assert!(build_for_access(&ini, true, access).dns.unwrap().enabled);
+        }
+        assert!(build_for_access(&ini, false, Some("standalone")).dns.is_some());
     }
 
     #[test]

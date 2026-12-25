@@ -70,7 +70,7 @@ class NativeReloadTests(unittest.TestCase):
                 (self.tmp / 'sniffbox_running.ini').write_bytes(self.ini.read_bytes())
                 self.loaded_at += 1
             return {'mode': 'suburl', 'clash_version': 'fixture', 'ppsub': True,
-                    'fakeip': {'cidr': '7.0.0.0/8', 'mapped': 0},
+                    'nft': {'scope': 'full'}, 'fakeip': {'cidr': '7.0.0.0/8', 'mapped': 0},
                     'integration': {'config_revision': 'c'*64, 'boot_id': self.boot, 'loaded_at': self.loaded_at}}
         system.client = lambda: SimpleNamespace(request=request)
         system.command = command

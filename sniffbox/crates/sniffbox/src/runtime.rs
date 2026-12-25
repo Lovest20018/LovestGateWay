@@ -828,6 +828,13 @@ impl WebInfo {
         let route = self.shared.route.load();
 
         let nft = crate::nft::read_facts();
+        let owner = if self.shared.fakeip.is_some() {
+            "sniffbox"
+        } else if self.stat.mode.via_clash() && clash_version.is_some() {
+            "mihomo"
+        } else {
+            "disabled"
+        };
 
         serde_json::json!({
             "version": crate::SNIFFBOX_VERSION,
@@ -844,7 +851,13 @@ impl WebInfo {
                 "freq_max": freq_max,
             },
             "interfaces": ifaces,
+            "nft": { "scope": nft.scope },
             "dns": {
+                "owner": owner,
+                "listen": if owner == "mihomo" {
+                    Some(std::env::var("PPGW_DNS_LISTEN").unwrap_or_else(|_| "0.0.0.0:53".into()))
+                } else { self.stat.dns_listen.map(|addr| addr.to_string()) },
+                "fake_cidr": if owner == "mihomo" { env_or_ini("fake_cidr") } else { fakeip_cidr.clone() },
                 "trusted": trusted,
                 "ex_dns": ex_dns,
                 "system": sysinfo::resolv_nameservers(),

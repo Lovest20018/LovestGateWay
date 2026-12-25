@@ -1083,6 +1083,10 @@ reload_gw() {
         fi
         if [ -f /tmp/paopao_custom.yaml ]; then
             sed -i "s/{clashmode}/$clashmode/g" /tmp/clash_base.yaml
+            # Refreshes and retries also merge against this rendered base.
+            if [ "${PPGW_DEBIAN:-0}" = "1" ] && [ "${PPGW_ACCESS_MODE:-legacy}" = "standalone" ]; then
+                /usr/bin/python3 /usr/local/lib/paopaogw/clash_policy.py --dns-base /tmp/clash_base.yaml "$fake_cidr" || return 1
+            fi
             ppgw -input /tmp/paopao_custom.yaml -input /tmp/clash_base.yaml -output /tmp/clash.yaml
         fi
 
@@ -1312,7 +1316,7 @@ while true; do
                 hot_reload_box
             fi
             nft_changed=0
-            if [ "$old_dns_ip" != "$dns_ip" ] || [ "$old_dns_port" != "$dns_port" ] || [ "$old_udp_enable" != "$udp_enable" ] || [ "$old_openport" != "$openport" ] || [ "$old_box" != "$box" ]; then
+            if [ "$old_fake_cidr" != "$fake_cidr" ] || [ "$old_dns_ip" != "$dns_ip" ] || [ "$old_dns_port" != "$dns_port" ] || [ "$old_udp_enable" != "$udp_enable" ] || [ "$old_openport" != "$openport" ] || [ "$old_box" != "$box" ]; then
                 nft_changed=1
             fi
             if [ "$old_cloudflared_token" != "$cloudflared_token" ]; then
