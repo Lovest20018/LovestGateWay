@@ -3,7 +3,7 @@
 set -eu
 case "${1:-}" in
   -h|--help)
-    printf '%s\n' 'LovestGateWay 在线安装 / 升级（Debian 12+ amd64）' \
+    printf '%s\n' 'LovestGateWay 在线安装 / 升级（Linux amd64 · systemd + nftables）' \
       '交互：sudo sh install.sh' \
       '无人值守首次安装：sudo sh install.sh --interface ens18 --install-deps --yes' \
       '无人值守升级：sudo sh install.sh --yes' \
@@ -11,15 +11,63 @@ case "${1:-}" in
     exit 0;;
 esac
 [ "$(id -u)" = 0 ] || { echo '请使用 sudo 或 root 执行安装。' >&2; exit 1; }
-[ "$(uname -m)" = x86_64 ] || { echo '目前仅提供 amd64 安装包。' >&2; exit 1; }
-[ -r /etc/os-release ] || { echo '需要 Debian 12 或更新版本。' >&2; exit 1; }
-. /etc/os-release
-[ "${ID:-}" = debian ] && [ "${VERSION_ID%%.*}" -ge 12 ] || { echo '需要 Debian 12 或更新版本。' >&2; exit 1; }
-if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then
-  echo '正在安装下载所需的 Python、curl 和 CA 证书…'
-  apt-get update
-  apt-get install -y python3 curl ca-certificates
+[ "$(uname -s)" = Linux ] || { echo '需要 Linux 系统。[LINUX_REQUIRED]' >&2; exit 1; }
+case "$(uname -m)" in
+  amd64|x86_64) ;;
+  *) echo '需要 amd64（x86_64）架构。[UNSUPPORTED_ARCHITECTURE]' >&2; exit 1;;
+esac
+if [ ! -d /run/systemd/system ] || ! command -v systemctl >/dev/null 2>&1; then
+  echo '需要运行中的 systemd，请检查 /run/systemd/system 目录和 systemctl 命令。[SYSTEMD_REQUIRED]' >&2
+  exit 1
 fi
+
+# Install only download prerequisites unless runtime packages were explicitly requested.
+install_packages() {
+  if command -v apt-get >/dev/null 2>&1; then
+    set -- python3 curl ca-certificates
+    if [ "$runtime" = yes ]; then set -- "$@" python3-yaml nftables iproute2 procps util-linux openvpn openssl; fi
+    apt-get update
+    apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+    manager=$(command -v dnf || command -v yum)
+    set -- python3 curl ca-certificates
+    if [ "$runtime" = yes ]; then set -- "$@" python3-pyyaml nftables iproute procps-ng util-linux openvpn openssl; fi
+    if ! "$manager" install -y "$@"; then
+      if [ "$runtime" = yes ] && ! command -v openvpn >/dev/null 2>&1; then
+        echo '未找到 openvpn。RHEL、Rocky 或 AlmaLinux 9 请检查是否已启用 EPEL，再安装 openvpn 并重试。' >&2
+      fi
+      exit 1
+    fi
+  elif command -v pacman >/dev/null 2>&1; then
+    set -- python curl ca-certificates
+    if [ "$runtime" = yes ]; then set -- "$@" python-yaml nftables iproute2 procps-ng util-linux openvpn openssl; fi
+    pacman -S --needed --noconfirm "$@"
+  else
+    echo '请手动安装下载依赖（python3、curl 和 CA 证书）后重试。' >&2
+    exit 1
+  fi
+}
+
+# Use Python's configured trust store, including distro-specific CA paths.
+download_ready() {
+  command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 &&
+    python3 -B -c 'import ssl,sys; sys.exit(not ssl.create_default_context().get_ca_certs())'
+}
+if ! download_ready; then
+  runtime=no
+  for arg in "$@"; do
+    case "$arg" in
+      --install-deps) runtime=yes;;
+      --root|--root=*|--recover) runtime=no; break;;
+    esac
+  done
+  echo '正在安装下载依赖…'
+  install_packages
+fi
+python3 -B -c 'import sys; sys.exit(sys.version_info < (3, 9))' || {
+  echo '请安装 Python 3.9 或更高版本（python3）。[PYTHON_REQUIRED]' >&2; exit 1;
+}
+download_ready || { echo '请检查 curl 和系统 CA 证书。' >&2; exit 1; }
 LOVEST_INSTALL_STAGE=$(mktemp -d /tmp/lovestgateway-install.XXXXXXXX)
 export LOVEST_INSTALL_STAGE
 trap 'rm -rf -- "$LOVEST_INSTALL_STAGE"' EXIT

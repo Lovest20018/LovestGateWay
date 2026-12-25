@@ -1,8 +1,9 @@
-"""Render the Debian entry rules without invoking nft or changing host routing."""
+"""Render Linux entry rules with a stub nft and leave the host routing intact."""
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 
@@ -11,17 +12,30 @@ def render(scope, ipv6=True, pool='198.18.1.20/16', udp='yes'):
     source = source.replace('if [ -f /tmp/ppgw.ini ]; then', 'if false; then')
     source = source.replace('if grep -q -r eth06 /etc/config/network 2>/dev/null; then',
                             'if true; then' if ipv6 else 'if false; then')
-    source = source.replace('if /usr/sbin/nft list table "$family" ppgw >/dev/null 2>&1; then', 'if false; then')
-    source = source.replace('/usr/sbin/nft -c -f "$rules" && /usr/sbin/nft -f "$rules"', 'cat "$rules"')
-    if '/usr/sbin/nft' in source:
-        raise AssertionError('unexpected nft command')
-    return subprocess.run(['sh'], input=source, text=True, capture_output=True,
-                          env=dict(os.environ, PPGW_DEBIAN='1', PPGW_INTERFACE='ens18',
-                                   PPGW_ACCESS_MODE=scope, fake_cidr=pool, udp_enable=udp))
+    if source.count('/usr/sbin/nft') != 1 or 'command -v nft' not in source or source.count('"$NFT_BIN"') != 3:
+        raise AssertionError('Refusing to run unexpected nft commands')
+    # Exercise the real PATH lookup and both invocations, without touching host rules.
+    with tempfile.TemporaryDirectory() as folder:
+        nft = Path(folder) / 'nft'
+        nft.write_text('#!/bin/sh\ncase "$1" in\n'
+                       'list) exit 1;;\n'
+                       '-c) test -s "$3" && touch "$3.checked";;\n'
+                       '-f) test -f "$2.checked" && rm "$2.checked" && cat "$2";;\n'
+                       '*) exit 2;;\nesac\n')
+        nft.chmod(0o755)
+        return subprocess.run(['sh'], input=source, text=True, capture_output=True,
+                              env=dict(os.environ, PATH=folder + os.pathsep + os.environ['PATH'], TMPDIR=folder,
+                                       PPGW_DEBIAN='1', PPGW_INTERFACE='ens18',
+                                       PPGW_ACCESS_MODE=scope, fake_cidr=pool, udp_enable=udp))
 
 
 @unittest.skipUnless(shutil.which('sh') and os.name == 'posix', 'requires POSIX shell')
 class AccessModeTests(unittest.TestCase):
+    def test_nft_from_path_checks_then_loads_rules(self):
+        result = render('fakeip')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('table ip ppgw', result.stdout)
+
     def test_standalone_preserves_full_ingress(self):
         for mode in ('legacy', 'standalone'):
             rules = render(mode)

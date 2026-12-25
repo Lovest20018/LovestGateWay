@@ -189,11 +189,12 @@ else
     IP6_TABLE=""
 fi
 
+NFT_BIN=$(command -v nft 2>/dev/null || echo /usr/sbin/nft)
 reset="flush ruleset"
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
     reset=""
     for family in ip ip6; do
-        if /usr/sbin/nft list table "$family" ppgw >/dev/null 2>&1; then
+        if "$NFT_BIN" list table "$family" ppgw >/dev/null 2>&1; then
             reset="$reset
 delete table $family ppgw"
         fi
@@ -265,4 +266,4 @@ if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
     sed '/        chain fakeping {/,/        }/d; /        chain hijackdns {/,/        }/d' "$rules" >"$rules.filtered"
     mv "$rules.filtered" "$rules"
 fi
-/usr/sbin/nft -c -f "$rules" && /usr/sbin/nft -f "$rules"
+"$NFT_BIN" -c -f "$rules" && "$NFT_BIN" -f "$rules"

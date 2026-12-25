@@ -1,6 +1,6 @@
 # 安装与升级
 
-支持 Debian 12/13、amd64、systemd。需要管理员权限及可用的 GitHub 网络连接。安装不会替你修改宿主 IP、默认路由或主路由设置。
+适用于采用 systemd 和 nftables 的 Linux amd64（x86_64）。优先支持 Debian 12/13 和 Ubuntu 22.04/24.04，也支持 Rocky Linux 9、AlmaLinux 9、Fedora、Arch Linux 等。正式安装需要管理员权限，在线安装需要访问 GitHub。安装不会替你修改宿主 IP、默认路由或主路由设置。
 
 > 先选择[接入方式](gateway-access.md)。独立网关无需 LovestDNS。协作模式让 LovestDNS 选择代理域名并让网关仅接管 FakeIP，Mihomo 仍按策略组分流。
 
@@ -10,10 +10,12 @@
 curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/install.sh | sudo sh
 ```
 
-脚本下载最新正式版，核对发布清单、SHA256、包内文件和架构，再打开中文安装向导。没有 curl 时先安装：
+脚本下载最新正式版，核对发布清单、SHA256、包内文件和架构，再打开中文安装向导。没有 curl 时先按发行版选择一条命令。
 
 ```sh
-sudo apt-get update && sudo apt-get install -y curl ca-certificates
+sudo apt-get update && sudo apt-get install -y curl ca-certificates  # Debian / Ubuntu / Mint
+sudo dnf install -y curl ca-certificates                           # RHEL 系 / Fedora，也可用 yum
+sudo pacman -S --needed curl ca-certificates                       # Arch / Manjaro
 ```
 
 安装向导中按回车选择「1 独立网关（默认）」，或输入 2 选择「LovestDNS 协作（仅 FakeIP）」。随后选择服务网卡、Web/DNS 监听和启动方式。管理密码可自行设置，留空则生成随机密码；安装结束会显示 Web 地址和密码存放位置。现有机器的 80/53 端口被占用时，在向导中改用空闲端口或专用 LAN 地址。
@@ -25,6 +27,15 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 ```
 
 无人值守安装和 `lovestgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式。管理菜单 7 也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
+
+## 发行版注意事项
+
+安装器检查运行能力。需要 Python ≥ 3.9、PyYAML、运行中的 systemd（`/run/systemd/system` 和 `systemctl`），以及 `nft`、`ip`、`python3`、`pgrep`、`pidof`、`nsenter`、`openvpn` 和 `openssl`。内核需支持 nftables 和透明代理。安装包沿用 `lovestgateway-<版本>-debian-amd64.tar.gz`，供各发行版共用。开发机自行编译的核心还需与目标系统的 glibc 兼容。
+
+- **Ubuntu** 常有 systemd-resolved 在 `127.0.0.53:53` 监听。用 `sudo ss -lntup 'sport = :53'` 检查 TCP 和 UDP。若仅回环地址被占用，首次安装可传 `--dns-listen 192.0.2.10:53`（替换成网关实际 LAN IP）。若已有服务监听所有地址，可改用 1053 并同步设置前置 DNS 转发或客户端。仅在安排好宿主解析后按需调整 `DNSStubListener`，并复核 `/etc/resolv.conf`。
+- **Ubuntu 的 ufw 和 RHEL 系、Fedora 的 firewalld** 可能限制入站和转发。按实际接口和可信网段检查 Web、DNS（TCP/UDP）及转发策略。重新加载防火墙后检查网关的 nft 规则，避免清空整套规则。
+- **RHEL、Rocky、AlmaLinux 9** 若软件源找不到 `openvpn`，先检查 EPEL 是否启用。启用 SELinux 的主机如遇启动、读写或绑定失败，结合 `journalctl -u lovestgw` 和 AVC 审计记录检查文件标签与策略。安装器不会关闭防火墙或 SELinux。
+- **Arch / Manjaro** 使用 `pacman -S --needed`，请先按发行版惯例维护好系统和软件仓库。其他包管理器可手工装齐依赖后运行安装器。
 
 ## 升级
 

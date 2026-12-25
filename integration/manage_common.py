@@ -1,4 +1,4 @@
-"""Small filesystem and locking primitives shared by all administrator entry points."""
+"""Host checks, filesystem and locking primitives shared by administrator entry points."""
 from contextlib import contextmanager
 import argparse
 import sys
@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
+import shutil
 import stat
 import tempfile
 import threading
@@ -19,6 +21,34 @@ MANAGEMENT_BODY_BYTES = 2 * PPSUB_MAX_BYTES + 64 * 1024
 
 class ManagementError(ValueError):
     """A public, credential-free error code."""
+
+
+REQUIRED_TOOLS = ('nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl')
+
+
+def check_platform(layout):
+    if sys.version_info < (3, 9): raise ManagementError('PYTHON_REQUIRED')
+    if not layout.live: return
+    if platform.system() != 'Linux': raise ManagementError('LINUX_REQUIRED')
+    if platform.machine().lower() not in {'amd64', 'x86_64'}:
+        raise ManagementError('UNSUPPORTED_ARCHITECTURE')
+    layout.require_root()
+    if not Path('/run/systemd/system').is_dir() or not shutil.which('systemctl'):
+        raise ManagementError('SYSTEMD_REQUIRED')
+
+
+def missing_dependencies():
+    missing = [tool for tool in REQUIRED_TOOLS if not shutil.which(tool)]
+    try:
+        from yaml import safe_load
+    except ImportError:
+        missing.append('PyYAML')
+    return missing
+
+
+def check_dependencies():
+    missing = missing_dependencies()
+    if missing: raise ManagementError('DEPENDENCY_REQUIRED:' + ','.join(missing))
 
 
 class Layout:
@@ -58,6 +88,13 @@ class Layout:
     def require_root(self):
         if self.live and (not hasattr(os, 'geteuid') or os.geteuid() != 0):
             raise ManagementError('ROOT_REQUIRED')
+
+
+def stream_sha256(stream):
+    checksum = hashlib.sha256()
+    while block := stream.read(1024 * 1024):
+        checksum.update(block)
+    return checksum.hexdigest()
 
 
 def digest(raw):
@@ -186,7 +223,7 @@ class ChineseParser(argparse.ArgumentParser):
 MESSAGES = {'ROOT_REQUIRED': '请使用 sudo 或 root 权限运行。',
  'FIRST_INSTALL_INTERFACE_REQUIRED': '全新安装必须指定服务网卡，可使用 --interface 或按交互提示选择。',
  'INTERFACE_REQUIRED': '请设置网关服务网卡。',
- 'INTERFACE_IPV4_REQUIRED': '所选服务网卡没有可用 IPv4 地址，请先在 Debian 中配置网络。',
+ 'INTERFACE_IPV4_REQUIRED': '所选服务网卡没有可用 IPv4 地址，请先在宿主系统中配置网络。',
  'DASHBOARD_PASSWORD_TOO_SHORT': '管理密码至少需要 8 个字符。',
  'EXPLICIT_PROXY_AUTH_REQUIRED': '启用显式代理前必须设置用户名和密码。',
  'MIHOMO_REQUIRED': '请先在 Web 的“维护与更新”中安装 Mihomo。',
@@ -203,7 +240,12 @@ MESSAGES = {'ROOT_REQUIRED': '请使用 sudo 或 root 权限运行。',
  'MIGRATION_ROLLBACK_FAILED': '尚未确认旧部署恢复，请保留暂存文件并在新版安装包目录执行 sudo sh install.sh --recover --yes。',
  'FRESH_STARTUP_REQUIRED': '全新安装不能沿用服务状态，请选择 auto、manual 或 disabled。',
  'FRESH_OPTIONS_ON_UPGRADE': '升级保留已有网卡和监听配置，请在 Web 设置中修改这些参数。',
- 'DEBIAN_REQUIRED': '安装仅支持 Debian 12 或更新版本。',
+ 'DEBIAN_REQUIRED': '请检查 Linux、amd64、systemd 和 nftables 运行环境。',
+ 'LINUX_REQUIRED': '正式安装需要 Linux 系统。',
+ 'UNSUPPORTED_ARCHITECTURE': '需要 amd64（x86_64）架构的 Linux 主机。',
+ 'SYSTEMD_REQUIRED': '需要运行中的 systemd，请检查 /run/systemd/system 目录和 systemctl 命令。',
+ 'PYTHON_REQUIRED': '请安装 Python 3.9 或更高版本并检查 python3 命令。',
+ 'OPENVPN_PACKAGE_FAILED': '安装依赖失败且未找到 openvpn。RHEL、Rocky 或 AlmaLinux 9 请检查是否已启用 EPEL，再安装 openvpn 并重试。',
  'DEPENDENCY_REQUIRED': '缺少运行依赖，请使用 --install-deps 或先手动安装依赖。',
  'LISTENER_UNAVAILABLE': '监听地址无法使用，请检查端口占用和本机地址，并修改 Web/DNS 监听。',
  'LISTENER_COLLISION': 'Web、DNS 或内部管理接口的监听地址存在冲突，请修改监听设置。',
@@ -269,12 +311,17 @@ def error_text(error):
         text = '配置或操作无效，请检查参数、资源和 status 输出。' if code.startswith(('INVALID_', 'UNSUPPORTED_', 'UNKNOWN_')) else '操作未完成，请检查 status，必要时执行 recover。'
     detail = str(error).partition(':')[2]
     if code == 'DEPENDENCY_REQUIRED' and detail:
-        known = {'nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl', 'python3-yaml'}
+        known = {*REQUIRED_TOOLS, 'PyYAML', 'python3-yaml'}
         names = [name for name in detail.split(',') if name in known]
         if names: text += ' 缺少: ' + '、'.join(names)
     if code == 'LISTENER_UNAVAILABLE' and detail:
         import re
         if re.fullmatch(r'[0-9a-fA-F:.\[\]]{3,80}', detail): text += ' 地址: ' + detail
+        service = getattr(error, 'dns_service', None)
+        if service:
+            text += f' 53 端口已被占用，检测到 {service}。请将 PPGW_DNS_LISTEN（--dns-listen）设为未占用的网关 LAN IP:53，或改用其他端口并同步调整客户端或转发配置。'
+            if service == 'systemd-resolved':
+                text += ' 请检查 127.0.0.53:53，必要时调整 systemd-resolved 的 DNSStubListener 并确认宿主 DNS 仍可用。'
     # Retain stable codes for diagnostics without echoing submitted values or credentials.
     return text + ' [' + code + ']'
 

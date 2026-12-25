@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {helpTopics, labels, message, phaseNames, statusNames} from '../src/gateway-copy.js';
 
+test('Linux installation errors and DNS conflicts offer actionable guidance', () => {
+  assert.match(message('LINUX_REQUIRED'), /Linux/);
+  assert.match(message('SYSTEMD_REQUIRED'), /systemctl/);
+  assert.match(message('PYTHON_REQUIRED'), /3\.9/);
+  assert.match(message('DEPENDENCY_REQUIRED'), /--install-deps/);
+  assert.match(message('OPENVPN_PACKAGE_FAILED'), /EPEL/);
+  assert.match(message('LISTENER_UNAVAILABLE'), /53.*systemd-resolved.*LAN/);
+});
+
 test('settings keeps distinct validation, rollback and generic errors', () => {
   assert.equal(message('INVALID_UDP_BUDGET'), 'UDP 保留额度必须小于会话上限。');
   assert.equal(message('ROLLBACK_UNCONFIRMED'), '原保存文件已还原，运行恢复尚未通过验证；请检查系统服务和恢复提示。');

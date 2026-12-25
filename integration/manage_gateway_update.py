@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from manage_common import Layout, ManagementError, atomic_write, read_bytes, write_json, operation_lock, require_idle
+from manage_common import Layout, stream_sha256, ManagementError, atomic_write, read_bytes, write_json, operation_lock, require_idle
 from manage_deploy import verify_package
 from manage_operations import ACTIVE, alive, execution, interrupted, lifecycle_lock, record, service_state
 from manage_release import RELEASES, download, identity, unpack
@@ -215,7 +215,7 @@ class GatewayUpdate:
                 if meta.get('ready'): raise ManagementError('INVALID_GATEWAY_UPLOAD')
                 if asset.stat().st_size != meta['size']: raise ManagementError('GATEWAY_UPLOAD_INCOMPLETE')
                 with asset.open('rb') as stream:
-                    actual_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+                    actual_sha = stream_sha256(stream)
                 if actual_sha != meta['sha256']:
                     self._upload_clear(identifier)
                     raise ManagementError('GATEWAY_RELEASE_INVALID')

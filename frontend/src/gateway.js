@@ -390,7 +390,7 @@ export function mountGateway(root, options) {
         status, el('div', {class: 'divider'}), actions, localCoreForm()]));
     } else if (targetCategory === 'network') {
       if(model.schema.service.PPGW_ACCESS_MODE)result.push(accessCard());
-      result.push(card('网卡与监听', 'Debian 继续管理宿主 IP、默认路由和时钟。', '01', [fields([
+      result.push(card('网卡与监听', '宿主 Linux 负责管理 IP、默认路由和时钟。', '01', [fields([
         ['service', 'PPGW_INTERFACE'], ['service', 'PPGW_IPV6'], ['service', 'PPGW_WEB_LISTEN'], ['service', 'PPGW_DNS_LISTEN'],
       ])]));
       result.push(card('DNS 与 UDP', '涉及监听和会话额度的变更需要重启网关。', '02', [fields([
@@ -412,7 +412,7 @@ export function mountGateway(root, options) {
         };
         toggles.append(el('div', {class: 'field toggle-field'}, [el('div', {}, [el('label', {htmlFor: id, text: title}), el('small', {text: key === 'route.block_quic' ? '同时涉及 UDP 防火墙规则，当前按重启应用。' : '按重启应用并校验。'})]), input]));
       }
-      result.push(card('流量控制', '仅开放当前 Debian 版支持的阻断选项。', '01', [toggles]));
+      result.push(card('流量控制', '选择需要拦截的流量类型。', '01', [toggles]));
       result.push(card('连接与订阅高级选项', '未修改的现有值会保留。', '02', [fields([
         ['ini', 'splice_threshold'], ['ini', 'fast_node'], ['ini', 'test_node_url'], ['ini', 'ext_node'],
         ['ini', 'fall_direct'], ['ini', 'dns_burn'], ['ini', 'ex_dns'], ['ini', 'pplog'], ['ini', 'pplog_uuid'],

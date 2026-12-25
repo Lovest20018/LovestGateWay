@@ -1,6 +1,6 @@
 """Bounded systemd operations and authenticated local readiness checks."""
 import copy
-import importlib.util
+import errno
 import ipaddress
 from pathlib import Path
 import json
@@ -10,7 +10,7 @@ import socket
 from contextlib import ExitStack
 import subprocess
 import time
-from manage_common import ManagementError
+from manage_common import ManagementError, check_platform, check_dependencies
 from manage_model import load_settings, parse_assignments, validate
 
 SERVICES = ('lovestgw', 'lovestgw-subscription',
@@ -127,40 +127,69 @@ class System:
                 try: validate_ovpn(asset.read_text())
                 except (ValueError, UnicodeError): raise ManagementError('UNSAFE_OPENVPN_CONFIG') from None
         if mode == 'suburl' and not ini['suburl'] and not self.layout.path('etc/lovestgw/files/ppsub.json').exists(): raise ManagementError('SUBSCRIPTION_REQUIRED')
+        if dns_owner(settings) != 'disabled' and dns_address(settings['service']['PPGW_DNS_LISTEN'])[1] == 53:
+            previous = load_settings(self.layout)
+            if (dns_owner(previous) == 'disabled'
+                    or dns_address(previous['service']['PPGW_DNS_LISTEN'])[1] != 53):
+                with ExitStack() as stack:
+                    self.check_dns_bind(settings, stack)
+
     def install_preflight(self):
-        if not self.layout.live: return
-        self.layout.require_root()
-        release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
-        if release.get('ID', '').strip('"') != 'debian' or int(release.get('VERSION_ID', '0').strip('"').split('.')[0]) < 12:
-            raise ManagementError('DEBIAN_REQUIRED')
-        missing = [name for name in ('nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl') if shutil.which(name) is None]
-        if importlib.util.find_spec('yaml') is None: missing.append('python3-yaml')
-        if missing: raise ManagementError('DEPENDENCY_REQUIRED:' + ','.join(missing))
+        check_platform(self.layout)
+        if self.layout.live: check_dependencies()
+
+    @staticmethod
+    def dns_conflict(host, kind):
+        """Only return recognized service names, never raw ss output or process arguments."""
+        try:
+            result = subprocess.run(['ss', '-Hlnutp', 'sport', '=', ':53'], capture_output=True,
+                                    text=True, errors='replace', timeout=3, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return '其他 DNS 服务'
+        protocol = 'udp' if kind == socket.SOCK_DGRAM else 'tcp'
+        for row in result.stdout.splitlines():
+            fields = row.split()
+            if len(fields) < 5 or fields[0] != protocol: continue
+            local = fields[4].rsplit(':', 1)[0].split('%', 1)[0].strip('[]')
+            if host not in {'0.0.0.0', '::'} and local not in {host, '*', '0.0.0.0', '::'}: continue
+            if local in {'127.0.0.53', '127.0.0.54'} or '"systemd-resolve' in row:
+                return 'systemd-resolved'
+            for service in ('mosdns-filter', 'mosdns', 'dnsmasq', 'named', 'unbound', 'AdGuardHome'):
+                if f'"{service}"' in row: return service
+        return '其他 DNS 服务'
+
+    def bind_listener(self, stack, endpoint, kind, dns=False):
+        host, port = dns_address(endpoint)
+        try:
+            sock = stack.enter_context(socket.socket(socket.AF_INET6 if host.version == 6 else socket.AF_INET, kind))
+            if host.version == 6: sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            sock.bind((str(host), port))
+            if kind == socket.SOCK_STREAM: sock.listen(1)
+        except OSError as cause:
+            error = ManagementError('LISTENER_UNAVAILABLE:' + endpoint)
+            if dns and port == 53 and cause.errno == errno.EADDRINUSE:
+                error.dns_service = self.dns_conflict(str(host), kind)
+            raise error from None
+
+    def check_dns_bind(self, settings, stack):
+        if dns_owner(settings) != 'disabled':
+            for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                self.bind_listener(stack, settings['service']['PPGW_DNS_LISTEN'], kind, dns=True)
 
     def preflight_listeners(self, settings):
         """Check initial bind addresses before stopping services or writing a new instance."""
         if not self.layout.live: return
-        endpoints = [(settings['service']['PPGW_WEB_LISTEN'], socket.SOCK_STREAM),
-                     ('127.0.0.1:8789', socket.SOCK_STREAM), ('127.0.0.1:8790', socket.SOCK_STREAM)]
-        if dns_owner(settings) != 'disabled':
-            endpoints.extend((settings['service']['PPGW_DNS_LISTEN'], kind)
-                             for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM))
+        endpoints = [settings['service']['PPGW_WEB_LISTEN'], '127.0.0.1:8789', '127.0.0.1:8790']
         from urllib.parse import urlsplit
-        import ipaddress
         web = urlsplit('http://' + settings['service']['PPGW_WEB_LISTEN'])
         address = ipaddress.ip_address(web.hostname)
         if not address.is_unspecified and not address.is_loopback:
             host = '[::1]' if address.version == 6 else '127.0.0.1'
-            endpoints.append((f'{host}:{web.port}', socket.SOCK_STREAM))
+            endpoints.append(f'{host}:{web.port}')
         with ExitStack() as stack:
-            for endpoint, kind in endpoints:
-                host, port = endpoint.rsplit(':', 1); host = host.strip('[]')
-                try:
-                    sock = stack.enter_context(socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET, kind))
-                    if ':' in host: sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                    sock.bind((host, int(port)))
-                    if kind == socket.SOCK_STREAM: sock.listen(1)
-                except OSError: raise ManagementError('LISTENER_UNAVAILABLE:' + endpoint) from None
+            self.check_dns_bind(settings, stack)
+            for endpoint in endpoints:
+                self.bind_listener(stack, endpoint, socket.SOCK_STREAM)
         for family in ('ip', 'ip6'):
             result = self.command('nft', 'list', 'table', family, 'ppgw', check=False)
             if result.returncode == 0: raise ManagementError('NETWORK_RESOURCE_BUSY')

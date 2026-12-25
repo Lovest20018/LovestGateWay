@@ -1,10 +1,12 @@
-# LovestGateWay · Debian 脚本管理
+# LovestGateWay · Linux 脚本管理
 
 `sudo lovestgw-admin` 打开中文菜单。无终端时必须使用子命令。脚本管理网关自身，不接管宿主 IP、默认路由、NTP、全局防火墙或 Docker 端口映射。
 
+运行 `sudo lovestgw-admin status` 后，检查 `management.verification.result` 是否为 `verified`，且 `current` 为 `true`。两者同时满足才表示验收对应当前配置和运行实例。服务刚重启时请等待后台核对完成。
+
 ## 安装与升级
 
-日常安装和在线升级优先使用[安装指南](debian-deployment.md)的一键入口。下面是离线包、自动化参数和救援操作的完整参考。
+日常安装和在线升级优先使用[安装指南](debian-deployment.md)的一键入口。适用于 amd64、systemd + nftables 的 Linux 主机。发行包名保留 `debian-amd64`，支持范围和 DNS、防火墙、SELinux 注意事项见[发行版说明](debian-deployment.md#发行版注意事项)。
 
 从可信渠道取得本地 amd64 发布包及 SHA256，先核对外部摘要，再解压。包中 `install.sh` 会检查全部 manifest 文件，执行依赖预检、备份、安装及 readiness 验收。
 
@@ -15,7 +17,7 @@ cd lovestgateway-VERSION-debian-amd64
 sudo sh install.sh --interface eth0 --install-deps --yes
 ```
 
-交互安装可运行 `sudo sh install.sh`。程序先校验本地包，再列出网卡及 IPv4 地址，选择服务网卡、Web/DNS 监听和启动方式，显示安装摘要后输入 `yes` 或“是”确认。缺少依赖时会询问是否使用 apt 安装；命令行 `--install-deps` 可直接指定。Python 3 必须先安装才能进入此入口。无人值守安装需要 `--yes` 和首次服务网卡；省略启动方式时，全新安装采用 `auto`，升级采用 `preserve`。
+交互安装可运行 `sudo sh install.sh`。程序先校验本地包，再列出网卡及 IPv4 地址，选择服务网卡、Web/DNS 监听和启动方式，显示安装摘要后输入 `yes` 或“是”确认。离线入口需要先安装 Python 3.9 或更高版本。缺少依赖时可在向导确认，或传入 `--install-deps`，安装器会自动选择 apt-get、dnf、yum 或 pacman。依赖齐全时跳过包管理器。隔离暂存 `--root` 不检查宿主服务，也不支持 `--install-deps`。无人值守安装需要 `--yes` 和首次服务网卡；省略启动方式时，全新安装采用 `auto`，升级采用 `preserve`。
 
 | 启动方式 | 安装后立即运行 | 下次开机启动 |
 | --- | --- | --- |
@@ -40,7 +42,7 @@ sudo systemctl start lovestgw lovestgw-subscription lovestgw-settings
 sudo systemctl enable --now lovestgw lovestgw-subscription lovestgw-settings
 ```
 
-安装确认、帮助、完成提示、管理菜单与错误说明均使用中文；错误后保留稳定诊断码，批量管理 JSON 的字段名和状态值保持不变。apt/systemd 的系统原生输出由 Debian 的语言设置决定。
+安装确认、帮助、完成提示、管理菜单与错误说明均使用中文；错误后保留稳定诊断码，批量管理 JSON 的字段名和状态值保持不变。包管理器和 systemd 的输出由宿主系统语言决定。
 
 日常管理使用[Web 网关设置与订阅策略](debian-web-settings.md)，脚本继续负责批量配置、安装升级、备份恢复和救援。Mihomo 在 Web 的“维护与更新”中单独安装、更新和回退。
 
@@ -92,7 +94,7 @@ sudo lovestgw-admin config apply --file patch.json --yes
 | service | PPGW_INTERFACE、PPGW_IPV6、TZ、PPGW_WEB_LISTEN、PPGW_DNS_LISTEN；IPv6 同步兼容 network 标记 |
 | maintenance | Mihomo 核心型号、自动更新、时区 |
 
-准确类型、范围和 `box` 白名单以 schema/校验结果为准。不支持 Cloudflared 或 Debian 禁用的 NIC/RPS 调优。更换模式/订阅源时，现存本地 LovestSub/策略会触发冲突；确实要清除旧源时先备份，增加 `--reset-source`，其删除也参与失败回退。
+准确类型、范围和 `box` 白名单以 schema/校验结果为准。不支持 Cloudflared 或 宿主网卡的 NIC/RPS 调优。更换模式/订阅源时，现存本地 LovestSub/策略会触发冲突；确实要清除旧源时先备份，增加 `--reset-source`，其删除也参与失败回退。
 
 安全字段（访问 CIDR、管理密码、代理认证、转发阈值）走 `/sniffbox/reload/core`，仅更新核心，保留已加载的 Mihomo 配置；记录上限和清理日在统计开启时也走此路径。验收检查 boot_id 不变且 revision 改变；其他核心/监听/模式修改重启，QUIC 等阻断项同时涉及防火墙，仍需重启。真实长连接保持需单独验收。冷启动最长等90秒，YAML/订阅还检查代理及 LovestSub readiness。修改监听后内部客户端跟随 service.env，不使用 HTTP_PROXY。修改自动更新开关会启停维护定时器。
 
@@ -106,7 +108,7 @@ sudo lovestgw-admin assets import --type ovpn --file ./client.ovpn --name custom
 
 资源最大1MiB，名称不接受目录，覆盖同名文件需要 `--overwrite`。导入只保存文件；再应用对应模式/来源配置。OpenVPN 接受内联证书，拒绝脚本、插件、外部 include/证书路径等；账户密码通过 INI 管理。证书类型 `cert` 接受 PEM。YAML 模式应用时需本机 Mihomo 校验，OVPN 需 openvpn 与 TUN。
 
-已使用同名资源且配置字段无变化时，可在菜单选择“重启并验证持久配置/资源”，或给空补丁 `{ "base_revision": "当前版本", "patch": {} }` 使用 `config apply --file patch.json --restart --yes`。`subcron` 是每天更新的小时（0..23），为空时使用 subtime 周期；不是五段 cron。当前 Debian production 的 box 仅接受 route.block_bittorrent、route.block_quic、route.block_unknown。API 监听目前限定 IPv4；核心 Web 监听可用 IPv4/IPv6。
+已使用同名资源且配置字段无变化时，可在菜单选择“重启并验证持久配置/资源”，或给空补丁 `{ "base_revision": "当前版本", "patch": {} }` 使用 `config apply --file patch.json --restart --yes`。`subcron` 是每天更新的小时（0..23），为空时使用 subtime 周期；不是五段 cron。当前 Linux 版的 box 仅接受 route.block_bittorrent、route.block_quic、route.block_unknown。API 监听目前限定 IPv4；核心 Web 监听可用 IPv4/IPv6。
 
 ## 备份与恢复
 
@@ -129,7 +131,7 @@ Web 的“诊断与维护”提供脱敏报告、分页备份校验与带短时�
 
 若升级中断导致已安装管理模块不可用，重新核对并解压可信发布包，在包目录运行 `sudo sh install.sh --recover --yes`。该入口先校验包，再使用包内独立管理模块恢复持久事务，不依赖正在修复的安装目录。完整备份恢复会移除备份后新增的受管文件（包括可能覆盖远程源的本地 LovestSub/策略），并恢复备份记录的服务状态；配置/资源的局部备份只恢复登记文件。
 
-OpenVPN 资源禁止默认路由重定向；显式 route 只允许 IPv4 /32 或 IPv6 /128 单目标经 VPN 的路由。宿主默认路由仍由 Debian 管理。
+OpenVPN 资源禁止默认路由重定向；显式 route 只允许 IPv4 /32 或 IPv6 /128 单目标经 VPN 的路由。默认路由仍由宿主系统管理。
 
 ## 仅手动更新订阅节点
 

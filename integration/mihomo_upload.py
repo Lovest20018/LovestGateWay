@@ -2,12 +2,11 @@
 import base64
 import binascii
 from contextlib import contextmanager
-import hashlib
 import json
 import re
 import shutil
 import time
-from manage_common import Layout, atomic_write, operation_lock, require_idle
+from manage_common import Layout, stream_sha256, atomic_write, operation_lock, require_idle
 from mihomo_update import STATE, MAX_COMPRESSED
 
 # Keep base64 JSON below the existing native core/update 32 KiB body limit.
@@ -121,7 +120,7 @@ class UploadStore:
             meta = self.metadata(identifier); asset = self.asset(identifier)
             if asset.stat().st_size != meta['size']: raise ValueError('CORE_UPLOAD_INCOMPLETE')
             with asset.open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != meta['sha256']: raise ValueError('MIHOMO_CHECKSUM_MISMATCH')
+                if stream_sha256(stream) != meta['sha256']: raise ValueError('MIHOMO_CHECKSUM_MISMATCH')
             meta['ready'] = True
             atomic_write(self.layout, self.relative + '/uploads/' + identifier + '/metadata.json', json.dumps(meta).encode())
             atomic_write(self.layout, self.relative + '/local-install.json', json.dumps({'id': identifier}).encode())

@@ -41,9 +41,9 @@ ERROR_MESSAGES = {
     'CORE_UPLOAD_OFFSET': '文件上传位置不一致，请重新选择文件上传。',
     'CORE_UPLOAD_INCOMPLETE': '文件尚未上传完整，请完成上传后安装。',
     'INVALID_OFFLINE_ASSET': '离线文件、版本或 SHA256 参数无效，请核对离线包。',
-    'RELEASE_DNS_FAILED': '无法解析 GitHub 域名，请检查这台 Debian 的 DNS 设置。',
-    'RELEASE_NETWORK_TIMEOUT': '连接 GitHub 超时，请检查这台 Debian 的外网连接后重试。',
-    'RELEASE_NETWORK_FAILED': '无法连接 GitHub，请检查这台 Debian 的外网连接。',
+    'RELEASE_DNS_FAILED': '无法解析 GitHub 域名，请检查这台 Linux 主机的 DNS 设置。',
+    'RELEASE_NETWORK_TIMEOUT': '连接 GitHub 超时，请检查这台 Linux 主机的外网连接后重试。',
+    'RELEASE_NETWORK_FAILED': '无法连接 GitHub，请检查这台 Linux 主机的外网连接。',
     'RELEASE_TLS_FAILED': 'GitHub HTTPS 连接失败，请检查系统时间、CA 证书和网络。',
     'RELEASE_RATE_LIMITED': 'GitHub 请求次数已达上限，请稍后重试。',
     'RELEASE_HTTP_FAILED': 'GitHub 拒绝请求或服务暂不可用，请稍后重试。',
@@ -55,7 +55,7 @@ ERROR_MESSAGES = {
     'MIHOMO_INSTALLED_VERSION_UNKNOWN': '无法确认已安装核心的稳定版版本，已停止自动替换；可使用本地文件更新或回退。',
     'RELEASE_DIGEST_MISSING': '官方发布缺少可信 SHA256 校验信息，已停止安装。',
     'INVALID_STABLE_RELEASE': '官方稳定版信息无效，请稍后重试。',
-    'UNSUPPORTED_ARCHITECTURE': '目前仅支持 Debian amd64 架构的 Mihomo。',
+    'UNSUPPORTED_ARCHITECTURE': '目前仅支持 Linux amd64 架构的 Mihomo。',
     'UNTRUSTED_RELEASE_URL': '下载地址不属于允许的官方来源，已停止下载。',
     'UNTRUSTED_RELEASE_REDIRECT': '官方请求跳转到了未允许的来源，已停止下载。',
     'MIHOMO_CHECKSUM_MISMATCH': '核心文件的大小或 SHA256 不匹配，已停止安装。',
@@ -228,12 +228,13 @@ def fetch_once(url, limit, gateway):
         limited = error.code == 429 or (error.code == 403 and (headers.get('X-RateLimit-Remaining') == '0' or headers.get('Retry-After')))
         retry_at = rate_limit_retry_at(headers) if limited else None
         status = error.code
-        error.close()
+        # Python 3.9 leaves HTTPError's file wrapper uninitialized without a response.
+        if error.fp is not None: error.close()
         raise ReleaseFetchError('RELEASE_RATE_LIMITED' if limited else 'RELEASE_HTTP_FAILED', url, status, retry_at) from None
     except (URLError, OSError, http.client.HTTPException) as error:
         reason = error.reason if isinstance(error, URLError) else error
         if isinstance(reason, socket.gaierror): code = 'RELEASE_DNS_FAILED'
-        elif isinstance(reason, TimeoutError): code = 'RELEASE_NETWORK_TIMEOUT'
+        elif isinstance(reason, (TimeoutError, socket.timeout)): code = 'RELEASE_NETWORK_TIMEOUT'
         elif isinstance(reason, ssl.SSLError): code = 'RELEASE_TLS_FAILED'
         elif isinstance(reason, http.client.HTTPException): code = 'RELEASE_DOWNLOAD_INTERRUPTED'
         else: code = 'RELEASE_NETWORK_FAILED'
@@ -246,7 +247,7 @@ def fetch_once(url, limit, gateway):
 def cpu_capabilities(machine=None):
     """glibc checks CPU, OSXSAVE/XCR0 and hypervisor-visible features together.
 
-    Debian 12+ has this loader. Do not infer AVX usability from /proc/cpuinfo
+    Some Linux distributions provide this loader. Do not infer AVX usability from /proc/cpuinfo
     alone; failure to obtain a positive result deliberately falls back to v1.
     """
     machine = machine or platform.machine()

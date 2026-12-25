@@ -197,6 +197,12 @@ def status(layout, system):
     if layout.live:
         try: value['runtime'] = system.runtime()
         except Exception: value['runtime'] = {'status': 'unavailable'}
+        from manage_operations import summary
+        recovery = bool(value['transaction'] and value['transaction'].get('phase') not in {'complete', 'rolled_back'})
+        try:
+            value['management'] = summary(layout, value['configuration']['revision'], value['runtime'], recovery)
+        except (OSError, ValueError, ImportError):
+            value['management'] = {'state': 'unknown', 'error': 'STATE_SAMPLE_UNAVAILABLE'}
     return value
 
 

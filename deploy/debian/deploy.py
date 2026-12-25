@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""LovestGateWay Debian 安装与升级：校验、首次配置、服务启动计划及失败恢复。"""
+"""LovestGateWay Linux（amd64、systemd + nftables）安装与升级：校验、首次配置、服务启动计划及失败恢复。"""
 import argparse
 import getpass
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -53,19 +52,35 @@ def verify_tree(package):
     return manifest
 
 
+PACKAGES = {
+    'apt-get': 'python3 python3-yaml nftables iproute2 procps util-linux openvpn openssl ca-certificates curl',
+    'dnf': 'python3 python3-pyyaml nftables iproute procps-ng util-linux openvpn openssl ca-certificates curl',
+    'pacman': 'python python-yaml nftables iproute2 procps-ng util-linux openvpn openssl ca-certificates curl',
+}
+
+
 def check_platform(layout):
-    if not layout.live: return
-    layout.require_root()
-    release = dict(line.split('=', 1) for line in Path('/etc/os-release').read_text().splitlines() if '=' in line)
-    if release.get('ID', '').strip('"') != 'debian' or int(release.get('VERSION_ID', '0').strip('"').split('.')[0]) < 12:
-        from manage_common import ManagementError
-        raise ManagementError('DEBIAN_REQUIRED')
+    # Import only after the bundled library has passed manifest verification.
+    from manage_common import check_platform as check
+    check(layout)
 
 
-def missing_dependencies():
-    missing = [name for name in ('nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl') if shutil.which(name) is None]
-    if importlib.util.find_spec('yaml') is None: missing.append('python3-yaml')
-    return missing
+def package_manager():
+    return next((name for name in ('apt-get', 'dnf', 'yum', 'pacman') if shutil.which(name)), None)
+
+
+def install_dependencies(manager):
+    from manage_common import ManagementError
+    packages = PACKAGES['dnf' if manager == 'yum' else manager].split()
+    if manager == 'apt-get':
+        subprocess.run([manager, 'update'], check=True)
+    options = ['-S', '--needed', '--noconfirm'] if manager == 'pacman' else ['install', '-y']
+    try:
+        subprocess.run([manager, *options, *packages], check=True)
+    except subprocess.CalledProcessError:
+        if manager in ('dnf', 'yum') and not shutil.which('openvpn'):
+            raise ManagementError('OPENVPN_PACKAGE_FAILED') from None
+        raise
 
 
 def interfaces():
@@ -136,6 +151,7 @@ def completion(layout, result):
 
 
 def main(argv=None):
+    if sys.version_info < (3, 9): raise SystemExit("需要 Python 3.9 或更高版本。[PYTHON_REQUIRED]")
     parser = ChineseParser(description=__doc__)
     parser.add_argument('--root', default='/', help='隔离暂存根目录；默认使用正式系统 /')
     parser.add_argument('--interface', help='全新安装的服务网卡，例如 ens18；升级沿用原配置')
@@ -144,7 +160,7 @@ def main(argv=None):
     parser.add_argument('--access-mode', choices=('standalone', 'fakeip'), help='独立网关或 LovestDNS 协作，全新安装默认独立网关')
     parser.add_argument('--startup', choices=('auto', 'manual', 'disabled', 'preserve'),
                         help='auto 开机自启并立即启动；manual 仅本次启动；disabled 只安装；preserve 升级保留原状态')
-    parser.add_argument('--install-deps', action='store_true', default=None, help='确认使用 apt 安装系统依赖')
+    parser.add_argument('--install-deps', action='store_true', default=None, help='允许通过 apt-get、dnf、yum 或 pacman 安装缺失的依赖')
     parser.add_argument('--yes', action='store_true', help='按参数及默认值执行，跳过交互确认')
     parser.add_argument('--recover', action='store_true', help='恢复上次中断事务，不执行安装')
     args = parser.parse_args(argv)
@@ -152,10 +168,10 @@ def main(argv=None):
     try: manifest = verify_tree(package)
     except (OSError, ValueError, TypeError): parser.exit(1, '安装包清单或摘要校验失败；未执行安装程序。\n')
     sys.path.insert(0, str(package / 'lib'))
-    from manage_common import Layout, ManagementError
+    from manage_common import (Layout, ManagementError, missing_dependencies, check_dependencies,
+                               error_text, choose_startup, STARTUP_LABELS)
     from manage_deploy import Deployer, choose_access_mode, install_source
     from manage_model import load_settings, validate
-    from manage_common import error_text, choose_startup, STARTUP_LABELS
     try:
         layout = Layout(args.root)
         check_platform(layout)
@@ -178,16 +194,20 @@ def main(argv=None):
             validate('service', 'PPGW_INTERFACE', args.interface)
             if interactive:
                 if args.web_listen is None: args.web_listen = input('Web 监听 [0.0.0.0:80]: ').strip() or '0.0.0.0:80'
-                if args.dns_listen is None: args.dns_listen = input('DNS 监听 [0.0.0.0:53]（共用宿主可指定 LAN 地址）: ').strip() or '0.0.0.0:53'
+                if args.dns_listen is None: args.dns_listen = input('DNS 监听 [0.0.0.0:53]（53 已被占用时可指定 LAN 地址或改端口）: ').strip() or '0.0.0.0:53'
             for key, value in [('PPGW_WEB_LISTEN', args.web_listen), ('PPGW_DNS_LISTEN', args.dns_listen)]:
                 if value is not None: validate('service', key, value)
         if fresh and interactive: initial_password = choose_password()
         if args.startup is None: args.startup = choose_startup(fresh) if interactive else ('auto' if fresh else 'preserve')
         if fresh and args.startup == 'preserve': raise ManagementError('FRESH_STARTUP_REQUIRED')
         missing = missing_dependencies() if layout.live else []
+        manager = package_manager() if missing else None
+        if missing and not manager:
+            print('未找到支持的包管理器，请手动安装缺失的依赖。', file=sys.stderr)
+            raise ManagementError('DEPENDENCY_REQUIRED:' + ','.join(missing))
         if interactive and missing and args.install_deps is None:
             print('缺少依赖: ' + '、'.join(missing))
-            args.install_deps = input('使用 apt 安装运行依赖？[是/否，默认是]: ').strip().lower() in {'', 'yes', 'y', '是'}
+            args.install_deps = input(f'使用 {manager} 安装运行依赖？[是/否，默认是]: ').strip().lower() in {'', 'yes', 'y', '是'}
         settings = load_settings(source)
         if source is not layout: print('检测到旧部署，将从 /etc/paopaogw 迁移至 /etc/lovestgw。')
         print('\n安装计划：' + ('全新安装' if fresh else '升级；保留已有配置、密码及数据'))
@@ -198,18 +218,16 @@ def main(argv=None):
         selected = args.access_mode if fresh else settings['service']['PPGW_ACCESS_MODE']
         print('接入方式: ' + {'standalone': '独立网关', 'fakeip': 'LovestDNS 协作（仅 FakeIP）'}.get(selected, '保持原行为，可在 Web 初始化'))
         print('管理密码: ' + ('沿用原密码' if not fresh else '手动设置（不显示内容）' if initial_password is not None else '自动生成随机密码'))
-        print('系统依赖: ' + ('通过 apt 更新索引并安装' if args.install_deps else '使用已安装依赖'))
+        print('系统依赖: ' + (f'通过 {manager} 安装' if missing and args.install_deps else '使用已安装依赖'))
         if fresh: print('初始功能: 直连；代理、UDP、统计、IPv6 和自动更新关闭。')
         if interactive and input('以上为待执行内容，输入 yes 或“是”确认安装: ').strip().lower() not in {'yes', '是'}:
             print('已取消安装。'); return 1
-        if args.install_deps:
-            if not layout.live: parser.exit(1, '--install-deps 只可用于正式 Debian 系统。\n')
+        if args.install_deps and not layout.live:
+            parser.exit(1, '--install-deps 只可用于正式 Linux 系统。\n')
+        if missing and args.install_deps:
             print('正在安装系统依赖…', flush=True)
-            subprocess.run(['apt-get', 'update'], check=True)
-            subprocess.run(['apt-get', 'install', '-y', 'python3', 'python3-yaml', 'nftables', 'iproute2',
-                            'procps', 'util-linux', 'openvpn', 'openssl', 'ca-certificates', 'curl'], check=True)
-        remaining = missing_dependencies() if layout.live else []
-        if remaining: raise ManagementError('DEPENDENCY_REQUIRED:' + ','.join(remaining))
+            install_dependencies(manager)
+        if layout.live: check_dependencies()
         print('正在生成并预检安装候选，随后备份、安装并验收服务…', flush=True)
         with tempfile.TemporaryDirectory(prefix='ppgw-bootstrap-') as temporary:
             archive = Path(temporary) / 'release.tar.gz'

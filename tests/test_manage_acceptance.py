@@ -35,6 +35,15 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(value['verification']['checked_at'], result['checked_at'])
         self.system.command.assert_not_called(); self.system.apply.assert_not_called()
 
+    def test_admin_status_reports_current_verification_and_detects_a_new_boot(self):
+        from manage import status
+        self.acceptance.check()
+        check = status(self.layout, self.system)['management']['verification']
+        self.assertEqual(check['result'], 'verified')
+        self.assertTrue(check['current'])
+        self.system.runtime.return_value = {**self.runtime, 'boot_id': 'b' * 36}
+        self.assertFalse(status(self.layout, self.system)['management']['verification']['current'])
+
     def test_mismatch_cannot_reuse_matching_old_success(self):
         revision = settings_revision(self.layout)
         remember_loaded(self.layout, revision, self.runtime)

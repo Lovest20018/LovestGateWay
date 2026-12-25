@@ -11,6 +11,10 @@
 | 谁选代理组 | Mihomo 规则 | Mihomo 规则 |
 | 终端路径 | 终端或主路由将待处理流量交给网关 | 主路由仅将 FakeIP 网段交给网关 |
 
+## Linux 主机的 DNS 监听
+
+先用 `sudo ss -lntup 'sport = :53'` 检查占用。Ubuntu 的 systemd-resolved 若仅占用回环地址，可将 `PPGW_DNS_LISTEN` 设为网关具体的 LAN IP 和端口 53。若已有 DNS 服务监听所有地址，可让网关监听 1053，再把查询转发到该端口。协作模式仅转发应返回 FakeIP 的域名。检查 ufw 或 firewalld 是否允许可信客户端访问所选 TCP 和 UDP 端口，详见[发行版注意事项](debian-deployment.md#发行版注意事项)。
+
 ## 独立使用
 
 1. 在「系统设置 → 维护与更新」安装 Mihomo。全新安装的初始出站为直连，此时没有 FakeIP DNS 监听。

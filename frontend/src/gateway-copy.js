@@ -17,10 +17,10 @@ export const labels = {
   udp_enable: ['UDP 转发', 'UDP 开关和会话额度在重启后生效。'],
   udp_max_sessions: ['UDP 会话上限', '留空按设备资源自动选择。'],
   udp_reserved_sessions: ['UDP 保留额度', '必须小于会话上限。'],
-  PPGW_INTERFACE: ['服务网卡', '填写 Debian 网卡名，如 ens33；不修改宿主 IP 或默认路由。'],
+  PPGW_INTERFACE: ['服务网卡', '填写 Linux 网卡名，如 ens33；不修改宿主 IP 或默认路由。'],
   PPGW_IPV6: ['网关 IPv6', '需要宿主网络已具备可用 IPv6。'],
   PPGW_WEB_LISTEN: ['管理页面监听', '格式为 IP:端口；修改后需打开新地址。'],
-  PPGW_DNS_LISTEN: ['FakeIP DNS 监听', '格式为 IP:端口；独立 DNS 已占用端口时请指定网关 LAN 地址。'],
+  PPGW_DNS_LISTEN: ['FakeIP DNS 监听', '格式为 IP:端口。53 被占用时请指定空闲的 LAN 地址或更换端口。'],
   TZ: ['调度时区', '如 Asia/Shanghai；同步用于订阅与维护调度。'],
   auto_update: ['Mihomo 自动更新', '启用官方稳定版检查与维护定时器。'],
   core_variant: ['Mihomo CPU 型号', '自动选择系统确认支持的 v3/v2/v1；检测不确定时使用 v1。先应用设置，再检查或安装核心；保存型号不会立即替换核心。'],
@@ -53,6 +53,7 @@ export const helpTopics = {
   PPGW_DNS_LISTEN: [
     ['作用', '设置网关接收 FakeIP DNS 查询的本机地址和端口。客户端或前置 DNS 需要将相应查询发送到这里。'],
     ['填写示例', '0.0.0.0:53 表示监听所有 IPv4 网卡；指定 LAN 地址可限制监听网卡。修改前确认端口未被其他 DNS 服务占用。'],
+    ['端口冲突', '若 systemd-resolved 监听 127.0.0.53:53，可指定网关 LAN IP:53。若其他 DNS 服务已监听所有地址，请更换端口并同步修改客户端或转发设置。'],
   ],
   dns_burn: [
     ['开启时', '提前查询节点域名，保留原节点，并将可用 IP 添加为 @subdns 等固定 IP 副本，供测速或手动选择。'],
@@ -95,6 +96,15 @@ export const helpTopics = {
 };
 export const modeNames = {free: '直连', socks5: 'SOCKS5', ovpn: 'OpenVPN', yaml: '本地 YAML', suburl: '订阅'};
 const errors = {
+  LINUX_REQUIRED: '正式安装需要 Linux 系统。',
+  DEBIAN_REQUIRED: '请检查 Linux、amd64、systemd 和 nftables 运行环境。',
+  UNSUPPORTED_ARCHITECTURE: '需要 amd64（x86_64）架构的 Linux 主机。',
+  SYSTEMD_REQUIRED: '需要运行中的 systemd，请检查 /run/systemd/system 和 systemctl。',
+  PYTHON_REQUIRED: '请安装 Python 3.9 或更高版本。',
+  DEPENDENCY_REQUIRED: '缺少运行依赖，请查看安装提示或使用 --install-deps 补齐。',
+  OPENVPN_PACKAGE_FAILED: '未找到 openvpn，请检查软件源。RHEL 系发行版可检查 EPEL。',
+  INTERFACE_IPV4_REQUIRED: '请先为所选 Linux 网卡配置 IPv4 地址。',
+  LISTENER_UNAVAILABLE: '请检查 Web 和 DNS 监听地址。若 53 被 systemd-resolved 等服务占用，请指定空闲的网关 LAN 地址或更换端口。',
   GATEWAY_RELEASE_CHECK_FAILED: '无法读取 GitHub 正式发行信息，请检查网络或稍后重试。尚未更改网关。',
   GATEWAY_DOWNLOAD_FAILED: '发行包下载失败，请检查网络或稍后重新检查。尚未执行安装。',
   GATEWAY_RELEASE_INVALID: '发行包校验未通过，已停止安装。',

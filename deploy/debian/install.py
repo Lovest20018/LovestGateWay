@@ -7,7 +7,6 @@ import importlib.util
 import os
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 import uuid
@@ -43,13 +42,14 @@ def write_new(path, value, mode):
 
 
 def main():
+    if sys.version_info < (3, 9): raise SystemExit("需要 Python 3.9 或更高版本。[PYTHON_REQUIRED]")
     parser = ChineseParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=Path('/'), help='隔离暂存根目录；默认使用正式系统 /')
     parser.add_argument('--enable-test-features', action='store_true', help='显式重新应用私网认证测试配置（普通安装请勿使用）')
     args = parser.parse_args()
     package = Path(__file__).resolve().parent
     target = args.root.resolve()
-    live = target == Path('/')
+    live = target == Path('/').resolve()
     manifest = json.loads((package / 'manifest.json').read_text())
     for name, expected in manifest.items():
         item = (package / name).resolve()
@@ -58,7 +58,7 @@ def main():
         if hashlib.sha256(item.read_bytes()).hexdigest() != expected:
             parser.exit(1, '安装包文件摘要校验失败。\n')
     sys.path.insert(0, str(package / 'lib'))
-    from manage_common import Layout, atomic_write
+    from manage_common import Layout, ManagementError, atomic_write, check_dependencies, check_platform, error_text
     layout = Layout(args.root)
     if layout.path('etc/paopaogw').exists():
         parser.exit(1, '存在旧配置目录，请使用新版 install.sh 执行迁移。\n')
@@ -69,17 +69,12 @@ def main():
         mode = source.stat().st_mode & 0o777
         atomic_write(layout, relative, source.read_bytes(), mode)
         destination.chmod(mode)
+    try:
+        check_platform(layout)
+        if live: check_dependencies()
+    except ManagementError as error:
+        parser.exit(1, error_text(error) + '\n')
     if live:
-        if os.geteuid() != 0:
-            parser.exit(1, '请使用 sudo 或 root 权限运行。\n')
-        if importlib.util.find_spec('yaml') is None:
-            parser.exit(1, '请先安装 python3-yaml，以读取和检查订阅配置。\n')
-        release = Path('/etc/os-release').read_text()
-        if 'ID=debian' not in release:
-            parser.exit(1, '此安装程序仅支持 Debian。\n')
-        for executable in ('nft', 'ip', 'python3', 'systemctl', 'pgrep', 'pidof', 'nsenter', 'openvpn', 'openssl'):
-            if shutil.which(executable) is None:
-                parser.exit(1, f'缺少运行依赖: {executable}\n')
         # A running release is never overwritten beneath its processes.
         for service in ('lovestgw', 'lovestgw-subscription', 'lovestgw-settings',
                         'lovestgw-maintenance', 'lovestgw-core-action@check',
@@ -131,7 +126,7 @@ def main():
     write_new(config / 'instance-id', str(uuid.uuid4()) + '\n', 0o640)
     write_new(config / 'revision-key', secrets.token_hex(32) + '\n', 0o600)
     write_new(config / 'service.env', 'PPGW_INTERFACE=\nPPGW_IPV6=no\n' + ('' if existing_install else 'PPGW_ACCESS_MODE=standalone\n'), 0o640)
-    write_new(config / 'network', '# Debian: IPv6 disabled unless configured explicitly\n', 0o640)
+    write_new(config / 'network', '# IPv6 disabled unless configured explicitly\n', 0o640)
     write_new(config / 'maintenance.json', json.dumps({'auto_update': False, 'core_variant': 'auto',
               'timezone': 'Asia/Shanghai', 'test_defaults': False}, indent=2) + '\n', 0o640)
     write_new(config / 'files/ppgw.ini', '#paopao-gateway\nmode=free\nfake_cidr=7.0.0.0/8\n'

@@ -1,6 +1,5 @@
 """Verify local releases before execution and upgrade under a recoverable snapshot."""
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -10,7 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 from types import SimpleNamespace
-from manage_common import ManagementError, operation_lock, operation_lock_descriptor, read_bytes, write_json, digest
+from manage_common import ManagementError, stream_sha256, operation_lock, operation_lock_descriptor, read_bytes, write_json, digest
 from manage_backup import BackupStore, UNITS, RETIRED_MODULES, retired, current_services
 from manage_model import load_settings
 from manage_runtime import System
@@ -46,7 +45,7 @@ def verify_package(path, sha256):
     if not re.fullmatch(r'[0-9a-f]{64}', sha256 or '') or path.is_symlink() or not path.is_file() or path.stat().st_size > 256*1024*1024:
         raise ManagementError('INVALID_RELEASE_INPUT')
     with path.open('rb') as stream:
-        if hashlib.file_digest(stream, 'sha256').hexdigest() != sha256: raise ManagementError('RELEASE_SHA256_MISMATCH')
+        if stream_sha256(stream) != sha256: raise ManagementError('RELEASE_SHA256_MISMATCH')
         stream.seek(0)
         with tempfile.TemporaryDirectory(prefix='ppgw-release-') as temporary:
             output = Path(temporary); records = {}; root = None; total = 0
