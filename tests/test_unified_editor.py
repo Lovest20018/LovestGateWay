@@ -70,6 +70,12 @@ class UnifiedEditorTests(unittest.TestCase):
                 'base_revision': result['base_revision'], 'settings_revision': result['settings_revision'],
                 'settings_patch': {'ini': {'subtime': '9h'}}, 'operation_id': 'test-editor-001'}
 
+    def test_editor_apply_records_kind_before_worker_starts(self):
+        with patch.object(editor.threading, 'Timer'):
+            value = editor.handle(self.admin, self.request())
+        self.assertEqual(value['kind'], 'apply')
+        self.assertEqual(self.admin.operation['kind'], 'apply')
+
     def test_preview_has_no_writes_or_backup_and_combines_both_drafts(self):
         value = editor.handle(self.admin, {**self.request(), 'dry_run': True})
         self.assertEqual(value['action'], 'restart')

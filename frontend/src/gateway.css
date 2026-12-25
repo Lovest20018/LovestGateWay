@@ -66,7 +66,7 @@
 :is(.ppgw-gateway,.ppgw-global-settings) input[type=radio] {accent-color:var(--brand)}
 :is(.ppgw-gateway,.ppgw-global-settings) .checkline {display:flex;align-items:flex-start;gap:8px;color:var(--text-2);font-size:12px;margin-top:18px;line-height:1.6}
 :is(.ppgw-gateway,.ppgw-global-settings) .checkline input {margin-top:2px}
-:is(.ppgw-gateway,.ppgw-global-settings) .savebar {position:sticky;bottom:14px;z-index:15;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;background:var(--panel-solid);box-shadow:0 -4px 16px color-mix(in srgb,var(--text) 10%,transparent)}
+:is(.ppgw-gateway,.ppgw-global-settings) .savebar {position:sticky;bottom:calc(14px + env(safe-area-inset-bottom));z-index:15;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 18px;background:var(--panel-solid);box-shadow:0 -4px 16px color-mix(in srgb,var(--text) 10%,transparent)}
 :is(.ppgw-gateway,.ppgw-global-settings) .savebar strong {display:block;font-size:12px;font-weight:600}
 :is(.ppgw-gateway,.ppgw-global-settings) #save-hint {display:block;font-size:11px;color:var(--text-2);margin-top:4px}
 :is(.ppgw-gateway,.ppgw-global-settings) .change-list {list-style:none;padding:0;margin:15px 0}
@@ -95,7 +95,7 @@
   :is(.ppgw-gateway,.ppgw-global-settings) .page-head .btn {padding:6px 10px;font-size:12px}
   :is(.ppgw-gateway,.ppgw-global-settings) .source-summary {padding:12px}
   :is(.ppgw-gateway,.ppgw-global-settings) .source-summary .pill {display:none}
-  :is(.ppgw-gateway,.ppgw-global-settings) .savebar {padding:12px;bottom:8px;flex-wrap:wrap}
+  :is(.ppgw-gateway,.ppgw-global-settings) .savebar {padding:12px;bottom:calc(8px + env(safe-area-inset-bottom));flex-wrap:wrap}
   :is(.ppgw-gateway,.ppgw-global-settings) .savebar .button-row {margin-left:auto}
   :is(.ppgw-gateway,.ppgw-global-settings) #save-hint {display:none}
   :is(.ppgw-gateway,.ppgw-global-settings) .policy-row {padding:14px 12px}

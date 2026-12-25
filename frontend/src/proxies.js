@@ -43,11 +43,7 @@ export function mountProxies(host,{initialInfo,onUnauthorized=()=>{}}={}){
       const el=document.createElement(tag);
       for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
       return el;
-    },id);
-    if(badge.textContent){
-      badge.dataset.glyph=badge.textContent;
-      badge.textContent='';
-    }
+    },id,{glyphOnly:true});
     container.prepend(badge);
   }
   async function loadIcons(){

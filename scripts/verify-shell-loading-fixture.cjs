@@ -57,7 +57,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     assert.equal(requestsFor('region-catalog.js'),0);
     for(const label of management)assert.equal(requestsFor(label),0,label);
 
-    const managementModules=management.filter(label=>label.endsWith('.js'));
+    const managementModules=management.filter(label=>label.startsWith('gateway')&&label.endsWith('.js'));
     const modulesLoaded=Promise.all(managementModules.map(label=>
       page.waitForResponse(response=>new URL(response.url()).pathname==='/ui/'+assets[label]&&response.ok())
     ));
@@ -65,6 +65,7 @@ const output=path.resolve(process.argv[2]),evidence=path.resolve(process.argv.fi
     const retry=page.locator('#shell-loading').getByRole('button',{name:'重试',exact:true});
     await retry.waitFor();
     for(const label of managementModules)assert.equal(requestsFor(label),1,label);
+    for(const label of ['editor.js','editor.css','ppsub-panel.js','editor-rules.js','routing-data.js','routing-icons-data.js'])assert.equal(requestsFor(label),0,label);
     await retry.click();
     await page.locator('template#ppgw-gateway-view').waitFor({state:'attached'});
     assert.equal(await page.locator('.ppgw-workspace').count(),0,'management mounts after its stylesheets load');

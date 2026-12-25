@@ -248,7 +248,7 @@ def handle(admin, body):
             return dict(admin.operation)
         if admin.operation and admin.operation.get('status') == 'applying':
             raise ManagementError('MANAGEMENT_BUSY')
-        admin.operation = {'id': body['operation_id'], 'status': 'applying', 'message': '正在统一保存订阅、策略与更新计划…'}
+        admin.operation = {'id': body['operation_id'], 'kind': 'apply', 'status': 'applying', 'message': '正在统一保存订阅、策略与更新计划…'}
         operation = admin.operation
     thread = threading.Timer(.5, worker, args=(admin, deepcopy(body), operation))
     thread.daemon = True

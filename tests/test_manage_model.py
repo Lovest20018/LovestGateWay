@@ -95,9 +95,9 @@ class ModelTests(unittest.TestCase):
 
     def test_json_unknown_fields_and_explicit_secret_clear(self):
         path = self.layout.path('etc/lovestgw/maintenance.json')
-        path.write_text(json.dumps({'history_enabled': False, 'extra': 'keep'}))
+        path.write_text(json.dumps({'history_enabled': False, 'history_retention_days': 'legacy', 'extra': 'keep'}))
         updates, _ = render_updates(self.layout, {'maintenance': {'core_variant': 'v2'}, 'ini': {'socks5_password': None}})
-        self.assertEqual(json.loads(updates['etc/lovestgw/maintenance.json'])['extra'], 'keep')
+        self.assertEqual(json.loads(updates['etc/lovestgw/maintenance.json']), {'core_variant': 'v2', 'extra': 'keep'})
         self.assertNotIn('etc/lovestgw/files/ppgw.ini', updates)
 
     def test_symlink_targets_and_busy_lock_rejected(self):

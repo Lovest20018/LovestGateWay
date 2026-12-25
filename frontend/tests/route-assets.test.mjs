@@ -59,7 +59,7 @@ test('a failed stylesheet link is removed and the next visit can retry it', asyn
   assert.deepEqual(head, [link, core]);
 });
 
-test('management routes share one ESM load, two stylesheets and an inert template', async () => {
+test('management routes share one ESM load, one stylesheet and an inert template', async () => {
   const response = Promise.withResolvers(), requests = [];
   const {loader, asset, head, body, core} = fixture(url => {
     requests.push(url);
@@ -73,12 +73,11 @@ test('management routes share one ESM load, two stylesheets and an inert templat
   await nextTurn();
   assert.match(requests[0], /gateway_view\.html$/);
   assert.equal(requests.length, 1);
-  const gateway = asset('gateway.css'), editor = asset('editor.css');
-  assert.deepEqual(head, [gateway, editor, core]);
+  const gateway = asset('gateway.css');
+  assert.equal(asset('editor.css'), undefined);
+  assert.deepEqual(head, [gateway, core]);
   assert.equal(gateway.tag, 'link');
-  assert.equal(editor.tag, 'link');
   gateway.dispatchEvent(new Event('load'));
-  editor.dispatchEvent(new Event('load'));
   await nextTurn();
   assert.equal(ready, false);
   assert.deepEqual(body, []);
@@ -89,7 +88,7 @@ test('management routes share one ESM load, two stylesheets and an inert templat
   assert.equal(loader.loadGateway(), settings);
   assert.equal(ready, true);
   assert.equal(requests.length, 1);
-  assert.deepEqual(head, [gateway, editor, core]);
+  assert.deepEqual(head, [gateway, core]);
   assert.equal(body.length, 1);
   assert.equal(body[0].tag, 'template');
   assert.equal(body[0].id, 'ppgw-gateway-view');
@@ -103,7 +102,8 @@ test('a failed template fetch retries without reloading native modules or styles
   const first = assert.rejects(loader.loadGateway(), /gateway_view\.html.*503/);
   const module = await import('../src/gateway.js');
   await nextTurn();
-  const gateway = asset('gateway.css'), editor = asset('editor.css');
+  const gateway = asset('gateway.css');
+  assert.equal(asset('editor.css'), undefined);
   gateway.dispatchEvent(new Event('load'));
   response.resolve(new Response('', {status:503}));
   await first;
@@ -111,36 +111,28 @@ test('a failed template fetch retries without reloading native modules or styles
 
   const retry = loader.loadGateway();
   assert.equal(loader.loadGateway(), retry);
-  let ready = false;
-  retry.then(() => { ready = true; });
   await nextTurn();
   assert.equal(fetches, 2);
   assert.equal(body.length, 1);
   assert.equal(asset('gateway.css'), gateway);
-  assert.equal(asset('editor.css'), editor);
-  assert.equal(ready, false);
-  editor.dispatchEvent(new Event('load'));
+  assert.equal(asset('editor.css'), undefined);
   assert.equal(await retry, module);
 });
 
-test('a failed management stylesheet retries while keeping the other assets', async () => {
-  const {loader, asset, body} = fixture();
-  const first = assert.rejects(loader.loadGateway(), /editor\.css/);
+test('editor loads separately, waits for CSS, retries and shares it across visits', async () => {
+  const {loader, asset, head, core} = fixture();
+  const first = assert.rejects(loader.loadEditor(), /editor\.css/);
   await nextTurn();
-  const gateway = asset('gateway.css'), failed = asset('editor.css');
-  gateway.dispatchEvent(new Event('load'));
-  failed.dispatchEvent(new Event('error'));
+  asset('editor.css').dispatchEvent(new Event('error'));
   await first;
-  assert.equal(asset('editor.css'), undefined);
-  const [template] = body;
-  assert.ok(template);
-
-  const success = loader.loadGateway();
+  assert.deepEqual(head, [core]);
+  const retry = loader.loadEditor(), concurrent = loader.loadEditor();
   await nextTurn();
   const editor = asset('editor.css');
-  assert.notEqual(editor, failed);
+  assert.deepEqual(head, [editor, core]);
   editor.dispatchEvent(new Event('load'));
-  await success;
-  assert.equal(asset('gateway.css'), gateway);
-  assert.deepEqual(body, [template]);
+  assert.equal(typeof await retry, 'function');
+  assert.equal(await retry, await concurrent);
+  assert.equal(await loader.loadEditor(), await retry);
+  assert.deepEqual(head, [editor, core]);
 });

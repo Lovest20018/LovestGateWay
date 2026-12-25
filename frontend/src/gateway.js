@@ -1,7 +1,5 @@
 /* Native gateway settings and PPsub editor. Credentials never enter job metadata. */
 import {sessionContext} from './auth.js';
-import {checkedPpsub} from './ppsub-panel.js';
-import {mountEditor} from './editor.js';
 import {accessNames, labels, helpTopics, modeNames, phaseNames, statusNames, message} from './gateway-copy.js';
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
 import {urlSummary} from './url-privacy.js';
@@ -26,11 +24,16 @@ export function mountGateway(root, options) {
   root.replaceChildren(document.getElementById('ppgw-gateway-view').content.cloneNode(true));
   const $ = id => root.querySelector('#' + id);
   const lifetime = new AbortController();
+  const savebar = $('savebar');
+  const savebarSize = new ResizeObserver(() => {
+    if (!stopped) document.body.style.setProperty('--savebar-height', savebar.offsetHeight + 'px');
+  });
+  savebarSize.observe(savebar);
   const timers = new Set();
   function later(callback, ms) { const id = setTimeout(() => { timers.delete(id); if (!stopped) callback(); }, ms); timers.add(id); }
   function pause(ms) { return new Promise(resolve => { const finish = () => { clearTimeout(id); lifetime.signal.removeEventListener('abort', finish); resolve(); }; const id = setTimeout(finish, ms); lifetime.signal.addEventListener('abort', finish, {once: true}); }); }
   const dirty = new Map();
-  let editor;
+  let editor, mountEditor = options.mountEditor;
   const openHelp = new Set();
   let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = false, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
   let passwordConfirmation = '', proxyCredentials = null;
@@ -524,7 +527,7 @@ export function mountGateway(root, options) {
       draft.invalidFile = false;
       try {
         if (!selected) throw Error('请选择 LovestSub JSON。');
-        const ppsub = await selected.text();
+        const [ppsub, {checkedPpsub}] = await Promise.all([selected.text(), import('./ppsub-panel.js')]);
         if (stopped || sourceDraft !== draft || draft.reading !== read) return;
         draft.ppsub = checkedPpsub(JSON.parse(ppsub)); draft.changed = true;
         updateDirty();
@@ -606,9 +609,14 @@ export function mountGateway(root, options) {
       }}),
     ])]),checkDetails);
   }
+  function scheduleManagement() {
+    if (stopped || authPaused || document.hidden) return;
+    managementTimer = setTimeout(pollManagement, 5000);
+    timers.add(managementTimer);
+  }
   async function pollManagement() {
     clearTimeout(managementTimer); timers.delete(managementTimer);
-    if (stopped || authPaused || managementPolling) return;
+    if (stopped || authPaused || document.hidden || managementPolling) return;
     managementPolling = true;
     try {
       const data = await api('status');
@@ -616,7 +624,7 @@ export function mountGateway(root, options) {
     } catch { if (!stopped) { statusFingerprint=''; const heading=statusHost.querySelector('[role=status]'); if(heading)heading.textContent='运行状态暂时无法读取，正在重新连接…'; } }
     finally {
       managementPolling = false;
-      if (!stopped && !authPaused) { managementTimer=setTimeout(()=>{timers.delete(managementTimer);pollManagement();},5000);timers.add(managementTimer); }
+      scheduleManagement();
     }
   }
   function clearSearch() {
@@ -714,7 +722,7 @@ export function mountGateway(root, options) {
       options.editorHost.setAttribute('role','tabpanel');
       options.editorHost.setAttribute('aria-labelledby','gateway-tab-editor');
       options.editorHost.hidden = !showEditor;
-      if (editing) {
+      if (editing && mountEditor) {
         editor ||= mountEditor(options.editorHost, {
           navigate: options.navigate, settings: editorSettings,
           onUnauthorized: options.onUnauthorized, requestLogin: options.requestLogin,
@@ -982,7 +990,7 @@ export function mountGateway(root, options) {
     const failed = ['failed','interrupted'].includes(data.operation?.status), busy = ['running','queued'].includes(data.operation?.status);
     const retryAt = data.operation?.retry_at;
     const reason = data.operation?.error === 'RELEASE_RATE_LIMITED' ? 'GitHub 版本查询已限流。' + (retryAt ? `可在 ${new Date(retryAt * 1000).toLocaleString()} 后重试。` : '请稍后重试。') + '已安装的 Mihomo 可继续使用，也可使用下方本地文件更新。' : (data.operation?.message || '核心维护未完成，请检查维护服务状态。');
-    const detail = failed ? reason + (data.operation?.error ? `（${data.operation.error}）` : '') : '';
+    const detail = data.operation?.status === 'skipped' ? '其他管理任务占用，本次自动维护已跳过。' : failed ? reason + (data.operation?.error ? `（${data.operation.error}）` : '') : '';
     if (!data.core) {
       if ($('maintenance-state')) $('maintenance-state').textContent = detail || (busy ? '核心维护正在后台执行。' : '暂时无法读取 Mihomo 核心状态。');
       return {failed, busy, detail};
@@ -1346,6 +1354,8 @@ export function mountGateway(root, options) {
     editor = null;
     stopped = true;
     lifetime.abort();
+    savebarSize.disconnect();
+    document.body.style.removeProperty('--savebar-height');
     for (const id of timers) clearTimeout(id);
     timers.clear();
     if(previewPanel.open)previewPanel.close();
@@ -1390,7 +1400,8 @@ export function mountGateway(root, options) {
   $('reset-policy').onclick = resetPolicy;
   running = hasPendingTask();
   render();
-  later(pollManagement, 5000);
+  document.addEventListener('visibilitychange', pollManagement, {signal: lifetime.signal});
+  scheduleManagement();
   load().then(async () => {
     if (stopped) return;
     await refreshRuntime();
@@ -1400,5 +1411,5 @@ export function mountGateway(root, options) {
     else if (pendingCore()) followCore(pendingCore());
     else if (pendingGateway() || !gatewayInitialFetched) resumeGateway();
   });
-  return {destroy, refresh: render, refreshStatus, focusPassword, resumeAfterLogin, allowNavigation};
+  return {destroy, refresh(factory) { mountEditor ||= factory; render(); }, refreshStatus, focusPassword, resumeAfterLogin, allowNavigation};
 }

@@ -175,13 +175,32 @@ async function main() {
     const initialBlock=await blockUnknown.isChecked();
     await blockUnknown.setChecked(!initialBlock);
     assert.match(await page.locator('#dirty-count').textContent(),/1 项设置待应用/);
+    await page.evaluate(async()=>{
+      const url=performance.getEntriesByType('resource').find(entry=>entry.name.includes('/feedback.')).name;
+      const {showToast}=await import(url);
+      showToast('保存栏避让检查',{duration:4000});
+    });
+    for(const width of [390,1440]){
+      await page.setViewportSize({width,height:900});
+      await page.waitForFunction(()=>document.querySelector('.ui-feedback-layer')?.getBoundingClientRect().bottom<
+        document.querySelector('#savebar').getBoundingClientRect().top,null,{timeout:2500});
+    }
     await blockUnknown.setChecked(initialBlock);
     assert.match(await page.locator('#dirty-count').textContent(),/0 项设置待应用/);
     assert.equal(await page.locator('#savebar').isVisible(),false);
     await page.getByRole('tab',{name:initialTabName.trim(),exact:true}).click();
     const originalHeading=await page.locator('.ppgw-management [role=status]').textContent();
     const initialReads=configReads;
+    const visibility=hidden=>page.evaluate(value=>{
+      Object.defineProperty(document,'hidden',{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange'));
+    },hidden);
+    await visibility(true);
+    const pausedPolls=managementPolls;
+    await page.waitForTimeout(5200);
+    assert.equal(managementPolls,pausedPolls);
     managementOffline=true;
+    await Promise.all([page.waitForRequest('**/sniffbox/settings/status',{timeout:2000}),visibility(false)]);
     await page.getByText('运行状态暂时无法读取，正在重新连接…',{exact:true}).waitFor({timeout:15000});
     managementOffline=false;
     await page.waitForFunction(text=>document.querySelector('.ppgw-management [role=status]')?.textContent===text,originalHeading,{timeout:15000});

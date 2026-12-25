@@ -6,11 +6,11 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/selection-overview-20261105')),origin='http://127.0.0.1:18891';
-const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:true,mode:'suburl',kernel:'6.1.fixture',
+const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',clash_meta:true,mode:'suburl',kernel:'6.1.fixture',
   timestamp:1793880000,uptime:90061,integration:{data:{boot_id:'fixture-boot-1'}},
   memory:{total:8*1024**3,available:5*1024**3,sniffbox_rss:40*1024**2,sniffbox_uptime:600,clash_rss:80*1024**2,clash_uptime:599,cloudflared_rss:20*1024**2,cloudflared_uptime:500},
   cpu:{model:'Fixture CPU 4-core',cores:4,freq_min:800,freq_max:4200,usage:12.5,per_core:[10,15,20,5],freq:2400,freq_per_core:[2200,2400,2600,2400],temp:51.5,temp_sensor:'Fixture sensor',sniffbox:2.5,clash:3.5,cloudflared:1},
-  interfaces:[{name:'ens18',ipv4:['192.0.2.10/24'],ipv6:['2001:db8::10/64'],gateway:'192.0.2.1',mac:'00:11:22:33:44:55',model:'Fixture NIC',speed:1000,duplex:'full',link:true},
+  interfaces:[{name:'ens18',ipv4:['192.0.2.10/24'],ipv6:Array.from({length:11},(_,i)=>'2001:db8::'+(10+i)+'/64'),gateway:'192.0.2.1',mac:'00:11:22:33:44:55',model:'Fixture NIC',speed:1000,duplex:'full',link:true},
     {name:'docker0',ipv4:[],ipv6:[],mac:'00:00:00:00:00:00',link:true},{name:'veth-test',gateway:'192.0.2.1',ipv4:[],ipv6:[],link:true},{name:'<img src=x onerror="window.untrustedRan=true">',ipv4:[],ipv6:[],link:false}],
   nft:{scope:'fakeip:7.0.0.0/8'},dns:{owner:'sniffbox',trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
   features:{net_rec:true,dns_burn:false,openport:false,openport_port:1080,udp_enable:true,max_rec:9000,net_cleanday:7},
@@ -53,6 +53,20 @@ const fixture={version:'20261105.fixture',clash_version:'v1.19.33',clash_meta:tr
     });
     await sessions.install(page);
     await page.goto(origin+'/ui/#/overview');const overview=page.locator('#overview-page');await overview.getByText('Fixture CPU 4-core',{exact:true}).waitFor();
+    for(const item of [page.locator('#shell-version-line span').first(),overview.locator('[data-field=version]')]){
+      assert.equal(await item.textContent(),'LovestGateWay dev-29cbc57');
+      assert.equal(await item.getAttribute('title'),fixture.version);
+    }
+    assert.match(await overview.locator('[data-field=access-mode]').innerText(),/FakeIP/);
+    assert.match(await overview.locator('[data-field=uptime]').textContent(),/1/);
+    const addresses=overview.locator('[data-interfaces] tr').first().locator('td').nth(1);
+    assert.equal(await addresses.locator('span').innerText(),'192.0.2.10/24\n2001:db8::10/64\n2001:db8::11/64');
+    await addresses.getByRole('button',{name:'+9 个地址'}).click();
+    await page.waitForResponse(response=>response.url().includes('/sniffbox/info/dynamic'));
+    assert.match(await addresses.innerText(),/2001:db8::20/);
+    await addresses.getByRole('button',{name:'收起'}).click();
+    assert.equal(await addresses.locator('button').getAttribute('aria-expanded'),'false');
+    assert.doesNotMatch(await addresses.innerText(),/2001:db8::20/);
     const heroInsets=await overview.locator('.overview-hero>.glass').evaluateAll(cards=>cards.map(card=>parseFloat(getComputedStyle(card).paddingLeft)));
     assert.ok(heroInsets.length===2&&heroInsets.every(padding=>padding>0),'both overview summary cards have inner spacing');
     assert.equal(requests.filter(row=>/\/(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\.[a-f0-9]+\.js$/.test(row.target)).length,0,'unvisited routes must not load on the overview');

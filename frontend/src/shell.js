@@ -1,3 +1,4 @@
+import {displayVersion} from './format.js';
 import {icon} from './icons.js';
 import {restoreSession,loginSession,logoutSession} from './auth.js';
 import {pendingRecoveryJob} from './recovery-job.js';
@@ -145,7 +146,7 @@ function updateInstanceCard(){
     else{badge.textContent='连接中';delete badge.dataset.tone;}
   }
   if(versionLine){
-    const lines=[el('span',{text:'LovestGateWay'+(info?.version?' '+info.version:'')})];
+    const lines=[el('span',{title:info?.version||'',text:'LovestGateWay'+(info?.version?' '+displayVersion(info.version):'')})];
     if(info?.clash_version)lines.push(el('span',{text:(info.clash_meta?'mihomo ':'Clash ')+info.clash_version}));
     versionLine.replaceChildren(...lines);
   }
@@ -388,10 +389,12 @@ async function show(){
   if(rules&&next!=='rules'){rules.dispose();rules=null;rulesHost.remove();rulesHost=null;}
   if(!management&&workspace){gateway?.destroy();gateway=null;workspace.remove();workspace=null;}
 
-  const turn=++routeSequence;let loadedRoute;
+  const turn=++routeSequence;let loadedRoute,mountEditor;
   const loading=document.getElementById('shell-loading');loading.hidden=false;loading.textContent='正在加载页面…';
   try{
-    if(management)loadedRoute=await routeAssets.loadGateway();
+    if(management)[loadedRoute,mountEditor]=await Promise.all([
+      routeAssets.loadGateway(),next==='subscriptions'?routeAssets.loadEditor():undefined,
+    ]);
     else [loadedRoute]=await Promise.all([
       loaders[next](),routeAssets.loadStylesheet(monitorMount[next]?'./monitor.css':routeStyles[next]),
     ]);
@@ -407,11 +410,11 @@ async function show(){
       workspace=el('div',{class:'ppgw-workspace page'});
       const settings=el('div',{class:'ppgw-gateway page'}),editorHost=el('div',{class:'ppgw-subscription-editor',hidden:''});
       workspace.append(settings,editorHost);document.getElementById('shell-content').append(workspace);
-      gateway=mountGateway(settings,{editorHost,navigate,replaceRoute,confirmAction,showDialog,onUnauthorized:expired,requestLogin:()=>login(true),
+      gateway=mountGateway(settings,{editorHost,mountEditor,navigate,replaceRoute,confirmAction,showDialog,onUnauthorized:expired,requestLogin:()=>login(true),
         getInfo:()=>info,
         refreshRuntime:async isCurrent=>{if(isCurrent())await runtime();}});
     }
-    workspace.hidden=false;gateway.refresh();
+    workspace.hidden=false;gateway.refresh(mountEditor);
   }
   else if(next==='overview'){if(!overview){overviewHost=el('div');document.getElementById('shell-content').append(overviewHost);overview=mountOverview(overviewHost,{initialInfo:info,onUnauthorized:expired,onInfo:value=>{info=value;runtimePaused=false;runtimeError=false;updateNav();updateInstanceCard();},onError:()=>{runtimeError=true;updateInstanceCard();}});}}
   else if(next==='proxies'){if(!proxies){proxyHost=el('div');document.getElementById('shell-content').append(proxyHost);proxies=mountProxies(proxyHost,{initialInfo:info,onUnauthorized:expired});}}

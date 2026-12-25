@@ -284,7 +284,12 @@ def render_updates(layout, patch):
         path = PATHS[namespace]; raw = read_bytes(layout, path, b'')
         if namespace in {'ini', 'service'}: updates[path] = render_assignments(raw, fields, namespace)
         else:
-            obj = json.loads(raw) if raw else {}; obj.update(fields)
+            obj = json.loads(raw) if raw else {}
+            if namespace == 'maintenance':
+                # Prune retired keys only on an actual maintenance write.
+                obj.pop('history_enabled', None)
+                obj.pop('history_retention_days', None)
+            obj.update(fields)
             updates[path] = (json.dumps(obj, ensure_ascii=False, indent=2) + '\n').encode()
     if 'PPGW_IPV6' in changes.get('service', {}):
         path = 'etc/lovestgw/network'; raw = read_bytes(layout, path, b'')

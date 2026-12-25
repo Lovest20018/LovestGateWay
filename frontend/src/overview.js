@@ -1,5 +1,5 @@
 let overviewCache=null;
-import {formatBytes} from './format.js';
+import {formatBytes,displayVersion} from './format.js';
 export {formatBytes} from './format.js';
 import {sessionContext} from './auth.js';
 import {icon} from './icons.js';
@@ -202,6 +202,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     <section class="glass overview-health" data-health-card data-tone="good">
       <div class="overview-health-meta"><span data-field="version"></span><span data-field="clash-version"></span><span data-field="mode"></span><span data-field="geo"></span><span class="ui-badge" data-field="health-badge" data-tone="good">实时运行</span></div>
       <h2><span class="overview-health-icon" data-health-icon></span><span data-field="health-title">网关运行中</span></h2>
+      <div class="overview-health-summary"><span class="ui-badge" data-field="access-mode" data-tone="info"></span><span>系统运行时长 <strong data-field="uptime"></strong></span></div>
       <div class="overview-health-links"><a href="#/proxies" data-link-proxies>节点与代理 ↗</a><a href="#/observe?tab=connections">实时连接 ↗</a><a href="#/diagnostics">诊断与维护 ↗</a><a href="#/settings">系统设置 ↗</a></div>
     </section>
     <section class="glass overview-entry" aria-label="网关入口与关键参数">
@@ -275,7 +276,53 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     const ok=await copyText(endpoint);
     showToast(ok?'已复制 FakeIP DNS 地址。':'请选中地址手动复制。',{tone:ok?'success':'error'});
   });
-  let currentProxyEndpoint='';
+  let currentProxyEndpoint='',interfaceSignature;
+  const expandedInterfaces=new Set();
+  function renderInterfaces(items){
+    // Keep keyboard focus and expansion intact across unchanged runtime samples.
+    const signature=JSON.stringify(items||[]);
+    if(interfaceSignature===signature)return;
+    interfaceSignature=signature;
+    const interfaces=page.querySelector('[data-interfaces]');
+    const allInterfaces=list(items),virtual=allInterfaces.filter(item=>!item.gateway&&/^(docker\d*|br-|veth|virbr|lo$)/.test(item.name||'')),shown=allInterfaces.filter(item=>!virtual.includes(item));
+    const buildRows=items=>items.map(item=>{
+      const row=make('tr');
+      const speed=item.link===false?'未连接':number(item.speed)!==null?item.speed+' Mbps'+(item.duplex?' · '+item.duplex:''):'—';
+      row.append(make('td',text(item.name)),addressCell(item),make('td',text(item.gateway)),
+        make('td',text(item.mac),'overview-mac'),make('td',[item.model||item.driver,speed].filter(Boolean).join('\n')));
+      return row;
+    });
+    interfaces.replaceChildren(...buildRows(shown));
+    let virtualBox=page.querySelector('.overview-virtual');
+    if(!virtualBox){virtualBox=make('details',undefined,'overview-virtual');virtualBox.append(make('summary'));const wrap=make('div',undefined,'overview-table-wrap'),table=make('table');table.append(make('tbody'));wrap.append(table);virtualBox.append(wrap);interfaces.closest('.overview-table-wrap').after(virtualBox);}
+    virtualBox.hidden=!virtual.length;virtualBox.querySelector('summary').textContent='虚拟接口（'+virtual.length+'）';virtualBox.querySelector('tbody').replaceChildren(...buildRows(virtual));
+    if(!interfaces.children.length){const cell=make('td',virtual.length?'其他接口已收起':'暂无数据');cell.colSpan=5;interfaces.append(make('tr'));interfaces.firstChild.append(cell);}
+  }
+  function addressCell(item){
+    const addresses=[...list(item.ipv4),...list(item.ipv6)].map(text);
+    const cell=make('td'),content=make('span');
+    cell.append(content);
+    if(addresses.length<=3){
+      content.textContent=addresses.join('\n')||'—';
+      return cell;
+    }
+    const toggle=make('button',undefined,'btn btn-sm overview-address-toggle');
+    toggle.type='button';
+    function draw(){
+      const open=expandedInterfaces.has(item.name);
+      content.textContent=(open?addresses:addresses.slice(0,3)).join('\n');
+      toggle.textContent=open?'收起':'+'+(addresses.length-3)+' 个地址';
+      toggle.setAttribute('aria-expanded',String(open));
+    }
+    toggle.onclick=()=>{
+      if(expandedInterfaces.has(item.name))expandedInterfaces.delete(item.name);
+      else expandedInterfaces.add(item.name);
+      draw();
+    };
+    draw();
+    cell.append(toggle);
+    return cell;
+  }
   copyProxyBtn.addEventListener('click',async()=>{
     if(!currentProxyEndpoint)return;
     const ok=await copyText(currentProxyEndpoint);
@@ -337,7 +384,8 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   }
   function render(){
     const m=data.memory||{},c=data.cpu||{},connections=data.connections||{},traffic=data.traffic||{},features=data.features||{},coreName=m.ovpn_rss!=null?'OpenVPN':data.clash_meta?'mihomo':'Clash';
-    put('version','LovestGateWay '+text(data.version));put('clash-version',data.clash_version?coreName+' '+text(data.clash_version):'');put('mode',modeLabel(data));
+    fields.version.title=data.version||'';
+    put('version','LovestGateWay '+text(displayVersion(data.version)));put('clash-version',data.clash_version?coreName+' '+text(data.clash_version):'');put('mode',modeLabel(data));
     const proxyLink=page.querySelector('[data-link-proxies]');
     if(proxyLink)proxyLink.hidden=!['yaml','suburl'].includes(data.mode);
     const routableHost=selectProxyHost(location.hostname,data.interfaces);
@@ -360,6 +408,8 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('entry-fakeip',text(data.dns?.fake_cidr||data.fakeip?.cidr));
     const handoff=dnsHandoff(data,location.hostname);
     const access=savedManagement?.access_mode;
+    put('access-mode',({fakeip:'LovestDNS 协作 · FakeIP',standalone:'独立网关',legacy:'旧版接入'})[access]||'接入方式待确认');
+    put('uptime',duration(data.uptime));
     const owner=data.dns?.owner||(data.fakeip?.listen?'sniffbox':null);
     put('dns-owner',({sniffbox:'sniffbox',mihomo:'Mihomo',disabled:'未启用'})[owner]||'待确认');
     const scope=data.nft?.scope;
@@ -381,15 +431,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('traffic-down',formatBytes(traffic.downloadTotal));put('traffic-up',formatBytes(traffic.uploadTotal));put('traffic-total',formatBytes(number(traffic.downloadTotal)!==null&&number(traffic.uploadTotal)!==null?traffic.downloadTotal+traffic.uploadTotal:null));
     put('rate-down',formatBytes(previous?.downRate,true));put('rate-up',formatBytes(previous?.upRate,true));put('rate-total',formatBytes(previous?.downRate!=null&&previous?.upRate!=null?previous.downRate+previous.upRate:null,true));
     put('protocols',count(connections.tcp)+' / '+count(connections.udp));put('active','活跃连接 '+count(connections.active));put('mapped',count(data.fakeip?.mapped));put('mapped-active','活跃 FakeIP '+count(connections.fakeip)+' · RealIP '+count(connections.realip));put('clients',count(connections.clients));
-    const interfaces=page.querySelector('[data-interfaces]');
-    const allInterfaces=list(data.interfaces),virtual=allInterfaces.filter(item=>!item.gateway&&/^(docker\d*|br-|veth|virbr|lo$)/.test(item.name||'')),shown=allInterfaces.filter(item=>!virtual.includes(item));
-    const buildRows=items=>items.map(item=>{const row=make('tr');const speed=item.link===false?'未连接':number(item.speed)!==null?item.speed+' Mbps'+(item.duplex?' · '+item.duplex:''):'—';
-      [text(item.name),[...list(item.ipv4),...list(item.ipv6)].map(text).join('\n')||'—',text(item.gateway),text(item.mac),[item.model||item.driver||'',speed].filter(Boolean).join('\n')].forEach((value,index)=>row.append(make('td',value,index===3?'overview-mac':undefined)));return row;});
-    interfaces.replaceChildren(...buildRows(shown));
-    let virtualBox=page.querySelector('.overview-virtual');
-    if(!virtualBox){virtualBox=make('details',undefined,'overview-virtual');virtualBox.append(make('summary'));const wrap=make('div',undefined,'overview-table-wrap'),table=make('table');table.append(make('tbody'));wrap.append(table);virtualBox.append(wrap);interfaces.closest('.overview-table-wrap').after(virtualBox);}
-    virtualBox.hidden=!virtual.length;virtualBox.querySelector('summary').textContent='虚拟接口（'+virtual.length+'）';virtualBox.querySelector('tbody').replaceChildren(...buildRows(virtual));
-    if(!interfaces.children.length){const cell=make('td',virtual.length?'其他接口已收起':'暂无数据');cell.colSpan=5;interfaces.append(make('tr'));interfaces.firstChild.append(cell);}
+    renderInterfaces(data.interfaces);
     page.querySelector('[data-section=cpu]').hidden=!data.cpu;page.querySelector('[data-section=memory]').hidden=!data.memory;
     put('cpu-model',text(c.model));put('cores',number(c.cores)!==null?c.cores+' 核':'');put('cpu-usage',percent(c.usage));put('frequency',number(c.freq)!==null?c.freq+' MHz':'');fields.frequency.title=[['最低',c.freq_min],['最高',c.freq_max]].filter(([,v])=>number(v)!==null).map(([label,v])=>label+' '+v+' MHz').join(' · ');
     put('temperature',number(c.temp)!==null?c.temp.toFixed(1)+' °C':'');fields.temperature.title=text(c.temp_sensor);
@@ -400,9 +442,9 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('memory-used',formatBytes(used));put('memory-free',formatBytes(m.available));put('memory-total',formatBytes(m.total));
     const fraction=used!==null&&m.total>0?Math.min(1,used/m.total):0;page.querySelector('.overview-memory-bar i').style.width=fraction*100+'%';page.querySelector('.overview-memory-bar').setAttribute('aria-label','内存已用 '+(fraction*100).toFixed(1)+'%');
     const blocks=page.querySelector('[data-memory-blocks]');blocks.replaceChildren(...Array.from({length:80},(_,index)=>make('i',undefined,index<Math.round(fraction*80)?'used':'')));put('memory-block-size',number(m.total)!==null?'80 块 · 每块 ≈ '+formatBytes(m.total/80):'');
-    rows(page.querySelector('[data-cpu-processes]'),[['系统运行时长',duration(data.uptime)],...processes.map(([label,key])=>[label,percent(c[key])])]);
+    rows(page.querySelector('[data-cpu-processes]'),processes.map(([label,key])=>[label,percent(c[key])]));
     rows(page.querySelector('[data-memory-processes]'),processes.map(([label,key])=>[label,formatBytes(m[key+'_rss'])+' · '+duration(m[key+'_uptime'])]));
-    rows(page.querySelector('[data-config]'),[['允许管理 IP 段',Array.isArray(data.acl?.admin_cidr)?data.acl.admin_cidr.join(', ')||'全部（建议限制可信网段）':'—',Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'允许所有可到达网关的来源访问管理页面':undefined,Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'overview-acl-warning':undefined],['允许代理客户端 IP 段（含透明 TCP）',Array.isArray(data.acl?.proxy_cidr)?data.acl.proxy_cidr.join(', ')||'全部':'—'],['信任 DNS',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—'],['扩展 DNS',list(data.dns?.ex_dns).join(', ')||'—'],['系统 DNS',list(data.dns?.system).join(', ')||'—'],['FakeIP CIDR 段',text(data.dns?.fake_cidr||data.fakeip?.cidr)],...(data.pplog?[['pplog 上报',text(data.pplog)]]:[])]);
+    rows(page.querySelector('[data-config]'),[['允许管理 IP 段',Array.isArray(data.acl?.admin_cidr)?data.acl.admin_cidr.join(', ')||'全部（建议限制可信网段）':'—',Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'允许所有可到达网关的来源访问管理页面':undefined,Array.isArray(data.acl?.admin_cidr)&&!data.acl.admin_cidr.length?'overview-acl-warning':undefined],['允许代理客户端 IP 段（含透明 TCP）',Array.isArray(data.acl?.proxy_cidr)?data.acl.proxy_cidr.join(', ')||'全部':'—'],['扩展 DNS',list(data.dns?.ex_dns).join(', ')||'—'],['系统 DNS',list(data.dns?.system).join(', ')||'—'],...(data.pplog?[['pplog 上报',text(data.pplog)]]:[])]);
     const featureValues=[['流量记录',features.net_rec],['DNS 硬烧录',features.dns_burn],['SOCKS5/HTTP '+(features.openport_port??'')+' 端口入站',features.openport],['启用 UDP',features.udp_enable],['禁止 BT 下载',data.route?.block_bittorrent],['禁止 QUIC 流量',data.route?.block_quic],['禁止未识别流量',data.route?.block_unknown]];
     page.querySelector('[data-features]').replaceChildren(...featureValues.map(([label,value])=>{const item=make('span',label+' · '+(typeof value==='boolean'?value?'开启':'关闭':'—'),'overview-feature');item.dataset.enabled=String(value===true);return item;}),make('span','记录上限 '+count(features.max_rec)+' · 自动清理 '+(features.net_cleanday===0?'关闭':count(features.net_cleanday)+' 天'),'overview-feature'));
     const pool=data.pool,debug=localStorage.getItem('debug')==='1';page.querySelector('[data-section=pool]').hidden=!pool||!debug;

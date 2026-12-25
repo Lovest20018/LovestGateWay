@@ -256,7 +256,7 @@ async function exercise(browser) {
 }
 
 (async () => {
-  const browser = await chromium.launch({channel: 'chrome', headless: true});
+  const browser = await chromium.launch({channel: process.env.PPGW_BROWSER_CHANNEL || 'chrome', headless: true});
   try {
     console.log(JSON.stringify({syntheticOnly:true,checks:[await exercise(browser)]}));
   } finally { await browser.close(); }

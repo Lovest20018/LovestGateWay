@@ -14,9 +14,8 @@ import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
 import {showToast} from './feedback.js';
 import {mountPpsubPanel} from './ppsub-panel.js';
-import {routingDialog} from './routing-dialog.js';
 import {inspectRouting,addCatalogRules} from './routing-library.js';
-import {groupIcon,iconView,picker} from './routing-icons.js';
+import {groupIcon,iconView} from './routing-icons.js';
 
 export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}) {
   let doc=documentModel(),serial=0,editRevision=0,importSequence=0,stopped=false,editorLocked=true,rulesMutationVersion=0;
@@ -974,8 +973,21 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
     if(openModalDialog(dialog,trigger))textarea.focus({preventScroll:true});
   }
 
-  function openLibrary(trigger,target='',tab='services'){
+  async function loadDialog(trigger,load){
     if(isEditorLocked())return;
+    const revision=editRevision;
+    try{
+      const module=await load();
+      if(!isEditorLocked()&&revision===editRevision&&trigger.isConnected&&!host.hidden)return module;
+    }catch{
+      if(!stopped)showToast('弹窗加载失败，请检查连接后重试。',{tone:'error'});
+    }
+  }
+
+  async function openLibrary(trigger,target='',tab='services'){
+    const module=await loadDialog(trigger,()=>import('./routing-dialog.js'));
+    if(!module)return;
+    const {routingDialog}=module;
     const baseline=JSON.stringify(doc);
     const members=[...new Set([...nodeGroupNames(),...policyGroupNames(),'DIRECT','REJECT'])];
     const {dialog,search}=routingDialog({
@@ -1630,8 +1642,10 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
       if(role){item.dataset.groupIndex=index;item.dataset.groupRole=role;}
       if(role){
         const linked=[...new Set((analysis.byTarget.get(safeName(row.name))||[]).map(e=>analysis.labels.get(e.id)).filter(Boolean))];
-        const selectIcon=button('',()=>{
-          if(isEditorLocked())return;
+        const selectIcon=button('',async()=>{
+          const module=await loadDialog(selectIcon,()=>import('./routing-picker.js'));
+          if(!module)return;
+          const {picker}=module;
           const {dialog,search}=picker({el,button,row,role,choose(id,modal){
             if(!modal.open||isEditorLocked()||!doc[key].includes(row))return;
             modal.close();
@@ -2550,6 +2564,33 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
     }
   }
 
+  function sectionNavigation(){
+    const nav=el('nav',{class:'editor-jumps','aria-label':'编辑器分区'});
+    const sections=[['subs','订阅源'],['policy-groups','策略组'],['node-groups','节点组'],['rules','全局规则']];
+    for(const [id,label] of sections){
+      nav.append(button(label,()=>{
+        const section=body.querySelector('[data-editor-section="'+id+'"]');
+        section.setAttribute('tabindex','-1');
+        section.focus({preventScroll:true});
+        section.scrollIntoView({block:'start'});
+      },{class:'btn btn-ghost btn-sm'}));
+    }
+    function toggleGroups(open){
+      if(isEditorLocked())return;
+      for(const item of body.querySelectorAll('details[data-group-index]')){
+        expanded.set(doc['node-groups'][item.dataset.groupIndex],open);
+        item.open=open;
+        if(open)item._hydrate();
+      }
+      if(open)panel.editorRendered();
+    }
+    nav.append(el('div',{class:'editor-group-actions',role:'group','aria-label':'策略组与节点组'},[
+      button('全部展开',()=>toggleGroups(true),{class:'btn btn-sm'}),
+      button('全部折叠',()=>toggleGroups(false),{class:'btn btn-sm'}),
+    ]));
+    return nav;
+  }
+
   function render(){
     ++editRevision;
     registerKnownNames();
@@ -2565,7 +2606,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
 
     body.replaceChildren(
       list,rulesetList,
-      features(),
+      sectionNavigation(),features(),
       section('subs','订阅提供商',()=>({name:'',url:''}),subscription),
       section('node-groups','策略组',()=>({name:'',subs:[],include:[]}),group,'policy',{analysis,extraFooterButtons:[createFromLibraryBtn,createFromTemplateBtn]}),
       section('node-groups','节点组',()=>({name:'',subs:['all'],include:[]}),group,'node',{analysis}),

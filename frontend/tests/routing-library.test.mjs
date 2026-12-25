@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {libraryRows,inspectRouting,addCatalogRules,availability} from '../src/routing-library.js';
 import {manualRuleEntries} from '../src/editor-rules.js';
-import {groupIcon} from '../src/routing-icons.js';
+import {groupIcon,iconView} from '../src/routing-icons.js';
 
 test('automatic, manual and restored group icons use local identifiers only',()=>{
   const icon=(name,role='policy')=>groupIcon({name},role);
@@ -15,6 +15,36 @@ test('automatic, manual and restored group icons use local identifiers only',()=
   assert.equal(groupIcon({name:'My group'},'policy',['Disney+']),'Disney+');
   assert.equal(groupIcon({name:'日本','x-lovest-icon':'Netflix'},'node'),'Netflix');
   assert.equal(groupIcon({name:'日本','x-lovest-icon':'https://example.org'},'node'),'flag:jp');
+});
+
+test('proxy glyphs keep a stable label while artwork loads, detaches or fails',async()=>{
+  let frame;
+  const previous=globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame=callback=>{frame=callback;};
+  const painted=Promise.withResolvers();
+  const el=tag=>({tag,dataset:{},isConnected:true,replaceChildren(child){
+    this.child=child;
+    if(child)painted.resolve(child);
+  }});
+  try{
+    const icon=iconView(el,'Netflix',{glyphOnly:true});
+    const detached=iconView(el,'YouTube',{glyphOnly:true});
+    detached.isConnected=false;
+    const glyph=icon.dataset.glyph;
+    assert.ok(glyph);
+    assert.equal(icon.child,undefined);
+    frame();
+    const image=await painted.promise;
+    assert.equal(icon.dataset.glyph,undefined);
+    assert.equal(detached.child,undefined);
+    assert.match(image.src,/^data:image\/svg\+xml/);
+    image.onerror();
+    assert.equal(icon.dataset.glyph,glyph);
+    assert.equal(icon.child,undefined);
+  }finally{
+    if(previous===undefined)delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame=previous;
+  }
 });
 
 const catalog={GEOSITE:['disney','category-entertainment','cn','private-test'],GEOIP:['CN']};

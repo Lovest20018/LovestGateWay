@@ -4,10 +4,43 @@ import {showDialog} from './dialog.js';
 import {showToast} from './feedback.js';
 export {pendingRecoveryJob} from './recovery-job.js';
 const services={'lovestgw':'转发核心','lovestgw-settings':'管理任务服务','lovestgw-subscription':'订阅任务服务','lovestgw-maintenance':'核心维护','lovestgw-maintenance.timer':'维护计划'};
-const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',gateway_update_local:'本地上传升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'应用策略',refresh_nodes:'订阅更新'};
+const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',gateway_update_local:'本地上传升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'订阅与策略保存',refresh_nodes:'订阅更新'};
 const sections={configuration:'配置与凭据',assets:'订阅与资源',program:'管理程序与页面',services:'服务定义',runtime_data:'运行数据'};
 const phases={queued:'等待处理',prepared:'准备恢复',validating:'校验',stopping:'停止受影响服务',saving:'保存备份',restoring:'恢复文件',applying:'应用',verifying:'验证运行状态',rolling_back:'回退',rollback_verifying:'验证回退结果',rollback_unconfirmed:'回退待核实',interrupted:'任务中断',complete:'完成',rolled_back:'已回退'};
 const errors={
+  INVALID_CORE_UPLOAD:'本地核心文件或上传参数无效，请重新选择官方 .gz 文件、版本和 SHA256。',
+  CORE_UPLOAD_EXPIRED:'上传任务不存在或已过期，请重新选择文件上传。',
+  CORE_UPLOAD_BUSY:'存在其他待处理的核心上传，请取消原上传或稍后重试。',
+  CORE_UPLOAD_OFFSET:'文件上传位置不一致，请重新选择文件上传。',
+  CORE_UPLOAD_INCOMPLETE:'文件尚未上传完整，请完成上传后安装。',
+  INVALID_OFFLINE_ASSET:'离线文件、版本或 SHA256 参数无效，请核对离线包。',
+  RELEASE_DNS_FAILED:'无法解析 GitHub 域名，请检查这台 Linux 主机的 DNS 设置。',
+  RELEASE_NETWORK_TIMEOUT:'连接 GitHub 超时，请检查这台 Linux 主机的外网连接后重试。',
+  RELEASE_NETWORK_FAILED:'无法连接 GitHub，请检查这台 Linux 主机的外网连接。',
+  RELEASE_TLS_FAILED:'GitHub HTTPS 连接失败，请检查系统时间、CA 证书和网络。',
+  RELEASE_RATE_LIMITED:'GitHub 请求次数已达上限，请稍后重试。',
+  RELEASE_HTTP_FAILED:'GitHub 拒绝请求或服务暂不可用，请稍后重试。',
+  RELEASE_DOWNLOAD_INTERRUPTED:'GitHub 下载中断，请检查网络后重试。',
+  RELEASE_TOO_LARGE:'官方发布信息或下载文件超出允许大小。',
+  RELEASE_ASSET_MISSING:'官方稳定版缺少适用于当前 CPU 和所选型号的 Linux amd64 安装文件。',
+  INVALID_CORE_VARIANT:'Mihomo 型号设置无效，请选择自动、v1、v2 或 v3。',
+  CORE_VARIANT_UNSUPPORTED:'当前系统未确认支持所选 CPU 指令集，请选择自动或较低型号。',
+  MIHOMO_INSTALLED_VERSION_UNKNOWN:'无法确认已安装核心的稳定版版本，已停止自动替换；可使用本地文件更新或回退。',
+  RELEASE_DIGEST_MISSING:'官方发布缺少可信 SHA256 校验信息，已停止安装。',
+  INVALID_STABLE_RELEASE:'官方稳定版信息无效，请稍后重试。',
+  UNSUPPORTED_ARCHITECTURE:'目前仅支持 Linux amd64 架构的 Mihomo。',
+  UNTRUSTED_RELEASE_URL:'下载地址不属于允许的官方来源，已停止下载。',
+  UNTRUSTED_RELEASE_REDIRECT:'官方请求跳转到了未允许的来源，已停止下载。',
+  MIHOMO_CHECKSUM_MISMATCH:'核心文件的大小或 SHA256 不匹配，已停止安装。',
+  MIHOMO_BINARY_TOO_LARGE:'解压后的 Mihomo 超出允许大小。',
+  INVALID_MIHOMO_ELF:'下载文件不是有效的 Linux amd64 Mihomo 程序。',
+  MIHOMO_VERSION_MISMATCH:'下载文件的版本与官方发布不符，已停止安装。',
+  MIHOMO_UPDATE_ROLLED_BACK:'新核心启动验收失败，已撤销本次安装或恢复原核心。',
+  MIHOMO_ROLLBACK_UNAVAILABLE:'尚无可回退的 Mihomo 版本。',
+  MIHOMO_ROLLBACK_FAILED:'回退验收失败，已尝试恢复回退前的核心。',
+  CORE_PERMISSION_DENIED:'维护服务缺少文件访问权限，请检查安装和服务配置。',
+  CORE_DISK_FULL:'维护目录磁盘空间不足，请释放空间后重试。',
+  CORE_OPERATION_FAILED:'核心维护未完成，请检查维护服务状态。',
   LOGIN_REQUIRED:'登录已失效，请重新登录后继续查询同一任务。',
   MANAGEMENT_BUSY:'已有管理任务正在执行，完成后再操作。',
   RECOVERY_REQUIRED:'存在未完成事务，请先预览并恢复中断事务。',
@@ -30,7 +63,13 @@ const errors={
   JOB_ID_REUSED:'任务身份冲突，请保留任务号并核对管理记录。',
 };
 const message=code=>Object.hasOwn(errors,code)?errors[code]:'操作未完成，请核对下方诊断与最近操作记录。';
-export const operationError=row=>row?.error==='MANAGEMENT_BUSY'&&!row.recovery_required&&!['queued','running','applying'].includes(row.status)?'该次操作因其他管理任务占用未执行。':message(row?.error);
+export function operationError(row){
+  if(row?.error==='MANAGEMENT_BUSY'&&!row.recovery_required){
+    if(row.status==='skipped'&&row.kind==='scheduled')return '其他管理任务占用，下次按计划运行。';
+    if(!['queued','running','applying'].includes(row.status))return '该次操作因其他管理任务占用未执行。';
+  }
+  return message(row?.error);
+}
 export const formatDiagnosticTime=value=>Number.isFinite(value)&&value>=86400?new Date(value*1000).toLocaleString():'时间未记录';
 const time=formatDiagnosticTime;
 const el=(tag,attrs={},children=[])=>{const node=document.createElement(tag);for(const[key,value]of Object.entries(attrs)){if(key==='text')node.textContent=value;else if(key.startsWith('on'))node.addEventListener(key.slice(2),value);else node.setAttribute(key,value);}node.append(...children);return node;};
@@ -39,6 +78,10 @@ const button=(text,onclick,extra={})=>el('button',{type:'button',class:'btn',tex
 
 const publicErrors=new Set([...Object.keys(errors),'OPERATION_FAILED','DEPLOY_FAILED_ROLLED_BACK','CONFIG_REVISION_CONFLICT','INVALID_RECOVERY_PREVIEW','INVALID_RECOVERY_REQUEST','REVISION_KEY_REQUIRED','SOURCE_CONFLICT','CORE_NOT_RUNNING','MIHOMO_REQUIRED','ASSET_REQUIRED','SUBSCRIPTION_REQUIRED','INTERFACE_REQUIRED','INTERFACE_IPV4_REQUIRED','NETWORK_RESOURCE_BUSY','LISTENER_UNAVAILABLE','SYSTEM_OPERATION_FAILED','STALE_POLICY_SNAPSHOT']);
 const oneOf=(value,allowed,fallback='unknown')=>allowed.includes(value)?value:fallback;
+function operationKind(row){
+  if(row?.source==='subscription'&&(!row.kind||row.kind==='unknown'))return 'apply';
+  return oneOf(row?.kind,Object.keys(kinds));
+}
 const publicTime=value=>Number.isFinite(value)&&value>=0?value:null;
 export function publicReport(value){
   const safeServices={};for(const name of Object.keys(services))if(value?.services?.[name]&&typeof value.services[name]==='object')safeServices[name]={active:value.services[name].active===true,enabled:value.services[name].enabled===true};
@@ -47,7 +90,7 @@ export function publicReport(value){
     runtime:{state:oneOf(value?.runtime?.state,['running','staged','unknown'])},
     recovery:{required:value?.recovery?.required===true,phase:oneOf(value?.recovery?.phase,[...Object.keys(phases),'none','conflict'])},
     source:{kind:oneOf(value?.source?.kind,['none','local_yaml','remote_yaml','native_ppsub']),policy_state:oneOf(value?.source?.policy_state,['none','invalid','active','source_mismatch']),overridden_sections:Number.isSafeInteger(value?.source?.overridden_sections)&&value.source.overridden_sections>=0?value.source.overridden_sections:0},
-    recent:(Array.isArray(value?.recent)?value.recent:[]).slice(0,20).map(row=>({source:oneOf(row?.source,['settings','subscription','mihomo','gateway']),kind:oneOf(row?.kind,[...Object.keys(kinds),'policy_reset','check','update','rollback','install-local','scheduled','apply']),status:oneOf(row?.status,['queued','running','applying','succeeded','failed','interrupted','applied','unchanged','complete']),phase:oneOf(row?.phase,[...Object.keys(phases),'conflict','installing']),updated_at:publicTime(row?.updated_at),recovery_required:row?.recovery_required===true,...(row?.error?{error:safeCode(row.error)}:{})})),
+    recent:(Array.isArray(value?.recent)?value.recent:[]).slice(0,20).map(row=>({source:oneOf(row?.source,['settings','subscription','mihomo','gateway']),kind:operationKind(row),status:oneOf(row?.status,['queued','running','applying','succeeded','failed','interrupted','applied','unchanged','complete','skipped']),phase:oneOf(row?.phase,[...Object.keys(phases),'conflict','installing']),updated_at:publicTime(row?.updated_at),recovery_required:row?.recovery_required===true,...(row?.error?{error:safeCode(row.error)}:{})})),
     causes:[...new Set((Array.isArray(value?.causes)?value.causes:[]).map(safeCode))]};
 }
 
@@ -123,7 +166,8 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
   }
   function renderReport(value){
     const card=(title,children)=>el('section',{class:'card glass'},[el('div',{class:'card-heading'},[el('h2',{text:title})]),...children]);
-    const rows=Object.entries(value.services||{}).filter(([name])=>Object.hasOwn(services,name)).map(([name,state])=>el('li',{class:'diagnostic-service '+(state.active?'ok':state.enabled?'error':'unknown'),text:services[name]+'：'+(state.active?'运行中':'未运行')+' · '+(state.enabled?'开机启用':'未设为开机启用')}));
+    const units=Object.entries(value.services||{}).filter(([name])=>Object.hasOwn(services,name)&&name!=='lovestgw-maintenance');
+    const rows=units.map(([name,state])=>el('li',{class:'diagnostic-service '+(state.active?'ok':state.enabled?'error':'unknown'),text:services[name]+'：'+(state.active?'运行中':'未运行')+' · '+(state.enabled?'开机启用':'未设为开机启用')}));
     const runtime={running:'核心响应正常',staged:'暂存环境，未执行真实服务验收',unknown:'核心状态尚未确认'};
     const source={none:'未配置订阅',local_yaml:'本地 YAML',remote_yaml:'远程完整配置',native_ppsub:'LovestSub',unknown:'尚未确认'};
     const policy={active:'本地覆盖生效',none:'无本地覆盖',invalid:'本地策略无法校验',source_mismatch:'本地策略与当前来源不一致',unknown:'尚未确认'};
@@ -132,7 +176,7 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
       succeeded:['成功','good'],applied:['已应用','good'],complete:['已完成','good'],
       failed:['失败','error'],interrupted:['中断','error'],
       running:['执行中','info'],queued:['等待中','info'],applying:['应用中','info'],
-      unchanged:['未变化',''],
+      unchanged:['未变化',''],skipped:['已跳过',''],
     };
     const recent=(value.recent||[]).slice(0,20).map(row=>{
       const [label,tone]=statusMeta[row.status]||['待核对',''];
@@ -140,8 +184,10 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
       if(tone)badgeAttrs['data-tone']=tone;
       return el('li',{},[el('div',{class:'operation-heading'},[el('strong',{text:kinds[row.kind]||'管理操作'}),el('span',badgeAttrs)]),el('p',{class:'subtext',text:time(row.updated_at)+(row.error?' · '+operationError(row):'')})]);
     });
-    const serviceStates=Object.entries(value.services||{}).filter(([name])=>Object.hasOwn(services,name)).map(([,state])=>state);
-    const serviceDetails=el('details',{class:'diagnostic-service-details'},[el('summary',{text:'服务状态 · '+serviceStates.filter(state=>state.active).length+'/'+rows.length+' 运行'}),el('ul',{class:'diagnostic-services'},rows)]);
+    const serviceStates=units.map(([,state])=>state);
+    const task=value.services?.['lovestgw-maintenance'];
+    if(task)rows.push(el('li',{class:'diagnostic-service',text:'核心维护：按需/定时触发 · '+(task.active?'执行中':'空闲')}));
+    const serviceDetails=el('details',{class:'diagnostic-service-details'},[el('summary',{text:'服务状态 · '+serviceStates.filter(state=>state.active).length+'/'+serviceStates.length+' 运行'}),el('ul',{class:'diagnostic-services'},rows)]);
     serviceDetails.open=!!overview.querySelector('.diagnostic-service-details')?.open||serviceStates.some(state=>!state.active||!state.enabled);
     overview.replaceChildren(card('当前状态',[el('p',{class:'diagnostic-runtime '+(value.runtime?.state==='running'?'ok':value.recovery?.required?'warn':'unknown'),text:runtime[value.runtime?.state]||runtime.unknown}),serviceDetails,el('p',{class:'subtext',text:'采样时间：'+time(value.generated_at)})]),card('配置来源与故障',[el('p',{text:(source[value.source?.kind]||source.unknown)+' · '+(policy[value.source?.policy_state]||policy.unknown)}),el('p',{text:value.recovery?.required?'存在待核对事务：'+(phases[value.recovery.phase]||'状态未知'):'没有已记录的待恢复事务。'}),causes.length?el('ul',{},causes):el('p',{text:'本次诊断未发现已记录的故障。'}),el('p',{class:'subtext',text:'本页核对网关本机状态；客户端 DNS、路由和透明转发仍需从对应客户端验证。'})]));
     recentHost.replaceChildren(el('div',{class:'card-heading'},[el('h2',{text:'最近操作'}),el('p',{class:'subtext',text:'最近 '+recent.length+' 条管理、订阅与核心维护记录。'})]),recent.length?el('ol',{class:'operation-list'},recent):el('p',{class:'empty-state',text:'暂无操作记录。'}));

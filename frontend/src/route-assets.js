@@ -46,7 +46,6 @@ export function createRouteAssetLoader(document, fetchAsset = globalThis.fetch) 
     return gateway ??= Promise.all([
       import('./gateway.js'),
       loadStylesheet('./gateway.css'),
-      loadStylesheet('./editor.css'),
       loadGatewayTemplate(),
     ]).then(([module]) => module).catch(error => {
       gateway = undefined;
@@ -54,5 +53,10 @@ export function createRouteAssetLoader(document, fetchAsset = globalThis.fetch) 
     });
   }
 
-  return {loadStylesheet, loadGateway};
+  async function loadEditor() {
+    const [module] = await Promise.all([import('./editor.js'), loadStylesheet('./editor.css')]);
+    return module.mountEditor;
+  }
+
+  return {loadStylesheet, loadGateway, loadEditor};
 }

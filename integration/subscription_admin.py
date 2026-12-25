@@ -306,7 +306,7 @@ class Admin:
                 raise ValueError('CONFIG_CHANGED')
             if not POLICY.is_file(): return {'status': 'unchanged'}
             old = POLICY.read_bytes()
-            self.operation = {'id': 'policy-reset-' + str(int(time.time())), 'status': 'applying', 'message': '正在恢复订阅原始分流策略…'}
+            self.operation = {'id': 'policy-reset-' + str(int(time.time())), 'kind': 'policy_reset', 'status': 'applying', 'message': '正在恢复订阅原始分流策略…'}
             thread = threading.Timer(.5, self.reset_worker, args=(old, CONFIG.read_bytes()))
             thread.daemon = True; thread.start()
             return dict(self.operation)
@@ -513,7 +513,7 @@ class Admin:
             if body.get('base_revision') != revision(original):
                 raise ValueError('CONFIG_CHANGED')
             candidate = update_config(original, changes)
-            self.operation = {'id': operation_id, 'status': 'applying', 'message': '正在保存并加载订阅…'}
+            self.operation = {'id': operation_id, 'kind': 'apply', 'status': 'applying', 'message': '正在保存并加载订阅…'}
             # Allow the native panel's 202 response to finish before restarting its core.
             thread = threading.Timer(0.5, self.worker, args=(original, candidate, upload))
             thread.daemon = True

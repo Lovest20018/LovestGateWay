@@ -3,6 +3,8 @@
 .proxies-page .routing-icon{display:inline-flex;vertical-align:middle;justify-content:center;align-items:center;flex:none;width:24px;height:24px;margin-right:7px;background:white;color:#213654;border:1px solid #8894ae38;border-radius:7px;font:15px/1 system-ui;pointer-events:none}
 .proxies-page .routing-icon img{width:75%;height:75%;object-fit:contain}
 .proxies-page .routing-icon[data-glyph]::before{content:attr(data-glyph)}
+:root[data-theme=dark] .proxies-page .routing-icon:not(.routing-disney){background:color-mix(in srgb,var(--panel-solid) 78%,#a7c1e8);border-color:#aec9f04a;color:var(--text)}
+:root[data-theme=dark] .proxies-page .routing-icon img{filter:drop-shadow(0 0 1px #ebf5ff70)}
 .proxies-page .routing-icon.routing-disney{background:linear-gradient(145deg,#163366,#036a80);color:white;font:bold 12px/1 system-ui}
 .proxies-page .proxy-jumps .routing-icon,.proxies-page .proxy-node-choice .routing-icon{width:19px;height:19px;font-size:12px;margin-right:3px}
 .proxies-page .proxy-node-choice .routing-icon{margin-right:0;order:1}

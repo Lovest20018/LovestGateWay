@@ -24,7 +24,10 @@
 
 /* Health Hero & Entry Summary (mirrors LovestDNS SuiteDashboard control grid). */
 .overview-hero{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
-.overview-health{grid-column:span 7;display:grid;gap:10px;align-content:start}
+.overview-health{grid-column:span 7;display:grid;gap:16px;align-content:space-between}
+.overview-health-summary{display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;color:var(--ui-muted);font-size:13px}
+.overview-health-summary strong{font-variant-numeric:tabular-nums;color:var(--text);font-weight:600}
+.overview-address-toggle{display:block;margin-top:6px;color:var(--ui-accent)}
 .overview-entry{grid-column:span 5;display:grid;align-content:start}
 .overview-health-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-size:13px;color:var(--ui-muted)}
 .overview-health h2{display:flex;align-items:center;gap:10px;margin:2px 0 0;font-size:clamp(20px,2vw,25px);font-weight:700;line-height:1.35;letter-spacing:-.4px;color:var(--text)}
@@ -34,7 +37,7 @@
 .overview-health-links{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding-top:10px;border-top:1px solid var(--edge);font-size:13px}
 .overview-health-links a{display:inline-flex;align-items:center;gap:4px;color:var(--ui-accent);font-weight:500}
 .overview-health-links a:hover{text-decoration:underline;text-underline-offset:3px}
-.overview-entry-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:11px 0}
+.overview-entry-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:7px 0}
 .overview-entry-row:first-child{padding-top:0}
 .overview-entry-row:last-child{padding-bottom:0}
 .overview-entry-row+.overview-entry-row{border-top:1px solid var(--edge)}

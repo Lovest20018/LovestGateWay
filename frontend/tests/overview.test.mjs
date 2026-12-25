@@ -1,5 +1,11 @@
 import test from 'node:test';
+import {displayVersion} from '../src/format.js';
 import {dnsHandoff} from '../src/overview.js';
+
+test('only full development Git hashes shorten',()=>{
+  assert.equal(displayVersion('dev-29cbc57'+'a'.repeat(33)),'dev-29cbc57');
+  for(const value of ['dev-29cbc57','v1.19.36','a'.repeat(40),'dev-'+'Z'.repeat(40),'dev-'+'a'.repeat(41)])assert.equal(displayVersion(value),value);
+});
 
 test('LovestDNS guide separates wildcard listener, trusted upstream and route next hop',()=>{
   const data={interfaces:[{ipv4:['192.168.8.99/24']}],fakeip:{listen:'0.0.0.0:5353',cidr:'198.18.0.0/15'}};

@@ -98,6 +98,20 @@ else:
     assert.equal(await page.locator('.editor-section > .item[open]').count(),4,'only the first row of each section starts expanded');
     assert.deepEqual(await page.locator('[data-group-index][open]').evaluateAll(cards=>cards.map(card=>card.dataset.groupIndex)),['1','0']);
     const save=page.locator('[data-ppsub-apply]');assert.equal(await save.isDisabled(),true);
+    const jumps=page.getByRole('navigation',{name:'编辑器分区'});
+    for(const [label,id] of [['订阅源','subs'],['策略组','policy-groups'],['节点组','node-groups'],['全局规则','rules']]){
+      await jumps.getByRole('button',{name:label,exact:true}).click();
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.editorSection),id);
+      assert.equal(new URL(page.url()).hash,'#/subscriptions');
+    }
+    await jumps.getByText('全部展开').click();
+    assert.equal(await page.locator('details[data-group-index][open]').count(),counts.groups);
+    assert.ok(await groups.last().locator('[data-field=name]').isVisible());
+    await jumps.getByText('全部折叠').click();
+    assert.equal(await page.locator('details[data-group-index][open]').count(),0);
+    assert.equal(await page.locator('.subs > .item[open]').count(),1);
+    assert.equal(await save.isDisabled(),true);
+    for(const section of [groups,policies])await section.first().locator('summary').first().click();
     for(const index of [1,2]){
       const card=page.locator(`[data-group-index="${index}"]`),name=card.locator('[data-field=name]');
       // Inline renames reject empty names. Import a malformed document to exercise server-side error mapping.
@@ -198,7 +212,7 @@ else:
 }
 (async()=>{
   await fs.mkdir(evidenceDir,{recursive:true});
-  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const browser=await chromium.launch({channel:process.env.PPGW_BROWSER_CHANNEL||'chrome',headless:true});
   try {
     const results=[];
     for(const width of [1440,375,320]) {

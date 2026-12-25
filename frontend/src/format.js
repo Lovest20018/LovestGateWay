@@ -1,3 +1,7 @@
+export function displayVersion(version){
+  return typeof version==='string'?version.replace(/^(dev-[a-f0-9]{7})[a-f0-9]{33}$/i,'$1'):version;
+}
+
 const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 export function formatBytes(value,rate=false){
   value=number(value);if(value===null)return '—';

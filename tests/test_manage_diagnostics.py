@@ -30,6 +30,20 @@ class SyntheticSystem:
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_public_maintenance_codes_and_legacy_subscription_kind(self):
+        from manage_operations import record
+        from manage_diagnostics import public_code
+        from mihomo_update import ERROR_MESSAGES
+        for code in ERROR_MESSAGES:
+            self.assertEqual(public_code(code), code)
+        self.assertEqual(public_code('private'), 'OPERATION_FAILED')
+        record(self.layout, 'subscription', {'id': 'old', 'status': 'applied'})
+        record(self.layout, 'mihomo', {'id': 'busy', 'kind': 'scheduled', 'status': 'skipped',
+                                        'error': 'MANAGEMENT_BUSY'})
+        recent = {row['source']: row for row in self.diagnostics._recent()}
+        self.assertEqual(recent['subscription']['kind'], 'apply')
+        self.assertEqual(recent['mihomo']['status'], 'skipped')
+
     def test_packaged_worker_sandbox_allows_atomic_restore_without_broad_mounts(self):
         unit = (Path(__file__).resolve().parents[1] / 'deploy/debian/lovestgw-settings.service').read_text()
         self.assertIn('ProtectSystem=strict', unit.splitlines())

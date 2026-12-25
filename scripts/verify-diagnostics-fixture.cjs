@@ -14,6 +14,9 @@ const report={schema:1,generated_at:1793870400,services:{lovestgw:{active:false,
   runtime:{state:'unknown',secret:'do-not-export-runtime'},recovery:{required:true,phase:'interrupted',raw:'do-not-export-journal'},source:{kind:'remote_yaml',policy_state:'active',overridden_sections:2,url:'https://private.invalid/token=do-not-export'},
   recent:[{source:'settings',kind:'restore',status:'failed',phase:'rolled_back',updated_at:1793870400,recovery_required:false,error:'APPLY_FAILED_ROLLED_BACK',message:'do-not-export-raw-error'},{source:'subscription',kind:'policy',status:'applied',phase:'complete',updated_at:1793870400},{source:'subscription',kind:'config',status:'unchanged',phase:'complete',updated_at:1793870400},{source:'<img src=x onerror=alert(1)>',kind:'<img src=x onerror=alert(1)>',status:'failed',phase:'unknown',updated_at:1793870400,error:'do-not-export-private-error'}],causes:['RECOVERY_REQUIRED','https://private.invalid/error'],password:'do-not-export-password',configuration:{secret:'do-not-export-config'}};
 (async()=>{
+  Object.assign(report.services,Object.fromEntries(['lovestgw','lovestgw-subscription','lovestgw-maintenance.timer'].map(name=>[name,{active:true,enabled:true}])));
+  report.services['lovestgw-maintenance']={active:false,enabled:false};
+  report.recent.push({source:'subscription',status:'applied'},{source:'mihomo',status:'failed',kind:'check',error:'RELEASE_RATE_LIMITED'});
   const browser=await chromium.launch({channel:process.env.PPGW_BROWSER_CHANNEL||'chrome',headless:true,...(process.platform==='win32'?{args:['--disable-gpu']}:{})}),context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
   page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(token=>{if(!localStorage.getItem('PaoPaoGateWay'))localStorage.setItem('PaoPaoGateWay',JSON.stringify({favorite:'preserved',clashAPIConfigs:[{secret:token}]}));},hash(password));
@@ -67,6 +70,10 @@ const report={schema:1,generated_at:1793870400,services:{lovestgw:{active:false,
     await diagnosticTabs.waitFor({state:'visible'});
     assert.deepEqual(await diagnosticTabs.locator('a').allTextContents(),['运行诊断','实时日志','备份与恢复','操作记录']);
     await rootView.getByRole('heading',{name:'当前状态',exact:true}).waitFor();
+    const services=rootView.locator('.diagnostic-service-details');
+    assert.equal(await services.locator('summary').innerText(),'服务状态 · 4/4 运行');
+    assert.equal(await services.getAttribute('open'),null);
+    assert.match(await services.textContent(),/按需\/定时触发 · 空闲/);
     await page.screenshot({path:path.join(root,'dist/diagnostics-unified-overview.png')});
     await diagnosticTabs.getByRole('link',{name:'操作记录',exact:true}).click();
     for(const [title,status] of [['策略变更','已应用'],['配置变更','未变化']]){
@@ -75,8 +82,12 @@ const report={schema:1,generated_at:1793870400,services:{lovestgw:{active:false,
     }
     assert.equal(await rootView.locator('#diagnostic-recent details').count(),0);
     report.recent.push({source:'settings',kind:'config',status:'failed',phase:'complete',updated_at:1,recovery_required:false,error:'MANAGEMENT_BUSY'});
+    await rootView.getByText('订阅与策略保存',{exact:true}).waitFor();
+    await rootView.getByText(/GitHub 请求次数已达上限/).waitFor();
+    report.services.lovestgw={active:false,enabled:false};
     report.runtime.state='running';
     await rootView.getByRole('button',{name:'刷新诊断',exact:true}).click();await rootView.getByText(/该次操作因其他管理任务占用未执行/).waitFor();
+    assert.equal(await services.evaluate(node=>node.open),true);
     assert.equal(await rootView.locator('.diagnostic-runtime.ok').count(),1);assert.equal(await rootView.locator('.diagnostic-service.unknown').count(),1);
     await page.screenshot({path:path.join(root,'dist/diagnostics-unified-recent.png')});
     await diagnosticTabs.getByRole('link',{name:'备份与恢复',exact:true}).click();

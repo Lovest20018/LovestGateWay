@@ -157,4 +157,4 @@ const errors = {
 };
 export function message(code) { return errors[code] || (code?.startsWith('INVALID_') ? '字段格式或范围不正确，请检查后重试。' : '操作未完成，请检查配置后重试。'); }
 export const phaseNames = {queued:'等待执行',checking:'检查发行版',downloading:'下载发行包',installing:'备份并安装',validating:'校验配置',fetching:'获取订阅',saving:'保存配置',applying:'应用配置',verifying:'校验与验证',rolling_back:'恢复原配置',complete:'已结束',interrupted:'结果待核实'};
-export const statusNames = {succeeded:'成功',complete:'成功',applied:'已应用',unchanged:'内容未变',failed:'失败',interrupted:'结果待核实',running:'进行中',applying:'进行中',queued:'等待执行'};
+export const statusNames = {succeeded:'成功',complete:'成功',skipped:'已跳过',applied:'已应用',unchanged:'内容未变',failed:'失败',interrupted:'结果待核实',running:'进行中',applying:'进行中',queued:'等待执行'};

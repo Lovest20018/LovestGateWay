@@ -69,7 +69,7 @@ def public(value):
     safe['phase'] = 'interrupted' if interrupted else value.get('stage', 'queued') if status in ACTIVE else 'complete'
     safe['result'] = ('unknown' if interrupted else 'pending' if status in ACTIVE else
                       'failed' if status == 'failed' else value.get('outcome') or
-                      {'applied': 'applied', 'unchanged': 'unchanged', 'succeeded': 'succeeded', 'complete': 'succeeded'}.get(status, 'unknown'))
+                      {'applied': 'applied', 'unchanged': 'unchanged', 'succeeded': 'succeeded', 'complete': 'succeeded', 'skipped': 'skipped'}.get(status, 'unknown'))
     safe['recovery'] = 'check_required' if (interrupted or value.get('recovery') == 'check_required' or
                       value.get('error') in {'ROLLBACK_UNCONFIRMED', 'EXTERNAL_CONFIG_CONFLICT', 'RECOVERY_REQUIRED'}) else 'none'
     return safe

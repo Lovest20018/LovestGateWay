@@ -65,7 +65,9 @@ export function routingDialog({el,button,doc,catalog,target,tab,members,defaultM
       const active=row.sets.every(key=>chosen.has(key));
       const card=button('',()=>{
         for(const key of row.sets)if(active)chosen.delete(key);else chosen.add(key);
+        const focused=card===document.activeElement;
         changed();
+        if(focused)Array.from(grid.children).find(item=>item.dataset.routingName===row.name)?.focus({preventScroll:true});
       },{class:'routing-card','aria-pressed':String(active),'data-routing-name':row.name});
       const title=el('strong',{class:'routing-card-title'});
       if(tab==='services')title.append(iconView(el,row.name));
@@ -132,12 +134,14 @@ export function routingDialog({el,button,doc,catalog,target,tab,members,defaultM
   source.onchange=()=>{draw();review();};
   proxy.onchange=position.onchange=review;
   custom.oninput=review;
-  const body=el('div',{class:'ui-dialog-body routing-body'},[tabs,search,filters,grid,selected]);
+  const catalogPane=el('div',{class:'routing-catalog'},[tabs,search,filters,grid]);
+  const planPane=el('div',{class:'routing-plan'},[selected]);
+  const body=el('div',{class:'ui-dialog-body routing-body'},[catalogPane,planPane]);
   if(create){
     drawMembers();
-    body.append(el('div',{class:'routing-fields'},[name,mode]),el('strong',{text:'策略组成员'}),memberBar);
+    planPane.append(el('div',{class:'routing-fields'},[name,mode]),el('strong',{text:'策略组成员'}),memberBar);
   }
-  body.append(el('div',{class:'routing-fields'},[source,proxy,position]),custom,preview,
+  planPane.append(el('div',{class:'routing-fields'},[source,proxy,position]),custom,preview,
     el('small',{class:'subtext',text:'Bettbox '+version+' · 条数及包含关系来自目录快照。本机状态以最近读取的 GEO 库为准。'}));
   dialog.append(el('h2',{id:'routing-title',text:create?'从服务库创建策略组':'添加到「'+target+'」'}),body,
     el('div',{class:'ui-dialog-footer dialog-actions'},[summary,button('取消',()=>dialog.close()),action]));

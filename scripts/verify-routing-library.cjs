@@ -7,15 +7,15 @@ const {assets}=JSON.parse(fs.readFileSync(path.join(dist,'manifest.json')));
 (async()=>{
   const browser=await launchFixtureBrowser();
   try{
-    for(const width of [1440,390]){
+    for(const width of [1440,960,390,320]){
       const page=await browser.newPage({viewport:{width,height:850}});
       page.setDefaultTimeout(5000);
-      const errors=[];
+      const errors=[],loaded=new Set();
       page.on('pageerror',error=>errors.push(error.message));
       await page.route('**/*',route=>{
         const file=path.basename(new URL(route.request().url()).pathname);
         if(file==='test')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset=utf-8><meta name="viewport" content="width=device-width"><link rel=stylesheet href="/'+assets['core.css']+'"><link rel=stylesheet href="/'+assets['editor.css']+'"><main></main>'});
-        if(Object.values(assets).includes(file))return route.fulfill({path:path.join(dist,file)});
+        if(Object.values(assets).includes(file)){loaded.add(file);return route.fulfill({path:path.join(dist,file)});}
         if(file==='config')return route.fulfill({json:{base_revision:'test',settings_revision:'test',config:{subs:[],rules:[{priority:10,fixrule:['MATCH,DIRECT']}],'node-groups':[{name:'A',subs:[],include:['DIRECT']}]},geo_catalog:{GEOSITE:['disney','openai'],GEOIP:['CN']}}});
         return route.fulfill({json:{base_revision:'test',ppsub_write_allowed:true}});
       });
@@ -27,12 +27,19 @@ const {assets}=JSON.parse(fs.readFileSync(path.join(dist,'manifest.json')));
       },assets);
       const click=text=>page.getByRole('button',{name:text,exact:true}).click();
       const iconPicker=page.locator('dialog.routing-icon-dialog');
+      await page.getByRole('button',{name:'更换图标 · A'}).waitFor();
+      for(const label of ['routing-dialog.js','routing-picker.js','routing-icons-data.js'])assert.ok(!loaded.has(assets[label]),label);
       await click('更换图标 · A');
+      await iconPicker.locator('img').first().waitFor();
+      assert.ok(loaded.has(assets['routing-picker.js']));
+      assert.ok(!loaded.has(assets['routing-dialog.js']));
       const icons=await iconPicker.locator('img').evaluateAll(async nodes=>{
         await Promise.all(nodes.map(img=>img.decode()));
         return nodes.filter(img=>img.naturalWidth&&img.src.startsWith('data:image/svg+xml')).length;
       });
       assert.ok(icons>=150);
+      await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+      assert.notEqual(await iconPicker.locator('.routing-icon img').first().evaluate(img=>getComputedStyle(img.parentElement).backgroundColor),'rgb(255, 255, 255)');
       assert.ok(await iconPicker.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
       await iconPicker.getByRole('searchbox').fill('奈飞');
       await click('Netflix');
@@ -43,9 +50,23 @@ const {assets}=JSON.parse(fs.readFileSync(path.join(dist,'manifest.json')));
       await click('从服务库创建');
       const dialog=page.locator('dialog.routing-dialog');
       const search=dialog.getByRole('searchbox');
+      await search.waitFor();
+      assert.ok(loaded.has(assets['routing-dialog.js']));
+      assert.ok(await search.evaluate(node=>node===document.activeElement));
+      const catalog=await dialog.locator('.routing-catalog').boundingBox();
+      const plan=await dialog.locator('.routing-plan').boundingBox();
+      if(width>=960)assert.ok(catalog.x+catalog.width<=plan.x);
+      else assert.ok(catalog.y+catalog.height<=plan.y+1);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({state:'detached'});
+      assert.equal(await page.evaluate(()=>document.activeElement.textContent),'从服务库创建');
+      await click('从服务库创建');
       await search.fill('迪士尼');
       assert.equal(await dialog.locator('.routing-disney').innerText(),'D+');
-      await dialog.locator('[data-routing-name="Disney+"]').click();
+      const disney=dialog.locator('[data-routing-name="Disney+"]');
+      await disney.press('Space');
+      assert.equal(await disney.getAttribute('aria-pressed'),'true');
+      assert.ok(await disney.evaluate(node=>node===document.activeElement));
       assert.match(await dialog.getByLabel('策略组名称').inputValue(),/Disney/);
       await search.fill('gpt');
       await dialog.locator('[data-routing-name="ChatGPT"]').click();

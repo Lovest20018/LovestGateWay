@@ -19,6 +19,74 @@ class OperationHistoryTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
 
+    def test_scheduled_check_respects_real_management_lock(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import maintenance
+        from manage_common import operation_lock
+        from mihomo_update import Updater
+        state = self.layout.path('var/lib/lovestgw/maintenance')
+        updater = Updater(state=state)
+        # Different threads have independent reentrant lock ownership.
+        with (ThreadPoolExecutor(1) as worker, operation_lock(self.layout),
+              patch.object(maintenance, 'STATE', state), patch.object(maintenance, 'Updater', return_value=updater),
+              patch.object(sys, 'argv', ['maintenance.py', 'scheduled']), patch('time.sleep') as sleep,
+              patch.object(updater, '_check') as fetch, patch('builtins.print')):
+            worker.submit(maintenance.main, self.layout).result(timeout=5)
+            fetch.assert_not_called()
+            self.assertEqual(sleep.call_count, 3)
+            row = history(self.layout)[0]
+            self.assertEqual((row['kind'], row['status'], row['error']), ('scheduled', 'skipped', 'MANAGEMENT_BUSY'))
+
+    def test_scheduled_contention_and_failure(self):
+        import maintenance
+        state = self.layout.path('var/lib/lovestgw/maintenance')
+        busy = ManagementError('MANAGEMENT_BUSY')
+        with (patch.object(maintenance, 'STATE', state), patch.object(maintenance, 'Updater') as factory,
+              patch.object(maintenance, 'Path') as config, patch('time.sleep') as sleep,
+              patch.object(sys, 'argv', ['maintenance.py', 'scheduled']), patch('builtins.print')):
+            config.return_value.read_bytes.return_value = b'{"auto_update":true,"history_enabled":false}'
+            updater = factory.return_value
+            updater.check.side_effect = [busy, None]
+            updater.status.return_value = {'update_available': True}
+            updater.update.side_effect = busy
+            maintenance.main(self.layout)
+            self.assertEqual(updater.check.call_count, 2)
+            self.assertEqual(updater.update.call_count, 4)
+            self.assertEqual(sleep.call_count, 4)
+            current = json.loads((state / 'operation.json').read_bytes())
+            self.assertEqual(current['status'], 'skipped')
+            self.assertEqual(history(self.layout)[0]['result'], 'skipped')
+            config.return_value.read_bytes.side_effect = [b'{"auto_update":true}', b'{"auto_update":false}']
+            updater.check.side_effect = None
+            maintenance.main(self.layout)
+            self.assertEqual(updater.update.call_count, 5)
+            self.assertEqual(history(self.layout)[0]['status'], 'complete')
+            sleep.reset_mock()
+            updater.check.side_effect = ManagementError('RECOVERY_REQUIRED')
+            with self.assertRaises(SystemExit):
+                maintenance.main(self.layout)
+            self.assertEqual(history(self.layout)[0]['error'], 'RECOVERY_REQUIRED')
+            sleep.assert_not_called()
+            sys.argv[1] = 'check'
+            updater.check.side_effect = busy
+            with self.assertRaises(SystemExit):
+                maintenance.main(self.layout)
+            self.assertEqual(history(self.layout)[0]['status'], 'failed')
+            sleep.assert_not_called()
+
+    def test_scheduled_skip_never_overwrites_active_owner(self):
+        import maintenance
+        state = self.layout.path('var/lib/lovestgw/maintenance')
+        begin_mihomo(self.layout, state, 'update')
+        before = (state / 'operation.json').read_bytes()
+        with (patch.object(maintenance, 'STATE', state), patch('manage_operations.alive', return_value=True),
+              patch.object(sys, 'argv', ['maintenance.py', 'scheduled']), patch('time.sleep'),
+              patch('builtins.print'), patch.object(maintenance, 'Updater') as factory):
+            maintenance.main(self.layout)
+            factory.return_value.check.assert_not_called()
+            self.assertEqual((state / 'operation.json').read_bytes(), before)
+            self.assertEqual(history(self.layout)[0]['status'], 'skipped')
+
     def test_restart_retains_task_identity_without_claiming_failure_or_replaying(self):
         task = Operation(self.layout, {'id': 'refresh_fixture_001', 'kind': 'refresh_nodes', 'status': 'applying'})
         task.update(stage='verifying')

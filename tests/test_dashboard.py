@@ -183,8 +183,18 @@ class DashboardTests(unittest.TestCase):
                              ['region.js'])
             self.assertEqual([label for label in dynamic_imports if 'region.js' in dynamic_imports[label]],
                              ['shell.js'])
-            self.assertEqual(dynamic_imports['route-assets.js'], {'gateway.js'})
-            self.assertLessEqual({'gateway-copy.js','gateway-view.js','editor.js'}, static_imports['gateway.js'])
+            self.assertEqual(dynamic_imports['route-assets.js'], {'gateway.js','editor.js'})
+            self.assertLessEqual({'gateway-copy.js','gateway-view.js'}, static_imports['gateway.js'])
+            self.assertEqual(dynamic_imports['editor.js'], {'routing-dialog.js', 'routing-picker.js'})
+            self.assertEqual(dynamic_imports['routing-icons.js'], {'routing-icons-data.js'})
+            for route in ('gateway.js', 'proxies.js'):
+                pending, seen = [route], {route}
+                while pending:
+                    for label in static_imports[pending.pop()] - seen:
+                        seen.add(label)
+                        pending.append(label)
+                self.assertTrue(seen.isdisjoint({'editor.js', 'editor-rules.js', 'ppsub-panel.js',
+                                                 'routing-data.js', 'routing-icons-data.js'}), seen)
             self.assertIn('ppsub-panel.js',static_imports['editor.js'])
             pending = ['shell.js', 'overview.js']
             startup = set(pending)

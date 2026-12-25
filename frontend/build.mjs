@@ -3,6 +3,7 @@ import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
+import {iconIndex} from './src/routing-icon-index.js';
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'..');
 const src=join(here,'src');
 const textFile=async path=>(await readFile(path,'utf8')).replaceAll('\r\n','\n');
@@ -39,13 +40,15 @@ export async function build(output=join(here,'dist')) {
     const source=await textFile(join(src,name));
     await emit(name,name.endsWith('.css')?layerOrder+'\n'+source:source);
   }
+  // Inline the small matching index. No rule data or SVG payload in the proxy graph.
+  await emit('routing-icon-index.js','export const iconIndex='+JSON.stringify(iconIndex)+';\n');
   // Emit dependencies before their importers so each import uses the emitted content hash.
   for(const name of [
     'feedback.js','format.js','model.js','url-privacy.js','auth.js','icons.js','proxy-model.js','rule-model.js',
     'monitor-model.js','dialog.js','monitor-view.js','client-remarks.js','connection-model.js',
     'traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js',
     'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor-rules.js','routing-data.js','routing-library.js',
-    'routing-icons-data.js','routing-icons.js','routing-dialog.js','editor.js','gateway.js',
+    'routing-icons-data.js','routing-icons.js','routing-picker.js','routing-dialog.js','editor.js','gateway.js',
     'recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js',
     'connections.js','traffic.js','distribution.js','logs.js','region.js','route-assets.js','shell.js',
   ]) {

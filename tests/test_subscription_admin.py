@@ -11,6 +11,28 @@ from manage_common import Layout
 
 
 class SubscriptionTests(unittest.TestCase):
+    def test_apply_and_reset_kinds_persist_without_request_data(self):
+        from manage_operations import history
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            layout = Layout(temp)
+            config, policy = root / 'ppgw.ini', root / 'policy.json'
+            config.write_bytes(b'#paopao-gateway\nmode=free\n')
+            policy.write_bytes(b'{}')
+            (root / 'bin').mkdir()
+            (root / 'bin/clash').touch()
+            base = admin.revision(config.read_bytes())
+            with (patch.object(admin, 'CODE', root), patch.object(admin, 'CONFIG', config),
+                  patch.object(admin, 'POLICY', policy), patch.object(admin.threading, 'Timer')):
+                manager = admin.Admin(layout)
+                manager.apply({'kind': 'url', 'operation_id': 'apply-test', 'base_revision': base,
+                               'value': 'https://example.org/private-source'})
+                manager.operation.update(status='applied')
+                manager.reset_policy({'base_revision': base})
+            rows = history(layout)
+            self.assertEqual({row['kind'] for row in rows}, {'apply', 'policy_reset'})
+            self.assertNotIn('private-source', json.dumps(rows))
+
     def test_saved_group_icons_only_returns_named_choices(self):
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(Path(temp))

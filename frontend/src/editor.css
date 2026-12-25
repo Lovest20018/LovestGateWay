@@ -4,6 +4,10 @@
 .source-editor .editor-body {display:flex;flex-direction:column;gap:16px;min-width:0}
 .source-editor .editor-body>:is(.monitor,.editor-section) {width:100%;min-width:0}
 .source-editor .editor-section,.source-editor .monitor {padding:16px 18px;border:1px solid var(--edge);border-left:3px solid var(--down);border-radius:var(--r-card);background:var(--panel);margin:0}
+.source-editor .editor-jumps,.editor-group-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.source-editor .editor-jumps {padding:8px;border:1px solid var(--edge);border-radius:var(--r-card);background:var(--panel)}
+.editor-group-actions {margin-inline-start:auto}
+.source-editor [data-editor-section] {scroll-margin-top:calc(var(--suite-topbar-height,64px) + 16px)}
 .source-editor .editor-section.subs {border-left-color:var(--up)}
 .source-editor .editor-section.policy-groups {border-left-color:var(--down)}
 .source-editor .editor-section.groups {border-left-color:var(--lock)}
@@ -141,11 +145,24 @@
 .routing-icon-button:hover,.routing-icon-button:focus-visible {border-color:var(--brand)}
 .routing-icon {display:inline-flex;flex:none;width:26px;height:26px;align-items:center;justify-content:center;border:1px solid #8894ae38;border-radius:8px;background:#fff;color:#213654;overflow:hidden;font:16px/1 system-ui}
 .routing-icon img {display:block;object-fit:contain;width:19px;height:19px}
+:root[data-theme=dark] .routing-icon:not(.routing-disney){background:color-mix(in srgb,var(--panel-solid) 78%,#a7c1e8);border-color:#aec9f04a;color:var(--text)}
+:root[data-theme=dark] .routing-icon img{filter:drop-shadow(0 0 1px #ebf5ff70)}
 .routing-icon.routing-disney {background:linear-gradient(145deg,#163366,#036a80);color:white;font:bold 14px/1 system-ui;letter-spacing:-.5px}
-.routing-body {display:flex;flex-direction:column;gap:12px;min-width:0}
+.routing-body,.routing-catalog,.routing-plan {display:flex;flex-direction:column;gap:12px;min-width:0}
+.routing-catalog,.routing-plan {flex:none}
+@media(min-width:960px){
+  .editor-dialog.routing-dialog {--ui-dialog-width:1180px}
+  .routing-dialog .routing-body {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(340px,1fr);gap:20px;height:min(68dvh,720px)}
+  .routing-catalog,.routing-plan {overflow:auto;min-height:0;padding:3px;overscroll-behavior:contain}
+  .routing-plan {border-inline-start:1px solid var(--edge);padding-inline-start:18px}
+  .routing-dialog .routing-grid {flex:1;min-height:120px;max-height:none;align-content:start}
+}
+@media(max-width:959px){
+  .routing-dialog .routing-grid {max-height:none;overflow:visible}
+}
 .routing-tabs,.routing-fields,.routing-selected {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .routing-tabs button[aria-pressed=true] {color:var(--brand);background:var(--brand-soft);border-color:var(--brand)}
-.routing-fields .input {flex:1 1 165px;min-width:0}
+.routing-fields .input {flex:1 1 196px;min-width:0}
 .routing-body [hidden],.routing-selected:empty,.routing-preview:empty {display:none}
 .routing-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:8px;max-height:min(34vh,340px);overflow:auto;flex:none;padding:2px;overscroll-behavior:contain}
 .routing-card {display:grid;align-content:start;gap:5px;text-align:left;padding:11px 12px;background:var(--panel);border:1px solid var(--edge);border-radius:10px;color:inherit;cursor:pointer;font:inherit;overflow-wrap:anywhere}

@@ -18,6 +18,7 @@ from manage_backup import BackupStore, generated, managed, retired, current_serv
 from manage_common import ManagementError, digest, operation_lock, read_bytes, require_idle, write_json
 from manage_config import ConfigManager, JOURNAL
 from manage_runtime import SERVICES
+from mihomo_update import ERROR_MESSAGES as MIHOMO_ERRORS
 
 HEX = re.compile(r'^[0-9a-f]{64}$')
 BACKUP_ID = re.compile(r'^[0-9]{14}-[0-9a-f]{12}$')
@@ -26,7 +27,7 @@ OP_KINDS = {'config', 'policy', 'policy_reset', 'asset', 'backup', 'restore', 'r
             'check', 'update', 'rollback', 'install-local', 'scheduled', 'apply', 'refresh_nodes',
             'gateway_check', 'gateway_update', 'gateway_update_local'}
 STATUSES = {'queued', 'running', 'applying', 'succeeded', 'failed', 'interrupted',
-            'applied', 'unchanged', 'complete'}
+            'applied', 'unchanged', 'complete', 'skipped'}
 PHASES = {'checking', 'downloading', 'queued', 'prepared', 'validating', 'saving', 'applying', 'verifying', 'rolling_back',
           'stopping', 'restoring', 'installing', 'complete', 'rolled_back', 'conflict',
           'rollback_verifying', 'rollback_unconfirmed', 'interrupted'}
@@ -46,7 +47,7 @@ CODES = {'GATEWAY_RELEASE_CHECK_FAILED', 'GATEWAY_DOWNLOAD_FAILED', 'GATEWAY_REL
          'SOURCE_CONFLICT', 'CORE_NOT_RUNNING', 'MIHOMO_REQUIRED', 'ASSET_REQUIRED',
          'SUBSCRIPTION_REQUIRED', 'INTERFACE_REQUIRED', 'INTERFACE_IPV4_REQUIRED',
          'NETWORK_RESOURCE_BUSY', 'LISTENER_UNAVAILABLE', 'SYSTEM_OPERATION_FAILED',
-         'STALE_POLICY_SNAPSHOT', 'JOB_ID_REUSED'}
+         'STALE_POLICY_SNAPSHOT', 'JOB_ID_REUSED'} | set(MIHOMO_ERRORS)
 SECTIONS = ('configuration', 'assets', 'program', 'services', 'runtime_data')
 
 
@@ -198,8 +199,11 @@ class Diagnostics:
                 if not isinstance(value, dict): continue
                 status = value.get('status')
                 interrupted = status in {'queued', 'running', 'applying'} and alive(value.get('execution')) is False
+                kind = value.get('kind')
+                if not kind and value.get('source') == 'subscription':
+                    kind = 'apply'
                 row = {'source': value.get('source') if value.get('source') in {'settings', 'subscription', 'mihomo', 'gateway'} else 'unknown',
-                       'kind': value.get('kind') if value.get('kind') in OP_KINDS else 'unknown',
+                       'kind': kind if kind in OP_KINDS else 'unknown',
                        'status': 'interrupted' if interrupted else status if status in STATUSES else 'unknown',
                        'phase': 'interrupted' if interrupted else value.get('phase') if value.get('phase') in PHASES else 'unknown',
                        'updated_at': timestamp(value.get('updated_at')),
