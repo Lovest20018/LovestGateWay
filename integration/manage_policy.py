@@ -13,7 +13,7 @@ from clash_ppsub import (fingerprint, running_document, running_materialized_doc
                          rename_rule, rename_rule_providers, rename_references, apply_features,
                          DEFAULT_RULE_BEHAVIOR, DEFAULT_RULE_INTERVAL)
 
-POLICY = 'etc/paopaogw/files/clash-policy.json'
+POLICY = 'etc/lovestgw/files/clash-policy.json'
 GROUP_FIELDS = ('name', 'type', 'proxies', 'use', 'url', 'interval')
 PROVIDER_FIELDS = ('name', 'url', 'behavior', 'format', 'interval', 'proxy')
 GROUP_TYPES = {'select', 'url-test', 'fallback', 'load-balance'}

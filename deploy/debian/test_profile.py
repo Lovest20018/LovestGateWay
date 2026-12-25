@@ -14,7 +14,7 @@ def assignments(raw, changes):
 
 
 def enable(root=Path('/')):
-    config = root / 'etc/paopaogw'
+    config = root / 'etc/lovestgw'
     ini = config / 'files/ppgw.ini'
     raw = ini.read_text(encoding='utf-8')
     credential = config / 'proxy-auth'
@@ -42,4 +42,4 @@ def enable(root=Path('/')):
 
 if __name__ == '__main__':
     enable()
-    print('Test features enabled. Proxy credentials: /etc/paopaogw/proxy-auth; private addresses only.')
+    print('Test features enabled. Proxy credentials: /etc/lovestgw/proxy-auth; private addresses only.')

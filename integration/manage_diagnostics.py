@@ -75,10 +75,10 @@ def service_states(value):
 
 
 def section(path):
-    if path.startswith('usr/') or path.startswith('var/lib/paopaogw/clash/clash-dashboard/ui/'): return 'program'
+    if path.startswith('usr/') or path.startswith('var/lib/lovestgw/clash/clash-dashboard/ui/'): return 'program'
     if path.startswith('etc/systemd/'): return 'services'
     if path.startswith('var/'): return 'runtime_data'
-    if path.startswith('etc/paopaogw/files/') and path != 'etc/paopaogw/files/ppgw.ini': return 'assets'
+    if path.startswith('etc/lovestgw/files/') and path != 'etc/lovestgw/files/ppgw.ini': return 'assets'
     return 'configuration'
 
 
@@ -88,12 +88,12 @@ def volatile_runtime(path):
     Persisted provider payloads, dashboard programs, tokens, hosts and unknown
     managed files remain bound even when stored under var/lib.
     """
-    return (path.startswith('var/lib/paopaogw/logs/')
-            or path in {'var/lib/paopaogw/subscriptions/status.json',
-                        'var/lib/paopaogw/subscriptions/schedule.json',
-                        'var/lib/paopaogw/clash/cache.db',
-                        'var/lib/paopaogw/clash/cache.db-shm',
-                        'var/lib/paopaogw/clash/cache.db-wal'})
+    return (path.startswith('var/lib/lovestgw/logs/')
+            or path in {'var/lib/lovestgw/subscriptions/status.json',
+                        'var/lib/lovestgw/subscriptions/schedule.json',
+                        'var/lib/lovestgw/clash/cache.db',
+                        'var/lib/lovestgw/clash/cache.db-shm',
+                        'var/lib/lovestgw/clash/cache.db-wal'})
 
 
 class Diagnostics:
@@ -108,7 +108,7 @@ class Diagnostics:
         self.progress = lambda stage: None
 
     def _key(self):
-        key = read_bytes(self.layout, 'etc/paopaogw/revision-key')
+        key = read_bytes(self.layout, 'etc/lovestgw/revision-key')
         if not key: raise ManagementError('REVISION_KEY_REQUIRED')
         return key
 
@@ -308,8 +308,8 @@ class Diagnostics:
             if unit in services: effective[unit] = dict(services[unit])
         scope = self._scope(index, full)
         programs = any(scope['program'][key] for key in ('added', 'modified', 'removed'))
-        worker = 'paopaogw-settings'
-        worker_unit = 'etc/systemd/system/paopaogw-settings.service'
+        worker = 'lovestgw-settings'
+        worker_unit = 'etc/systemd/system/lovestgw-settings.service'
         targets = index['files'] if index else {}
         worker_unit_changed = (full or worker_unit in targets) and self._file_change(worker_unit, targets.get(worker_unit)) not in {None, 'unchanged'}
         worker_state_preserved = bool(worker in preserved and worker in desired and desired[worker] != services.get(worker))
@@ -327,7 +327,7 @@ class Diagnostics:
                 'expires_at': claims['expires'], 'scope': scope, 'full': full,
                 'target_services': desired, 'effective_services': effective,
                 'impact': {'service_restart': sorted(unit for unit, state in effective.items() if state['active'] and unit not in preserved),
-                           'connections_may_drop': bool(services.get('paopaogw', {}).get('active') or effective.get('paopaogw', {}).get('active')),
+                           'connections_may_drop': bool(services.get('lovestgw', {}).get('active') or effective.get('lovestgw', {}).get('active')),
                            'historical_credentials_may_return': bool(index),
                            'program_files_changed': programs, 'version_may_change': programs,
                            'settings_worker_restart_required': bool((programs or worker_unit_changed) and worker in preserved),

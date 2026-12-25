@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-CODE = Path('/usr/local/lib/paopaogw')
+CODE = Path('/usr/local/lib/lovestgw')
 sys.path.insert(0, str(CODE))
 from core_client import CoreClient
 from mihomo_update import Updater
@@ -15,8 +15,8 @@ from subscription_admin import update_config, Admin, atomic_write, config_values
 from clash_ppsub import feature_options, apply_features, logical_document, running_document, source_identity
 import yaml
 
-ROOT = Path('/var/lib/paopaogw')
-CONFIG = Path('/etc/paopaogw/files/ppgw.ini')
+ROOT = Path('/var/lib/lovestgw')
+CONFIG = Path('/etc/lovestgw/files/ppgw.ini')
 client = CoreClient(ROOT / 'core-token')
 report = {'environment': 'disposable Debian release-validation, synthetic configuration only', 'checks': {}}
 
@@ -39,7 +39,7 @@ def wait_info(mode=None):
 
 
 def restart(mode):
-    subprocess.run(['systemctl', 'restart', 'paopaogw'], check=True, timeout=45)
+    subprocess.run(['systemctl', 'restart', 'lovestgw'], check=True, timeout=45)
     return wait_info(mode)
 
 
@@ -48,7 +48,7 @@ def main():
     initial = wait_info('free')
     assert all(initial['features'][key] for key in ('openport', 'udp_enable', 'net_rec', 'dns_burn'))
     assert initial['route']['block_quic'] is False
-    assert 'PPGW_IPV6="yes"' in Path('/etc/paopaogw/service.env').read_text()
+    assert 'PPGW_IPV6="yes"' in Path('/etc/lovestgw/service.env').read_text()
     assert 'ppgw_tproxy6' in run('nft', 'list', 'table', 'ip6', 'ppgw')
     assert subprocess.run(['pgrep', '-x', 'cloudflared'], capture_output=True).returncode == 1
     report['checks']['new_install_test_defaults_and_no_cloudflared'] = True
@@ -102,7 +102,7 @@ def main():
     materialized = apply_features(runtime_doc, features)
     candidate = ROOT / 'admin/advanced-fixture.yaml'
     atomic_write(candidate, yaml.safe_dump(materialized).encode())
-    pid = run('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value')
+    pid = run('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value')
     subprocess.run(['nsenter', '-t', pid, '-m', '--', str(CODE / 'bin/clash'), '-t',
                     '-d', '/etc/config/clash', '-f', str(candidate)], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=40)
@@ -128,7 +128,7 @@ def main():
 
     # HUP updates only safe fields, keeping process/boot identity.
     pid = run('pgrep', '-x', 'sniffbox'); before = wait_info('yaml')['integration']
-    controller = run('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value')
+    controller = run('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value')
     private_ini = Path('/proc') / controller / 'root/tmp/ppgw.ini'
     previous = private_ini.read_bytes()
     private_ini.write_bytes(update_config(previous, {'box': 'route.block_quic=true'}))

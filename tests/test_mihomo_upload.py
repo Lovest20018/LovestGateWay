@@ -18,7 +18,7 @@ class UploadTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.store = UploadStore(Path(self.temp.name) / 'var/lib/paopaogw/maintenance')
+        self.store = UploadStore(Path(self.temp.name) / 'var/lib/lovestgw/maintenance')
         self.identifier = 'a' * 32
         self.raw = b'uploaded archive bytes'
 
@@ -77,7 +77,7 @@ class UploadTests(unittest.TestCase):
         self.assertFalse(self.store.directory(self.identifier).exists())
 
     def test_management_transaction_and_exclusive_writer_prevent_upload(self):
-        journal = self.store.layout.path('var/lib/paopaogw/admin/transaction.json')
+        journal = self.store.layout.path('var/lib/lovestgw/admin/transaction.json')
         journal.parent.mkdir(parents=True); journal.write_text('{"phase":"installing"}')
         with self.assertRaisesRegex(ManagementError, 'RECOVERY_REQUIRED'): self.begin()
         journal.write_text('{"phase":"complete"}')

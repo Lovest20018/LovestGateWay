@@ -8,7 +8,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta
 from manage_common import ManagementError, atomic_write
 
-STATE = 'var/lib/paopaogw/subscriptions/schedule.json'
+STATE = 'var/lib/lovestgw/subscriptions/schedule.json'
 
 
 def identity(row):
@@ -16,8 +16,8 @@ def identity(row):
 
 
 def source_path(layout):
-    local = layout.path('etc/paopaogw/files/ppsub.json')
-    return local if local.is_file() else layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+    local = layout.path('etc/lovestgw/files/ppsub.json')
+    return local if local.is_file() else layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json')
 
 
 def providers(layout):
@@ -110,7 +110,7 @@ _projection_lock = threading.Lock()
 
 def saved_projection(layout, key):
     """Cache only safe metadata, never retain raw node YAML or credentials."""
-    path = layout.path('var/lib/paopaogw/subscriptions/' + key + '.json')
+    path = layout.path('var/lib/lovestgw/subscriptions/' + key + '.json')
     with _projection_lock:
         stat = path.stat()
         signature = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
@@ -132,7 +132,7 @@ def saved_projection(layout, key):
 def provider_status(layout, settings, now=None):
     now = time.time() if now is None else now
     state = read_state(layout)
-    try: cached = json.loads(layout.path('var/lib/paopaogw/subscriptions/status.json').read_bytes())
+    try: cached = json.loads(layout.path('var/lib/lovestgw/subscriptions/status.json').read_bytes())
     except (OSError, ValueError): cached = {}
     # Status is tied to the name AND URL. A stale name-only status cannot attest
     # to nodes for a newly edited subscription URL.

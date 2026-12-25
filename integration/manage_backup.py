@@ -12,24 +12,24 @@ from manage_common import ManagementError, atomic_write, read_bytes, write_json,
 def generated(path):
     return '__pycache__' in path.split('/') or path.endswith(('.pyc', '.pyo'))
 
-ROOTS = ('etc/paopaogw', 'usr/local/lib/paopaogw', 'var/lib/paopaogw')
-UNITS = ('paopaogw.service', 'paopaogw-subscription.service',
-         'paopaogw-settings.service',
-         'paopaogw-maintenance.service', 'paopaogw-maintenance.timer',
-         'paopaogw-core-action@.service', 'paopaogw-gateway-update@.service')
-EXACT = {'usr/local/bin/ppgw-admin', *(f'etc/systemd/system/{name}' for name in UNITS)}
+ROOTS = ('etc/lovestgw', 'usr/local/lib/lovestgw', 'var/lib/lovestgw')
+UNITS = ('lovestgw.service', 'lovestgw-subscription.service',
+         'lovestgw-settings.service',
+         'lovestgw-maintenance.service', 'lovestgw-maintenance.timer',
+         'lovestgw-core-action@.service', 'lovestgw-gateway-update@.service')
+EXACT = {'usr/local/bin/lovestgw-admin', *(f'etc/systemd/system/{name}' for name in UNITS)}
 
 
 # Older snapshots may reference the retired units with or without the suffix.
-RETIRED_UNITS = ('paopaogw-api.service', 'paopaogw-observe.service')
-RETIRED_MODULES = tuple(f'usr/local/lib/paopaogw/{name}.py'
+RETIRED_UNITS = ('lovestgw-api.service', 'lovestgw-observe.service')
+RETIRED_MODULES = tuple(f'usr/local/lib/lovestgw/{name}.py'
                         for name in ('gateway_api', 'staged_probe', 'observe', 'history_store'))
-RETIRED_FILES = {'etc/paopaogw/api.json', 'etc/paopaogw/read-token',
+RETIRED_FILES = {'etc/lovestgw/api.json', 'etc/lovestgw/read-token',
                  *(f'etc/systemd/system/{name}' for name in RETIRED_UNITS)}
 
 
 def retired(path):
-    return path in RETIRED_FILES or path.startswith('var/lib/paopaogw/history/')
+    return path in RETIRED_FILES or path.startswith('var/lib/lovestgw/history/')
 
 
 def current_services(states):
@@ -40,12 +40,12 @@ def current_services(states):
 def managed(path):
     if retired(path): return False
     return (path in EXACT or any(path == root or path.startswith(root + '/') for root in ROOTS)) and not (
-        path.startswith('var/lib/paopaogw/admin/') or path in {'usr/local/lib/paopaogw/bin/clash',
-        'usr/local/lib/paopaogw/bin/clash.previous'})
+        path.startswith('var/lib/lovestgw/admin/') or path in {'usr/local/lib/lovestgw/bin/clash',
+        'usr/local/lib/lovestgw/bin/clash.previous'})
 
 
 class BackupStore:
-    base = 'var/backups/paopaogw'
+    base = 'var/backups/lovestgw'
     def __init__(self, layout): self.layout = layout
     def directory(self, identifier):
         if not re.fullmatch(r'[0-9]{14}-[0-9a-f]{12}', identifier): raise ManagementError('INVALID_BACKUP_ID')
@@ -134,7 +134,7 @@ class BackupStore:
         if any(target['files'].get(path) for path in RETIRED_MODULES):
             target['files'] = {p: r for p, r in target['files'].items()
                                if p not in EXACT and not p.startswith((
-                                   'usr/local/lib/paopaogw/', 'var/lib/paopaogw/clash/clash-dashboard/ui/'))}
+                                   'usr/local/lib/lovestgw/', 'var/lib/lovestgw/clash/clash-dashboard/ui/'))}
             target['preserve_program'] = True
         return target
 
@@ -160,7 +160,7 @@ class BackupStore:
         try: current = auto_update(read_bytes(self.layout, path))
         except ValueError: current = None
         if current != enabled:
-            desired['paopaogw-maintenance.timer'] = {'active': enabled, 'enabled': enabled}
+            desired['lovestgw-maintenance.timer'] = {'active': enabled, 'enabled': enabled}
         return desired
 
     def restore(self, identifier, expected=None):

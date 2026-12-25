@@ -21,27 +21,27 @@ class WebSettingsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name); self.callbacks = []; self.system = FakeSystem()
-        ini = self.layout.path('etc/paopaogw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
+        ini = self.layout.path('etc/lovestgw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
         ini.write_text('#paopao-gateway\nmode=free\nnet_rec=yes\nclash_web_password=original-private-password\nsuburl=https://example.com/?token=private-subscription\n')
-        self.layout.path('etc/paopaogw/revision-key').write_text('private-key-for-fixture')
+        self.layout.path('etc/lovestgw/revision-key').write_text('private-key-for-fixture')
         self.admin = SettingsAdmin(self.layout, self.system, start_job=self.callbacks.append)
-        token = self.layout.path('var/lib/paopaogw/core-token'); token.parent.mkdir(parents=True, exist_ok=True); token.write_text('a' * 64)
+        token = self.layout.path('var/lib/lovestgw/core-token'); token.parent.mkdir(parents=True, exist_ok=True); token.write_text('a' * 64)
 
     def request(self, patch=None): return {'base_revision': settings_revision(self.layout), 'patch': patch or {'ini': {'max_rec': 9}}}
     def job(self, identifier='a' * 32, payload=None): return {'id': identifier, 'kind': 'config', 'payload': payload or self.request()}
 
     def test_preview_is_redacted_side_effect_free_and_checks_revision(self):
-        before = self.layout.path('etc/paopaogw/files/ppgw.ini').read_bytes()
+        before = self.layout.path('etc/lovestgw/files/ppgw.ini').read_bytes()
         value = self.admin.preview(self.request({'ini': {'clash_web_password': 'new-secret-password-long'}}))
         self.assertEqual(value['action'], 'reload')
         self.assertNotIn('new-secret-password-long', json.dumps(value))
-        self.assertEqual(self.layout.path('etc/paopaogw/files/ppgw.ini').read_bytes(), before)
-        self.assertFalse(self.layout.path('var/backups/paopaogw').exists())
+        self.assertEqual(self.layout.path('etc/lovestgw/files/ppgw.ini').read_bytes(), before)
+        self.assertFalse(self.layout.path('var/backups/lovestgw').exists())
         bad = self.request(); bad['base_revision'] = '0' * 64
         with self.assertRaisesRegex(ManagementError, 'CONFIG_REVISION_CONFLICT'): self.admin.preview(bad)
 
     def test_authenticated_config_exposes_proxy_username_without_password(self):
-        ini = self.layout.path('etc/paopaogw/files/ppgw.ini')
+        ini = self.layout.path('etc/lovestgw/files/ppgw.ini')
         ini.write_text(ini.read_text() + 'openport_auth=proxy-user:private-proxy-password\n')
         value = self.admin.show()
         self.assertEqual(value['proxy_username'], 'proxy-user')
@@ -57,7 +57,7 @@ class WebSettingsTests(unittest.TestCase):
         before = settings_revision(self.layout)
         def change_after_read(layout):
             settings = load_settings(layout)
-            ini = layout.path('etc/paopaogw/files/ppgw.ini')
+            ini = layout.path('etc/lovestgw/files/ppgw.ini')
             ini.write_text(ini.read_text() + 'openport_auth=another-user:another-password\n')
             return settings
         with patch('manage_config.load_settings', side_effect=change_after_read):
@@ -72,7 +72,7 @@ class WebSettingsTests(unittest.TestCase):
         self.assertEqual(self.admin.submit(body)['status'], 'queued')
         self.assertEqual(self.admin.submit(body)['status'], 'queued')
         self.assertEqual(len(self.callbacks), 1)
-        for path in self.layout.path('var/lib/paopaogw/admin/web-jobs').glob('*.json'):
+        for path in self.layout.path('var/lib/lovestgw/admin/web-jobs').glob('*.json'):
             self.assertNotIn('new-secret-password-long', path.read_text())
         changed = self.job(payload=self.request({'ini': {'clash_web_password': 'different-secret-long'}}))
         with self.assertRaisesRegex(ManagementError, 'JOB_ID_REUSED'): self.admin.submit(changed)
@@ -84,12 +84,12 @@ class WebSettingsTests(unittest.TestCase):
         self.assertNotIn('private-subscription', public); self.assertNotIn('new-secret-password-long', public)
 
     def test_failed_job_retains_previous_configuration_and_public_error(self):
-        before = self.layout.path('etc/paopaogw/files/ppgw.ini').read_bytes()
+        before = self.layout.path('etc/lovestgw/files/ppgw.ini').read_bytes()
         self.system.fail = True
         body = self.job(); self.admin.submit(body); self.callbacks.pop()()
         value = self.admin.job(body['id'])
         self.assertEqual(value['status'], 'failed'); self.assertEqual(value['error'], 'APPLY_FAILED_ROLLED_BACK')
-        self.assertEqual(self.layout.path('etc/paopaogw/files/ppgw.ini').read_bytes(), before)
+        self.assertEqual(self.layout.path('etc/lovestgw/files/ppgw.ini').read_bytes(), before)
 
     def test_interrupted_jobs_are_reported_after_service_restart(self):
         body = self.job(); self.admin.submit(body)
@@ -105,14 +105,14 @@ class WebSettingsTests(unittest.TestCase):
             first = self.admin.status()
             self.admin.status()
             self.assertEqual(revision.call_count,1)
-            asset = self.layout.path('etc/paopaogw/files/externally-added.yaml')
+            asset = self.layout.path('etc/lovestgw/files/externally-added.yaml')
             asset.write_text('rules: []')
             self.admin.status()
             self.assertEqual(revision.call_count,2)
             asset.unlink()
             self.admin.status()
             self.assertEqual(revision.call_count,3)
-            external=self.layout.path('etc/paopaogw/network')
+            external=self.layout.path('etc/lovestgw/network')
             external.write_text('external network change')
             self.admin.status()
             self.assertEqual(revision.call_count,4)
@@ -140,7 +140,7 @@ class WebSettingsTests(unittest.TestCase):
         value = self.admin.preview(self.request({'maintenance': {'auto_update': False}}))
         self.assertEqual(value['effects']['core'], 'none')
         self.assertEqual(value['effects']['services'], ['maintenance_timer'])
-        self.layout.path('etc/paopaogw/files/clash-policy.json').write_text('{}')
+        self.layout.path('etc/lovestgw/files/clash-policy.json').write_text('{}')
         request = self.request({'ini': {'mode': 'suburl', 'suburl': 'https://example.net/config'}})
         with self.assertRaisesRegex(ManagementError, 'SOURCE_CONFLICT'): self.admin.preview(request)
         request['reset_source'] = True
@@ -166,7 +166,7 @@ class WebSettingsTests(unittest.TestCase):
             if isinstance(source, str): self.assertGreater(len(encoded), 1100000)
             with opener.open(Request(origin + '/api/preview', encoded, headers), timeout=10) as response:
                 self.assertEqual(json.load(response)['action'], 'restart')
-        self.assertFalse(self.layout.path('etc/paopaogw/files/ppsub.json').exists())
+        self.assertFalse(self.layout.path('etc/lovestgw/files/ppsub.json').exists())
 
     def test_http_requires_admin_auth_and_same_origin_and_keeps_paths_fixed(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler); server.admin = self.admin

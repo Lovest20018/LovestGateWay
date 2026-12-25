@@ -15,11 +15,11 @@ from manage_diagnostics import Diagnostics
 
 
 class SyntheticSystem:
-    preserve_units = {'paopaogw-settings'}
+    preserve_units = {'lovestgw-settings'}
 
     def __init__(self):
-        self.states = {'paopaogw': {'active': False, 'enabled': False},
-                       'paopaogw-settings': {'active': True, 'enabled': True}}
+        self.states = {'lovestgw': {'active': False, 'enabled': False},
+                       'lovestgw-settings': {'active': True, 'enabled': True}}
         self.calls = []
 
     def status(self): return {name: dict(state) for name, state in self.states.items()}
@@ -31,13 +31,13 @@ class SyntheticSystem:
 
 class DiagnosticsTests(unittest.TestCase):
     def test_packaged_worker_sandbox_allows_atomic_restore_without_broad_mounts(self):
-        unit = (Path(__file__).resolve().parents[1] / 'deploy/debian/paopaogw-settings.service').read_text()
+        unit = (Path(__file__).resolve().parents[1] / 'deploy/debian/lovestgw-settings.service').read_text()
         self.assertIn('ProtectSystem=strict', unit.splitlines())
         writable = set(next(line for line in unit.splitlines() if line.startswith('ReadWritePaths=')).split('=', 1)[1].split())
         # An atomic file replacement needs the parent directory writable in the
         # service namespace, including the launcher and managed systemd units.
-        for parent in ('/etc/paopaogw', '/var/lib/paopaogw', '/var/backups/paopaogw',
-                       '/usr/local/lib/paopaogw', '/usr/local/bin', '/etc/systemd/system'):
+        for parent in ('/etc/lovestgw', '/var/lib/lovestgw', '/var/backups/lovestgw',
+                       '/usr/local/lib/lovestgw', '/usr/local/bin', '/etc/systemd/system'):
             self.assertIn(parent, writable)
         self.assertFalse(writable & {'/', '/etc', '/usr', '/usr/local', '/var'})
 
@@ -48,11 +48,11 @@ class DiagnosticsTests(unittest.TestCase):
         self.system = SyntheticSystem()
         self.now = 1000
         self.diagnostics = Diagnostics(self.layout, self.system, clock=lambda: self.now)
-        self.ini = self.layout.path('etc/paopaogw/files/ppgw.ini')
+        self.ini = self.layout.path('etc/lovestgw/files/ppgw.ini')
         self.ini.parent.mkdir(parents=True)
         self.ini.write_text('#paopao-gateway\nmode=free\nclash_web_password=historical-private-password\n')
-        self.layout.path('etc/paopaogw/revision-key').write_text('diagnostic-private-key')
-        self.program = self.layout.path('usr/local/lib/paopaogw/build.json')
+        self.layout.path('etc/lovestgw/revision-key').write_text('diagnostic-private-key')
+        self.program = self.layout.path('usr/local/lib/lovestgw/build.json')
         self.program.parent.mkdir(parents=True)
         self.program.write_text('{"version":"private-build-label"}')
         self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
@@ -70,28 +70,28 @@ class DiagnosticsTests(unittest.TestCase):
         return value
 
     def test_subscription_recovery_preview_and_execution_restore_only_core_and_provider_snapshot(self):
-        self.system.states['paopaogw'] = {'active': True, 'enabled': True}
-        provider = 'var/lib/paopaogw/subscriptions/' + 'a' * 64 + '.json'
+        self.system.states['lovestgw'] = {'active': True, 'enabled': True}
+        provider = 'var/lib/lovestgw/subscriptions/' + 'a' * 64 + '.json'
         self.layout.path(provider).parent.mkdir(parents=True)
         self.layout.path(provider).write_bytes(b'old provider')
         backup = BackupStore(self.layout).create([provider], {'kind': 'subscription'})
         self.layout.path(provider).write_bytes(b'candidate provider')
         self.journal(kind='subscription', restart=True, backup=backup,
-                     restore_services={'paopaogw': self.system.states['paopaogw']},
+                     restore_services={'lovestgw': self.system.states['lovestgw']},
                      expected={provider: [digest(b'old provider'), digest(b'candidate provider')]})
         self.system.command = lambda *args: self.system.calls.append(args)
         preview = self.diagnostics.preview_recover({})
         self.assertEqual(preview['action'], 'recover')
         self.assertEqual(preview['backup'], backup)
-        self.assertEqual(set(preview['target_services']), {'paopaogw'})
+        self.assertEqual(set(preview['target_services']), {'lovestgw'})
         result = self.diagnostics.execute_recover({'preview_token': preview['preview_token']})
         self.assertEqual(result['status'], 'rolled_back')
         self.assertEqual(self.layout.path(provider).read_bytes(), b'old provider')
-        self.assertIn(('systemctl', 'restart', 'paopaogw'), self.system.calls)
-        self.assertFalse(any(isinstance(call, tuple) and call[-1] != 'paopaogw' for call in self.system.calls))
+        self.assertIn(('systemctl', 'restart', 'lovestgw'), self.system.calls)
+        self.assertFalse(any(isinstance(call, tuple) and call[-1] != 'lovestgw' for call in self.system.calls))
 
     def test_report_backup_listing_and_previews_are_read_only_and_redacted(self):
-        write_json(self.layout, 'var/lib/paopaogw/admin/operations/settings-fixture.json',
+        write_json(self.layout, 'var/lib/lovestgw/admin/operations/settings-fixture.json',
                    {'source': 'settings', 'kind': 'secret-object-name', 'status': 'failed', 'phase': 'complete',
                     'updated_at': 1, 'error': 'SECRET_ERROR_https://private.test/token',
                     'message': 'private-exception-password', 'result': {'config': 'secret'},
@@ -111,7 +111,7 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertNotIn(text, raw)
 
     def test_historical_failures_do_not_become_current_causes(self):
-        write_json(self.layout, 'var/lib/paopaogw/admin/operations/settings-history.json',
+        write_json(self.layout, 'var/lib/lovestgw/admin/operations/settings-history.json',
                    {'source': 'settings', 'kind': 'config', 'status': 'failed',
                     'updated_at': 1, 'error': 'MANAGEMENT_BUSY'})
         report = self.diagnostics.report()
@@ -130,7 +130,7 @@ class DiagnosticsTests(unittest.TestCase):
     def test_scope_counts_full_deletion_program_changes_and_preserved_worker(self):
         self.ini.write_text('new persistent settings')
         self.program.write_text('new program')
-        extra = self.layout.path('etc/paopaogw/files/private-name.yaml'); extra.write_text('url: secret')
+        extra = self.layout.path('etc/lovestgw/files/private-name.yaml'); extra.write_text('url: secret')
         preview = self.preview()
         self.assertEqual(preview['scope']['configuration']['modified'], 1)
         self.assertEqual(preview['scope']['program']['modified'], 1)
@@ -141,37 +141,37 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertTrue(preview['impact']['historical_credentials_may_return'])
 
     def test_partial_restore_plans_timer_in_both_directions(self):
-        maintenance = 'etc/paopaogw/maintenance.json'
-        self.system.states['paopaogw'] = {'active': True, 'enabled': False}
+        maintenance = 'etc/lovestgw/maintenance.json'
+        self.system.states['lovestgw'] = {'active': True, 'enabled': False}
         for enabled in (True, False):
             write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': enabled})
             self.backup = BackupStore(self.layout).create([maintenance], {'kind': 'config'})
             write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': not enabled})
             preview = self.preview()
-            self.assertEqual(preview['target_services']['paopaogw-maintenance.timer'], {'active': enabled, 'enabled': enabled})
-            self.assertEqual(preview['target_services']['paopaogw'], self.system.states['paopaogw'])
+            self.assertEqual(preview['target_services']['lovestgw-maintenance.timer'], {'active': enabled, 'enabled': enabled})
+            self.assertEqual(preview['target_services']['lovestgw'], self.system.states['lovestgw'])
             self.diagnostics.execute_restore(self.payload(preview))
             self.assertEqual(self.system.states, preview['target_services'])
 
     def test_restoring_legacy_fields_keeps_manual_timer_choice(self):
-        maintenance = 'etc/paopaogw/maintenance.json'
+        maintenance = 'etc/lovestgw/maintenance.json'
         write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': True})
         self.backup = BackupStore(self.layout).create([maintenance], {'kind': 'config'})
         write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': True})
         manual = {'active': True, 'enabled': False}
-        self.system.states['paopaogw-maintenance.timer'] = manual
+        self.system.states['lovestgw-maintenance.timer'] = manual
         desired = self.preview()['target_services']
-        self.assertEqual(desired['paopaogw-maintenance.timer'], manual)
+        self.assertEqual(desired['lovestgw-maintenance.timer'], manual)
 
     def test_legacy_full_backup_restores_settings_without_retired_services_or_program(self):
         index_path = BackupStore(self.layout).directory(self.backup) / 'index.json'
         index = json.loads(index_path.read_bytes())
-        old_paths = ['etc/paopaogw/api.json', 'etc/paopaogw/read-token',
-                     'var/lib/paopaogw/history/observations.sqlite3', 'usr/local/lib/paopaogw/gateway_api.py']
-        for unit in ('paopaogw-api', 'paopaogw-observe'):
+        old_paths = ['etc/lovestgw/api.json', 'etc/lovestgw/read-token',
+                     'var/lib/lovestgw/history/observations.sqlite3', 'usr/local/lib/lovestgw/gateway_api.py']
+        for unit in ('lovestgw-api', 'lovestgw-observe'):
             index['metadata']['services'][unit] = {'active': True, 'enabled': True}
             old_paths.append('etc/systemd/system/' + unit + '.service')
-        for name in old_paths: index['files'][name] = index['files']['usr/local/lib/paopaogw/build.json']
+        for name in old_paths: index['files'][name] = index['files']['usr/local/lib/lovestgw/build.json']
         index_path.write_text(json.dumps(index))
         self.ini.write_text('mode=free')
         self.program.write_text('current')
@@ -184,16 +184,16 @@ class DiagnosticsTests(unittest.TestCase):
         for name in old_paths: self.assertFalse(self.layout.path(name).exists())
 
     def test_partial_backup_keeps_current_services_and_unrelated_files(self):
-        self.backup = BackupStore(self.layout).create(['etc/paopaogw/files/ppgw.ini'],
-                      {'kind': 'config', 'services': {'paopaogw': {'active': True, 'enabled': True}}})
-        extra = self.layout.path('etc/paopaogw/files/extra.yaml'); extra.write_text('keep')
+        self.backup = BackupStore(self.layout).create(['etc/lovestgw/files/ppgw.ini'],
+                      {'kind': 'config', 'services': {'lovestgw': {'active': True, 'enabled': True}}})
+        extra = self.layout.path('etc/lovestgw/files/extra.yaml'); extra.write_text('keep')
         preview = self.preview()
         self.assertFalse(preview['full'])
         self.assertEqual(preview['scope']['assets']['removed'], 0)
         self.assertEqual(preview['target_services'], self.system.status())
 
     def test_legacy_bytecode_snapshot_is_verified_but_never_restored(self):
-        cache = self.layout.path('usr/local/lib/paopaogw/__pycache__/synthetic.cpython-314.pyc')
+        cache = self.layout.path('usr/local/lib/lovestgw/__pycache__/synthetic.cpython-314.pyc')
         cache.parent.mkdir(); cache.write_bytes(b'historical-bytecode')
         name = cache.relative_to(self.layout.root).as_posix()
         self.backup = BackupStore(self.layout).create([name], {'kind': 'config'})
@@ -211,7 +211,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertFalse(cache.exists())
 
     def test_settings_unit_changes_require_worker_restart_but_other_units_do_not(self):
-        for name in ('paopaogw-settings', 'paopaogw-subscription'):
+        for name in ('lovestgw-settings', 'lovestgw-subscription'):
             unit = self.layout.path('etc/systemd/system/' + name + '.service')
             unit.parent.mkdir(parents=True, exist_ok=True); unit.write_text('historical unit')
             self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
@@ -219,16 +219,16 @@ class DiagnosticsTests(unittest.TestCase):
             preview = self.preview()
             self.assertEqual(preview['scope']['services']['modified'], 1)
             self.assertFalse(preview['impact']['program_files_changed'])
-            self.assertEqual(preview['impact']['settings_worker_restart_required'], name == 'paopaogw-settings')
+            self.assertEqual(preview['impact']['settings_worker_restart_required'], name == 'lovestgw-settings')
             unit.write_text('historical unit')
 
     def test_preserved_settings_service_state_difference_is_explicit(self):
         original = self.system.status()
-        original['paopaogw-settings'] = {'active': False, 'enabled': False}
+        original['lovestgw-settings'] = {'active': False, 'enabled': False}
         self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': original})
         preview = self.preview()
-        self.assertEqual(preview['target_services']['paopaogw-settings'], original['paopaogw-settings'])
-        self.assertEqual(preview['effective_services']['paopaogw-settings'], self.system.states['paopaogw-settings'])
+        self.assertEqual(preview['target_services']['lovestgw-settings'], original['lovestgw-settings'])
+        self.assertEqual(preview['effective_services']['lovestgw-settings'], self.system.states['lovestgw-settings'])
         self.assertTrue(preview['impact']['settings_worker_state_preserved'])
         self.assertFalse(preview['impact']['settings_worker_restart_required'])
         result = self.diagnostics.execute_restore(self.payload(preview))
@@ -237,7 +237,7 @@ class DiagnosticsTests(unittest.TestCase):
     def test_corrupt_target_is_listed_without_content_and_never_executed(self):
         index = BackupStore(self.layout).index(self.backup)
         record = next(record for record in index['files'].values() if record)
-        data = self.layout.path(f'var/backups/paopaogw/{self.backup}/data/{record["data"]}')
+        data = self.layout.path(f'var/backups/lovestgw/{self.backup}/data/{record["data"]}')
         data.write_bytes(b'corrupt-private')
         listing = self.diagnostics.backups({})
         self.assertEqual(listing['backups'][0]['integrity'], 'invalid')
@@ -249,7 +249,7 @@ class DiagnosticsTests(unittest.TestCase):
         payload = self.payload()
         index = BackupStore(self.layout).index(self.backup)
         record = next(record for record in index['files'].values() if record)
-        self.layout.path(f'var/backups/paopaogw/{self.backup}/data/{record["data"]}').write_bytes(b'changed')
+        self.layout.path(f'var/backups/lovestgw/{self.backup}/data/{record["data"]}').write_bytes(b'changed')
         with self.assertRaisesRegex(ManagementError, 'BACKUP_CHECKSUM_MISMATCH'):
             self.diagnostics.execute_restore(payload)
         self.assertEqual(self.system.calls, [])
@@ -257,8 +257,8 @@ class DiagnosticsTests(unittest.TestCase):
     def test_external_settings_program_asset_add_and_service_change_expire_preview(self):
         changes = [lambda: self.ini.write_text('externally changed'),
                    lambda: self.program.write_text('externally changed'),
-                   lambda: self.layout.path('etc/paopaogw/files/new.yaml').write_text('new'),
-                   lambda: self.system.states['paopaogw'].update(enabled=True)]
+                   lambda: self.layout.path('etc/lovestgw/files/new.yaml').write_text('new'),
+                   lambda: self.system.states['lovestgw'].update(enabled=True)]
         for change in changes:
             payload = self.payload()
             change()
@@ -271,7 +271,7 @@ class DiagnosticsTests(unittest.TestCase):
         for action in ('restore', 'recover'):
             if action == 'recover': self.journal()
             for change in (lambda: self.program.write_text('changed during ' + action),
-                           lambda: self.system.states['paopaogw'].update(enabled=not self.system.states['paopaogw']['enabled'])):
+                           lambda: self.system.states['lovestgw'].update(enabled=not self.system.states['lovestgw']['enabled'])):
                 def concurrent_scope(index, full):
                     self.assertGreaterEqual(operation_lock_descriptor(self.layout), 0)
                     value = original(index, full)
@@ -327,28 +327,28 @@ class DiagnosticsTests(unittest.TestCase):
         payload = self.payload()
         index = BackupStore(self.layout).index(self.backup)
         index['metadata']['kind'] = 'deploy'
-        write_json(self.layout, f'var/backups/paopaogw/{self.backup}/index.json', index)
+        write_json(self.layout, f'var/backups/lovestgw/{self.backup}/index.json', index)
         with self.assertRaisesRegex(ManagementError, 'STALE_RECOVERY_PREVIEW'):
             self.diagnostics.execute_restore(payload)
         self.assertEqual(self.system.calls, [])
 
     def test_volatile_state_changes_do_not_invalidate_persistent_revision(self):
         payload = self.payload()
-        for name in ('var/lib/paopaogw/history/observations.sqlite3',
-                     'var/lib/paopaogw/logs/controller.log',
-                     'var/lib/paopaogw/subscriptions/schedule.json',
-                     'var/lib/paopaogw/subscriptions/status.json',
-                     'var/lib/paopaogw/clash/cache.db'):
+        for name in ('var/lib/lovestgw/history/observations.sqlite3',
+                     'var/lib/lovestgw/logs/controller.log',
+                     'var/lib/lovestgw/subscriptions/schedule.json',
+                     'var/lib/lovestgw/subscriptions/status.json',
+                     'var/lib/lovestgw/clash/cache.db'):
             write_json(self.layout, name, {'counter': 1})
         with patch('manage.restore_backup', return_value={'status': 'restored'}) as restore:
             self.assertEqual(self.diagnostics.execute_restore(payload)['status'], 'restored')
         restore.assert_called_once_with(self.layout, self.system, self.backup, progress=self.diagnostics.progress)
 
     def test_persistent_var_payloads_and_unknown_files_invalidate_confirmation(self):
-        names = ['var/lib/paopaogw/subscriptions/' + 'a' * 64 + '.json',
-                 'var/lib/paopaogw/core-token', 'var/lib/paopaogw/hosts',
-                 'var/lib/paopaogw/unknown-state.json',
-                 'var/lib/paopaogw/clash/clash-dashboard/ui/index.html']
+        names = ['var/lib/lovestgw/subscriptions/' + 'a' * 64 + '.json',
+                 'var/lib/lovestgw/core-token', 'var/lib/lovestgw/hosts',
+                 'var/lib/lovestgw/unknown-state.json',
+                 'var/lib/lovestgw/clash/clash-dashboard/ui/index.html']
         for name in names:
             payload = self.payload()
             write_json(self.layout, name, {'changed': True})
@@ -357,7 +357,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.system.calls, [])
 
     def test_dashboard_assets_are_program_scope_and_require_worker_notice(self):
-        write_json(self.layout, 'var/lib/paopaogw/clash/clash-dashboard/ui/index.html', {'changed': True})
+        write_json(self.layout, 'var/lib/lovestgw/clash/clash-dashboard/ui/index.html', {'changed': True})
         preview = self.preview()
         self.assertEqual(preview['scope']['program']['removed'], 1)
         self.assertTrue(preview['impact']['program_files_changed'])
@@ -379,7 +379,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(json.loads(self.layout.path(JOURNAL).read_bytes())['phase'], 'complete')
 
     def test_recover_checks_external_conflicts_without_stopping_services(self):
-        self.journal(expected={'etc/paopaogw/files/ppgw.ini': ['0' * 64]})
+        self.journal(expected={'etc/lovestgw/files/ppgw.ini': ['0' * 64]})
         before = self.snapshot()
         with self.assertRaisesRegex(ManagementError, 'EXTERNAL_CONFIG_CONFLICT'):
             self.diagnostics.preview_recover({})
@@ -410,15 +410,15 @@ class DiagnosticsTests(unittest.TestCase):
     def test_recovery_rejects_arbitrary_unit_names_and_invalid_record_types(self):
         index = BackupStore(self.layout).index(self.backup)
         index['metadata']['services']['--private-command'] = {'active': True, 'enabled': True}
-        write_json(self.layout, f'var/backups/paopaogw/{self.backup}/index.json', index)
+        write_json(self.layout, f'var/backups/lovestgw/{self.backup}/index.json', index)
         with self.assertRaisesRegex(ManagementError, 'INVALID_BACKUP'): self.preview()
         self.assertEqual(self.diagnostics.backups({})['backups'][0]['integrity'], 'invalid')
-        index['files']['etc/paopaogw/network'] = ['invalid-private-record']
-        write_json(self.layout, f'var/backups/paopaogw/{self.backup}/index.json', index)
+        index['files']['etc/lovestgw/network'] = ['invalid-private-record']
+        write_json(self.layout, f'var/backups/lovestgw/{self.backup}/index.json', index)
         with self.assertRaisesRegex(ManagementError, 'INVALID_BACKUP'): self.preview()
 
     def test_report_projects_known_errors_and_interrupted_operations_without_rewriting(self):
-        write_json(self.layout, 'var/lib/paopaogw/admin/operations/settings-fixture.json',
+        write_json(self.layout, 'var/lib/lovestgw/admin/operations/settings-fixture.json',
                    {'source': 'settings', 'kind': 'restore', 'status': 'running', 'phase': 'verifying',
                     'updated_at': 15, 'execution': {'boot_id': 'dead', 'start_ticks': '0', 'pid': 99999999}})
         before = self.snapshot()
@@ -429,7 +429,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_backup_list_is_paginated_and_unknown_metadata_is_not_returned(self):
-        second = BackupStore(self.layout).create(['etc/paopaogw/files/ppgw.ini'], {'kind': 'private-kind', 'secret': 'hide'})
+        second = BackupStore(self.layout).create(['etc/lovestgw/files/ppgw.ini'], {'kind': 'private-kind', 'secret': 'hide'})
         rows = []
         for offset in (0, 1): rows += self.diagnostics.backups({'offset': offset, 'limit': 1})['backups']
         self.assertEqual(len(rows), 2)
@@ -456,7 +456,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.diagnostics.execute_recover(self.payload(preview))['status'], 'rolled_back')
 
     def test_live_recovery_failure_retains_unconfirmed_marker_and_supports_explicit_retry(self):
-        self.system.states['paopaogw']['active'] = True
+        self.system.states['lovestgw']['active'] = True
         self.journal(phase='rollback_unconfirmed')
         preview = self.diagnostics.preview_recover({})
         self.system.wait = Mock(side_effect=ManagementError('READINESS_TIMEOUT:private-url'))
@@ -502,7 +502,7 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_live_backup_and_restore_require_service_and_core_acceptance(self):
         from manage import create_backup, restore_backup
-        self.system.states['paopaogw']['active'] = True
+        self.system.states['lovestgw']['active'] = True
         self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
         self.system.wait = Mock(return_value={'boot_id': 'fixture', 'config_revision': 'fixture'})
         with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), patch.object(Layout, 'require_root'):
@@ -511,11 +511,11 @@ class DiagnosticsTests(unittest.TestCase):
         for value in (backup, restored):
             self.assertEqual(value['acceptance'], {'services': 'verified', 'core': 'verified'})
         self.assertEqual(self.system.wait.call_count, 2)
-        self.assertTrue(self.layout.path('var/lib/paopaogw/admin/loaded-settings.json').is_file())
+        self.assertTrue(self.layout.path('var/lib/lovestgw/admin/loaded-settings.json').is_file())
 
     def test_live_backup_and_restore_never_claim_success_after_unconfirmed_rollback(self):
         from manage import create_backup, restore_backup
-        self.system.states['paopaogw']['active'] = True
+        self.system.states['lovestgw']['active'] = True
         self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
         self.system.wait = Mock(side_effect=ManagementError('READINESS_TIMEOUT'))
         for operation in (lambda: create_backup(self.layout, self.system),
@@ -539,7 +539,7 @@ class DiagnosticsJobTests(unittest.TestCase):
 
     def test_restore_job_is_idempotent_after_revision_key_restore_and_worker_restart(self):
         from manage_web import SettingsAdmin
-        self.layout.path('etc/paopaogw/revision-key').write_text('new-key-to-be-restored')
+        self.layout.path('etc/lovestgw/revision-key').write_text('new-key-to-be-restored')
         preview = self.admin.diagnostics.preview_restore({'backup': self.backup})
         body = {'id': 'a' * 32, 'kind': 'restore', 'payload': self.payload(preview)}
         self.assertEqual(self.admin.submit(body)['status'], 'queued')
@@ -547,11 +547,11 @@ class DiagnosticsJobTests(unittest.TestCase):
         with self.assertRaisesRegex(ManagementError, 'JOB_ID_REUSED'):
             self.admin.submit({**body, 'kind': 'backup', 'payload': {}})
         self.assertEqual(len(self.callbacks), 1)
-        for path in self.layout.path('var/lib/paopaogw/admin/web-jobs').glob('*.json'):
+        for path in self.layout.path('var/lib/lovestgw/admin/web-jobs').glob('*.json'):
             self.assertNotIn(preview['preview_token'], path.read_text())
         self.callbacks.pop()()
         self.assertEqual(self.admin.job(body['id'])['status'], 'succeeded')
-        self.assertEqual(self.layout.path('etc/paopaogw/revision-key').read_text(), 'diagnostic-private-key')
+        self.assertEqual(self.layout.path('etc/lovestgw/revision-key').read_text(), 'diagnostic-private-key')
         self.assertEqual(self.admin.submit(body)['status'], 'succeeded')
         restarted = SettingsAdmin(self.layout, self.system, start_job=self.callbacks.append)
         self.assertEqual(restarted.submit(body)['status'], 'succeeded')

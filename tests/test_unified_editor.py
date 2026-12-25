@@ -20,7 +20,7 @@ class UnifiedEditorTests(unittest.TestCase):
     def test_geo_catalog(self):
         with tempfile.TemporaryDirectory() as root:
             layout = Layout(Path(root))
-            folder = layout.path('var/lib/paopaogw/clash')
+            folder = layout.path('var/lib/lovestgw/clash')
             folder.mkdir(parents=True)
             self.assertEqual(source.geo_catalog(layout), {})
             (folder / 'GeoSite.dat').write_bytes(b'\x0a\x08\x0a\x06DISNEY')
@@ -33,7 +33,7 @@ class UnifiedEditorTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.layout = Layout(temporary.name)
-        self.files = self.layout.path('etc/paopaogw/files')
+        self.files = self.layout.path('etc/lovestgw/files')
         self.files.mkdir(parents=True)
         self.ini = self.files / 'ppgw.ini'
         self.native_url = 'ppsub@http://127.0.0.1/ppsub.json'
@@ -54,7 +54,7 @@ class UnifiedEditorTests(unittest.TestCase):
         for item in (
             patch.object(source, 'CONFIG', self.ini),
             patch.object(source, 'FILES', self.files),
-            patch.object(source, 'STATE', self.layout.path('var/lib/paopaogw/admin')),
+            patch.object(source, 'STATE', self.layout.path('var/lib/lovestgw/admin')),
             patch.object(source, 'config_values', side_effect=lambda: load_settings(self.layout)['ini']),
             patch.object(editor, 'System', return_value=self.system),
         ):
@@ -78,7 +78,7 @@ class UnifiedEditorTests(unittest.TestCase):
         self.assertEqual(value['save_target'], 'ppsub')
         self.assertEqual(self.ini.read_bytes(), self.original)
         self.assertEqual(self.local.read_bytes(), self.previous)
-        self.assertFalse(self.layout.path('var/backups/paopaogw').exists())
+        self.assertFalse(self.layout.path('var/backups/lovestgw').exists())
 
     def test_combined_failure_restores_ini_and_ppsub_and_records_one_backup(self):
         body = self.request()
@@ -92,7 +92,7 @@ class UnifiedEditorTests(unittest.TestCase):
         manager = ConfigManager(self.layout, self.system)
         self.assertEqual(manager.journal()['phase'], 'rolled_back')
         self.assertEqual(set(manager.backups.index(manager.journal()['backup'])['files']),
-                         {'etc/paopaogw/files/ppgw.ini', 'etc/paopaogw/files/ppsub.json'})
+                         {'etc/lovestgw/files/ppgw.ini', 'etc/lovestgw/files/ppsub.json'})
 
     def test_success_saves_schedule_and_ppsub_and_verifies_core(self):
         body = self.request()
@@ -128,7 +128,7 @@ class UnifiedEditorTests(unittest.TestCase):
         self.ini.write_bytes(self.original.replace(self.native_url.encode(), b'ppsub@https://example.com/native'))
         remote_ini = self.ini.read_bytes()
         self.local.unlink()
-        runtime = self.layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+        runtime = self.layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json')
         runtime.parent.mkdir(parents=True)
         runtime.write_bytes(self.previous)
         current = self.admin.current_config()
@@ -179,7 +179,7 @@ class UnifiedEditorTests(unittest.TestCase):
         self.local.unlink()
         policy = self.files / 'clash-policy.json'
         policy.write_text('{}', encoding='utf-8')
-        self.layout.path('etc/paopaogw/revision-key').write_bytes(b'fixture-revision-key')
+        self.layout.path('etc/lovestgw/revision-key').write_bytes(b'fixture-revision-key')
         jobs = []
         admin = SettingsAdmin(self.layout, self.system, start_job=jobs.append)
         value = {'exported_at': 'now', 'subs': [{'name': 'S', 'url': 'https://example.com/sub'}]}

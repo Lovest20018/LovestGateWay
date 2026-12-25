@@ -103,7 +103,7 @@ pub fn state_path() -> PathBuf {
         return path.into();
     }
     if std::env::var("PPGW_DEBIAN").as_deref() == Ok("1") {
-        return "/var/lib/paopaogw/client-remarks.json".into();
+        return "/var/lib/lovestgw/client-remarks.json".into();
     }
     let config = Path::new("/etc/config/clash");
     if config.is_dir() {

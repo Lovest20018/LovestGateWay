@@ -20,9 +20,9 @@ from urllib.parse import quote
 
 from manage_common import ManagementError
 
-NATIVE_SOURCE = 'etc/paopaogw/files/ppsub.json'
-NATIVE_RUNTIME = 'var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json'
-POLICY_STATUS = 'var/lib/paopaogw/admin/policy-status.json'
+NATIVE_SOURCE = 'etc/lovestgw/files/ppsub.json'
+NATIVE_RUNTIME = 'var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json'
+POLICY_STATUS = 'var/lib/lovestgw/admin/policy-status.json'
 
 RULE_TYPES = {'DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6',
               'SRC-IP-CIDR', 'SRC-PORT', 'DST-PORT', 'NETWORK', 'MATCH'}
@@ -132,7 +132,7 @@ def static_native_groups(before, after):
 
 
 def core_pid(system):
-    pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+    pid = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
     return pid
 
@@ -154,7 +154,7 @@ def native_candidate(system, ini, submitted):
         new = json.loads(submitted)
         if not isinstance(old, dict): return None
         renames = static_native_groups(old, new)
-        if renames is None or not system.status().get('paopaogw', {}).get('active'): return None
+        if renames is None or not system.status().get('lovestgw', {}).get('active'): return None
         loaded = json.loads(read_bytes(layout, NATIVE_RUNTIME) or '{}')
         loaded.pop('exported_at', None)
         if loaded != {k: v for k, v in old.items() if k != 'exported_at'}: return None
@@ -164,15 +164,15 @@ def native_candidate(system, ini, submitted):
         original = target.read_bytes()
         canonical_yaml(original.decode())
         before = yaml.safe_load(original)
-        key = read_bytes(layout, 'etc/paopaogw/revision-key', b'').strip()
-        current_policy = json.loads(read_bytes(layout, 'etc/paopaogw/files/clash-policy.json', b'null'))
+        key = read_bytes(layout, 'etc/lovestgw/revision-key', b'').strip()
+        current_policy = json.loads(read_bytes(layout, 'etc/lovestgw/files/clash-policy.json', b'null'))
         status_raw = read_bytes(layout, POLICY_STATUS)
         status = json.loads(status_raw) if status_raw is not None else None
         if not key or (status_raw is not None and (not isinstance(status, dict) or status.get('status') != 'loaded'
                 or status.get('source_identity') != source_identity(ini)
                 or status.get('policy_revision') != protected_revision(current_policy, key)
                 or status.get('effective_revision') != protected_revision(before, key))): return None
-        directory = layout.path('var/lib/paopaogw/admin/candidates')
+        directory = layout.path('var/lib/lovestgw/admin/candidates')
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.TemporaryDirectory(dir=directory) as name:
             work = Path(name)
@@ -181,7 +181,7 @@ def native_candidate(system, ini, submitted):
             retry.mkdir(mode=0o700)
             for provider in new['subs']:
                 filename = identity(provider) + '.json'
-                raw = read_bytes(layout, 'var/lib/paopaogw/subscriptions/' + filename, limit=32*1024*1024)
+                raw = read_bytes(layout, 'var/lib/lovestgw/subscriptions/' + filename, limit=32*1024*1024)
                 if not raw: return None
                 (cache / filename).write_bytes(raw)
             source, fragment = work / 'ppsub.json', work / 'nodes.yaml'
@@ -331,9 +331,9 @@ def apply_policy(system, update, settings):
     if len(original) > 2*1024*1024: raise ManagementError('CONFIG_TOO_LARGE')
     raw = yaml.safe_load(original)
     if raw != update['before']: raise ManagementError('STALE_POLICY_SNAPSHOT')
-    policy = json.loads(read_bytes(system.layout, 'etc/paopaogw/files/clash-policy.json', b'null'))
+    policy = json.loads(read_bytes(system.layout, 'etc/lovestgw/files/clash-policy.json', b'null'))
     status = json.loads(read_bytes(system.layout, POLICY_STATUS, b'{}'))
-    key = read_bytes(system.layout, 'etc/paopaogw/revision-key', b'').strip()
+    key = read_bytes(system.layout, 'etc/lovestgw/revision-key', b'').strip()
     identity = source_identity(settings['ini'])
     if not key or ((status or not native) and (status.get('status') != 'loaded' or status.get('source_identity') != identity)):
         raise ManagementError('SOURCE_NOT_CONFIRMED')
@@ -352,7 +352,7 @@ def apply_policy(system, update, settings):
         if native: document = update['after']
         data = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode()
         write_runtime_file(target, data, expected=original)
-        rule_hash = system.command('nsenter', '-t', pid, '-m', '--', '/usr/local/lib/paopaogw/bin/sniffbox',
+        rule_hash = system.command('nsenter', '-t', pid, '-m', '--', '/usr/local/lib/lovestgw/bin/sniffbox',
                                    'ppgw', '-rulehash', '-yaml', '/tmp/clash.yaml').stdout.strip()
         if not re.fullmatch('[a-f0-9]{32,64}', rule_hash): raise ManagementError('MIHOMO_RELOAD_HASH_FAILED')
         # Keep the native health/update loop's accepted baseline in step. A
@@ -368,7 +368,7 @@ def apply_policy(system, update, settings):
         lines = [line for line in lines if line.partition('=')[0] not in baseline]
         lines.extend(name+'='+value for name, value in baseline.items())
         write_runtime_file(state, ('\n'.join(lines)+'\n').encode())
-        atomic_write(system.layout, 'var/lib/paopaogw/admin/clash.last-good.yaml', data)
+        atomic_write(system.layout, 'var/lib/lovestgw/admin/clash.last-good.yaml', data)
         write_json(system.layout, POLICY_STATUS, {
             **status, 'status': 'loaded', 'source_identity': identity,
             'source_revision': update.get('source_revision', status.get('source_revision')),

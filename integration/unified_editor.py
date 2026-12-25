@@ -204,7 +204,7 @@ def candidate(admin, body, preview=None):
             value.pop('exported_at', None)
         return value
 
-    runtime = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+    runtime = layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json')
     comparison = old if old is not None else json.loads(runtime.read_bytes()) if runtime.is_file() else None
     schedule_only = bool(patch.get('ini')) and stable(comparison) == stable(submitted)
     options = {'ppsub_update': raw if stable(old) != stable(submitted) and not schedule_only else None,
@@ -223,11 +223,11 @@ def candidate(admin, body, preview=None):
         if not admin.core.request('/sniffbox/info').get('ppsub'):
             raise ManagementError('PPSUB_NOT_LOADED')
         if layout.live:
-            actual = json.loads(layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json').read_bytes())
+            actual = json.loads(layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json').read_bytes())
             if stable(actual) != stable(submitted):
                 raise ManagementError('PPSUB_NOT_LOADED')
 
-    system = System(layout, preserve_units={'paopaogw-subscription'})
+    system = System(layout, preserve_units={'lovestgw-subscription'})
     return layout, system, patch, options, verify
 
 

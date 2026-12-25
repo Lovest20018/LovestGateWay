@@ -1,6 +1,6 @@
 # LovestGateWay · Debian 脚本管理
 
-`sudo ppgw-admin` 打开中文菜单。无终端时必须使用子命令。脚本管理网关自身，不接管宿主 IP、默认路由、NTP、全局防火墙或 Docker 端口映射。
+`sudo lovestgw-admin` 打开中文菜单。无终端时必须使用子命令。脚本管理网关自身，不接管宿主 IP、默认路由、NTP、全局防火墙或 Docker 端口映射。
 
 ## 安装与升级
 
@@ -28,16 +28,16 @@ sudo sh install.sh --interface eth0 --install-deps --yes
 
 全新安装可传入 `--web-listen 0.0.0.0:8080 --dns-listen 192.0.2.10:53`；将文档示例地址替换为实际 LAN 地址。未指定时默认使用 `0.0.0.0:80` 和 `0.0.0.0:53`，启动前检查监听占用及网关保留网络资源。内部订阅/设置服务为 `127.0.0.1:8789/8790`。升级保留已有网卡和监听配置，不能借安装选项修改它们，日常修改请使用 Web 或配置管理命令。
 
-新安装使用直连模式，显式代理、UDP、核心统计、IPv6 和自动更新关闭；随机管理密码和私网/回环访问范围保留。初始密码位于仅管理员可读的 `/etc/paopaogw/files/ppgw.ini`。安装成功后显示实际 Web 访问地址、密码位置及下一步操作。既有安装保留 UUID、密码、订阅、策略和现有服务状态，旧初始化标记缺失也不会重置配置。升级首次引入设置服务时，其运行和自启状态跟随原核心，即使核心暂时停止但已设置自启，也会保留该计划。
+新安装使用直连模式，显式代理、UDP、核心统计、IPv6 和自动更新关闭；随机管理密码和私网/回环访问范围保留。初始密码位于仅管理员可读的 `/etc/lovestgw/files/ppgw.ini`。安装成功后显示实际 Web 访问地址、密码位置及下一步操作。既有安装保留 UUID、密码、订阅、策略和现有服务状态，旧初始化标记缺失也不会重置配置。升级首次引入设置服务时，其运行和自启状态跟随原核心，即使核心暂时停止但已设置自启，也会保留该计划。
 
 只安装示例：
 
 ```sh
 sudo sh install.sh --interface ens18 --startup disabled --install-deps --yes
 # 稍后启动（仅本次运行）
-sudo systemctl start paopaogw paopaogw-subscription paopaogw-settings
+sudo systemctl start lovestgw lovestgw-subscription lovestgw-settings
 # 或启动并设为开机自启
-sudo systemctl enable --now paopaogw paopaogw-subscription paopaogw-settings
+sudo systemctl enable --now lovestgw lovestgw-subscription lovestgw-settings
 ```
 
 安装确认、帮助、完成提示、管理菜单与错误说明均使用中文；错误后保留稳定诊断码，批量管理 JSON 的字段名和状态值保持不变。apt/systemd 的系统原生输出由 Debian 的语言设置决定。
@@ -47,8 +47,8 @@ sudo systemctl enable --now paopaogw paopaogw-subscription paopaogw-settings
 已安装系统可直接升级，无需手动停止服务：
 
 ```sh
-sudo ppgw-admin deploy --archive /path/release.tar.gz --sha256 TRUSTED_64_HEX --yes
-sudo ppgw-admin status
+sudo lovestgw-admin deploy --archive /path/release.tar.gz --sha256 TRUSTED_64_HEX --yes
+sudo lovestgw-admin status
 ```
 
 只支持本地指定包；拒绝路径穿越、链接、特殊文件、重复/额外文件、摘要错误、过大包与错误 ELF 架构。不从 URL 自动获取网关程序。
@@ -56,9 +56,9 @@ sudo ppgw-admin status
 ## 查看与修改配置
 
 ```sh
-sudo ppgw-admin config show
-sudo ppgw-admin config schema
-sudo ppgw-admin status
+sudo lovestgw-admin config show
+sudo lovestgw-admin config schema
+sudo lovestgw-admin status
 ```
 
 `show` 返回持久配置及 `revision`，密码和订阅 URL 脱敏。`status` 同时展示服务 active/enabled、核心 boot_id/config_revision 和事务阶段；保存配置与核心运行是两种状态。核心未运行时仅保存配置，不声称已加载。
@@ -78,8 +78,8 @@ sudo ppgw-admin status
 
 ```sh
 chmod 600 patch.json
-sudo ppgw-admin config check --file patch.json
-sudo ppgw-admin config apply --file patch.json --yes
+sudo lovestgw-admin config check --file patch.json
+sudo lovestgw-admin config apply --file patch.json --yes
 ```
 
 `check`/`apply --dry-run` 不写文件、不重启。应用时在跨进程锁内再次核对 revision，过期补丁拒绝。INI/env 的未知字段和独立注释保留，JSON 保留未知字段；只修改白名单键。显式 null 仅清除默认空值的可选字段。
@@ -99,9 +99,9 @@ sudo ppgw-admin config apply --file patch.json --yes
 ## 本地资源
 
 ```sh
-sudo ppgw-admin assets import --type yaml --file ./config.yaml --name custom.yaml --yes
-sudo ppgw-admin assets import --type ppsub --file ./ppsub.json --name ppsub.json --yes
-sudo ppgw-admin assets import --type ovpn --file ./client.ovpn --name custom.ovpn --yes
+sudo lovestgw-admin assets import --type yaml --file ./config.yaml --name custom.yaml --yes
+sudo lovestgw-admin assets import --type ppsub --file ./ppsub.json --name ppsub.json --yes
+sudo lovestgw-admin assets import --type ovpn --file ./client.ovpn --name custom.ovpn --yes
 ```
 
 资源最大1MiB，名称不接受目录，覆盖同名文件需要 `--overwrite`。导入只保存文件；再应用对应模式/来源配置。OpenVPN 接受内联证书，拒绝脚本、插件、外部 include/证书路径等；账户密码通过 INI 管理。证书类型 `cert` 接受 PEM。YAML 模式应用时需本机 Mihomo 校验，OVPN 需 openvpn 与 TUN。
@@ -111,19 +111,19 @@ sudo ppgw-admin assets import --type ovpn --file ./client.ovpn --name custom.ovp
 ## 备份与恢复
 
 ```sh
-sudo ppgw-admin backup create
-sudo ppgw-admin backup list
-sudo ppgw-admin restore BACKUP_ID --yes
-sudo ppgw-admin recover --yes
+sudo lovestgw-admin backup create
+sudo lovestgw-admin backup list
+sudo lovestgw-admin restore BACKUP_ID --yes
+sudo lovestgw-admin recover --yes
 ```
 
-备份在 `/var/backups/paopaogw`，目录0700/数据0600，包含凭据，保留在服务器本地。列表只显示 ID。完整备份暂时停止项目服务保证状态文件一致，然后恢复原 active/enabled。恢复前校验所有数据并创建救援备份。Mihomo 二进制由独立更新器管理，不随网关备份替换。
+备份在 `/var/backups/lovestgw`，目录0700/数据0600，包含凭据，保留在服务器本地。列表只显示 ID。完整备份暂时停止项目服务保证状态文件一致，然后恢复原 active/enabled。恢复前校验所有数据并创建救援备份。Mihomo 二进制由独立更新器管理，不随网关备份替换。
 
-事务日志在 `/var/lib/paopaogw/admin/transaction.json`。失败自动回退；进程被杀后用 `recover`。若配置被外部修改，条件回退拒绝覆盖，事务保留 conflict 状态，应先比较本机文件与对应备份、明确处理外部修改再恢复。CLI、LovestSub Web worker 与 Mihomo 更新使用同一把非阻塞进程锁；忙时稍后重试。不要手动删除锁文件来绕过运行中的管理操作。
+事务日志在 `/var/lib/lovestgw/admin/transaction.json`。失败自动回退；进程被杀后用 `recover`。若配置被外部修改，条件回退拒绝覆盖，事务保留 conflict 状态，应先比较本机文件与对应备份、明确处理外部修改再恢复。CLI、LovestSub Web worker 与 Mihomo 更新使用同一把非阻塞进程锁；忙时稍后重试。不要手动删除锁文件来绕过运行中的管理操作。
 
 备份、恢复和中断回退会核对当前服务的 active/enabled 状态，并验证处于运行状态的转发核心能否响应。恢复早期备份时会跳过退役的服务记录、配置、令牌和历史库。含旧版观测程序的备份仅恢复配置和数据，保留当前程序、面板和服务定义。验收失败保留 `rollback_unconfirmed`，修正故障后可重试恢复。
 
-Web 的“诊断与维护”提供脱敏报告、分页备份校验与带短时签名的恢复影响预览，沿用同一事务执行器。Web 恢复保留当前管理任务服务以记录最终结果；与备份记录不同的管理服务运行/开机状态会明确标记为保留项，需要完整恢复这些状态时使用服务器上的 CLI。若恢复了程序文件或该服务单元，应在任务完成后运行 `sudo systemctl restart paopaogw-settings` 并刷新页面，使运行中的管理代码和启动设置与恢复后的文件一致。
+Web 的“诊断与维护”提供脱敏报告、分页备份校验与带短时签名的恢复影响预览，沿用同一事务执行器。Web 恢复保留当前管理任务服务以记录最终结果；与备份记录不同的管理服务运行/开机状态会明确标记为保留项，需要完整恢复这些状态时使用服务器上的 CLI。若恢复了程序文件或该服务单元，应在任务完成后运行 `sudo systemctl restart lovestgw-settings` 并刷新页面，使运行中的管理代码和启动设置与恢复后的文件一致。
 
 升级主进程中断时，仍在写入的安装子进程会继续持锁；此时恢复返回 `MANAGEMENT_BUSY`，需等安装器退出后重试，以免安装写入与回退互相覆盖。无效 YAML 导入只显示管理错误，菜单可以继续使用。
 
@@ -137,7 +137,7 @@ LovestSub 可在“订阅与策略 → 全局选项”开启“仅手动更新�
 
 需要更新时先在机场侧开启订阅获取，再点击页面顶部“更新订阅节点”。获取过程使用独立目录，保留旧缓存供失败时回退；空内容、无节点或无效配置不会替换当前节点。全部提供商获取失败时继续运行现有配置；部分失败时保留对应提供商的旧节点。成功候选经 Mihomo 验证后才发布并重启加载，加载失败恢复旧缓存。页面显示各提供商已保存节点数及本次获取失败状态。
 
-节点缓存持久保存在 `/var/lib/paopaogw/subscriptions/`，数据权限 0600，目录权限 0700，按提供商名称和订阅地址的 SHA-256 绑定；不依赖 `/tmp`。缓存包含节点凭据，应随本机完整备份保管。首次启用手动模式前须已有成功缓存；更换订阅地址或添加新提供商后需手动获取，新来源不会套用旧来源节点。固定节点不能延长机场账号或节点本身的有效期。
+节点缓存持久保存在 `/var/lib/lovestgw/subscriptions/`，数据权限 0600，目录权限 0700，按提供商名称和订阅地址的 SHA-256 绑定；不依赖 `/tmp`。缓存包含节点凭据，应随本机完整备份保管。首次启用手动模式前须已有成功缓存；更换订阅地址或添加新提供商后需手动获取，新来源不会套用旧来源节点。固定节点不能延长机场账号或节点本身的有效期。
 
 ### 订阅缓存异常退出恢复
 

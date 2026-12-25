@@ -21,14 +21,14 @@ def main():
     args = parser.parse_args()
     if os.geteuid() != 0 or not Path('/run/management-validation-only').is_file():
         parser.error('requires root and a marked disposable Debian fixture')
-    sys.path.insert(0, '/usr/local/lib/paopaogw')
+    sys.path.insert(0, '/usr/local/lib/lovestgw')
     from manage_common import Layout, operation_lock
     from manage_model import load_settings, settings_revision
     from manage_runtime import System
     from manage_subscription_schedule import identity
     from manage_config import ConfigManager
     layout = Layout(); system = System(layout, timeout=25)
-    config = Path('/etc/paopaogw/files/ppgw.ini')
+    config = Path('/etc/lovestgw/files/ppgw.ini')
     checks = []
     report = {'environment': 'isolated Debian on server 41', 'synthetic_only': True, 'passed': checks}
     opener = build_opener(ProxyHandler({}))
@@ -65,7 +65,7 @@ def main():
             raise OSError('Gateway request failed: ' + path) from error
 
     def running():
-        return {'pid': subprocess.check_output(['systemctl','show','paopaogw','--property=MainPID','--value'], text=True).strip(),
+        return {'pid': subprocess.check_output(['systemctl','show','lovestgw','--property=MainPID','--value'], text=True).strip(),
                 'boot_id': request('/sniffbox/info')['integration']['boot_id']}
 
     def refresh(names=None, expected='applied'):
@@ -88,7 +88,7 @@ def main():
         raise AssertionError('subscription operation did not complete')
 
     try:
-        cache = Path('/var/lib/paopaogw/subscriptions'); cache.mkdir(parents=True, exist_ok=True)
+        cache = Path('/var/lib/lovestgw/subscriptions'); cache.mkdir(parents=True, exist_ok=True)
         providers = [{'name':name, 'url':f'http://127.0.0.1:{server.server_port}/{name}',
                       'update_mode':'manual'} for name in ('A','B')]
         document = {'exported_at':'synthetic-fixture','subs':providers,
@@ -107,7 +107,7 @@ def main():
         assert all(r['result']=='unchanged' for r in status['node_cache']['subscriptions'])
         passed('same_payload_keeps_core_pid_and_boot_id')
         completed_id = status['operation']['id']
-        subprocess.run(['systemctl','restart','paopaogw-subscription'], check=True, timeout=15)
+        subprocess.run(['systemctl','restart','lovestgw-subscription'], check=True, timeout=15)
         for _ in range(50):
             try:
                 restored = request('/sniffbox/subscription/status')['operation']
@@ -184,18 +184,18 @@ def main():
         # A synthetic updater exercises the real independent systemd lifecycle,
         # without external downloads or any binary installation.
         fixture_worker = Path('/var/tmp/management-lifecycle-worker.py')
-        gate = Path('/var/lib/paopaogw/admin/fixture-maintenance-gate')
+        gate = Path('/var/lib/lovestgw/admin/fixture-maintenance-gate')
         fixture_worker.write_text('''import sys,time
 from pathlib import Path
-sys.path.insert(0,"/usr/local/lib/paopaogw")
+sys.path.insert(0,"/usr/local/lib/lovestgw")
 import maintenance
 class SyntheticUpdater:
  def check(self):
-  while Path("/var/lib/paopaogw/admin/fixture-maintenance-gate").exists(): time.sleep(.1)
+  while Path("/var/lib/lovestgw/admin/fixture-maintenance-gate").exists(): time.sleep(.1)
 maintenance.Updater=SyntheticUpdater
 maintenance.main()
 ''')
-        dropin = Path('/etc/systemd/system/paopaogw-core-action@check.service.d/validation.conf')
+        dropin = Path('/etc/systemd/system/lovestgw-core-action@check.service.d/validation.conf')
         dropin.parent.mkdir(parents=True,exist_ok=True)
         dropin.write_text('[Service]\nExecStart=\nExecStart=/usr/bin/python3 /var/tmp/management-lifecycle-worker.py check\nTimeoutStartSec=4\nPrivateTmp=no\n')
         subprocess.run(['systemctl','daemon-reload'],check=True,timeout=15)
@@ -211,18 +211,18 @@ maintenance.main()
             submitted=request('/sniffbox/subscription/core/check',{})
             active=task_status('validating')
             assert active['id']==submitted['id'] and active['execution']['invocation']
-            assert active['execution']['service']=='paopaogw-core-action@check.service'
-            subprocess.run(['systemctl','kill','--signal=SIGKILL','paopaogw-core-action@check'],check=True,timeout=10)
+            assert active['execution']['service']=='lovestgw-core-action@check.service'
+            subprocess.run(['systemctl','kill','--signal=SIGKILL','lovestgw-core-action@check'],check=True,timeout=10)
             dead=task_status('interrupted')
             assert dead['id']==active['id'] and dead['result']=='unknown' and dead['recovery']=='check_required'
             assert dead['status']=='failed'  # Legacy pages must never treat an interruption as success.
             passed('killed_mihomo_systemd_invocation_reports_unknown_without_replay')
-            subprocess.run(['systemctl','reset-failed','paopaogw-core-action@check'],check=True,timeout=10)
+            subprocess.run(['systemctl','reset-failed','lovestgw-core-action@check'],check=True,timeout=10)
             submitted=request('/sniffbox/subscription/core/check',{})
             timed=task_status('interrupted')
             assert timed['id']==submitted['id'] and timed['id']!=dead['id']
             passed('timed_out_mihomo_task_preserves_identity_and_next_request_gets_new_id')
-            subprocess.run(['systemctl','reset-failed','paopaogw-core-action@check'],check=True,timeout=10)
+            subprocess.run(['systemctl','reset-failed','lovestgw-core-action@check'],check=True,timeout=10)
             gate.unlink()
             complete=request('/sniffbox/subscription/core/check',{})
             done=task_status('complete')
@@ -234,7 +234,7 @@ maintenance.main()
             gate.touch()
             independent=request('/sniffbox/subscription/core/check',{})
             active=task_status('validating')
-            subprocess.run(['systemctl','restart','paopaogw'],check=True,timeout=45)
+            subprocess.run(['systemctl','restart','lovestgw'],check=True,timeout=45)
             system.wait(load_settings(layout))
             survived=request('/sniffbox/subscription/maintenance')['operation']
             assert survived['id']==independent['id'] and survived['status']=='running'
@@ -245,7 +245,7 @@ maintenance.main()
             passed('independent_mihomo_result_survives_real_core_restart')
         finally:
             gate.unlink(missing_ok=True)
-            subprocess.run(['systemctl','stop','paopaogw-core-action@check'],check=False,timeout=10)
+            subprocess.run(['systemctl','stop','lovestgw-core-action@check'],check=False,timeout=10)
             dropin.unlink(missing_ok=True)
             subprocess.run(['systemctl','daemon-reload'],check=True,timeout=15)
 
@@ -271,7 +271,7 @@ maintenance.main()
         interrupted_id = 'fixture_interrupted_' + uuid.uuid4().hex
         Operation(layout, {'id':interrupted_id, 'kind':'refresh_nodes', 'status':'applying', 'stage':'verifying'})
         previous_requests = list(requests); previous_core = running()
-        subprocess.run(['systemctl','restart','paopaogw-subscription'], check=True, timeout=15)
+        subprocess.run(['systemctl','restart','lovestgw-subscription'], check=True, timeout=15)
         for _ in range(50):
             try:
                 interrupted = request('/sniffbox/subscription/status')['operation']
@@ -292,7 +292,7 @@ maintenance.main()
         deadline=time.monotonic()+20
         while requests.count('A')==before_fetches and time.monotonic()<deadline:time.sleep(.1)
         assert requests.count('A')>before_fetches
-        subprocess.run(['systemctl','restart','paopaogw-subscription'],check=True,timeout=20)
+        subprocess.run(['systemctl','restart','lovestgw-subscription'],check=True,timeout=20)
         blocked.clear();release_fetch.set()
         for _ in range(50):
             try:
@@ -307,14 +307,14 @@ maintenance.main()
         # Pause a real settings transaction after its journal and saved files
         # exist, then restart only the helper and explicitly recover it.
         settings_worker=Path('/var/tmp/management-settings-worker.py')
-        settings_gate=Path('/var/lib/paopaogw/admin/fixture-settings-gate')
+        settings_gate=Path('/var/lib/lovestgw/admin/fixture-settings-gate')
         settings_worker.write_text('''import sys,time
 from pathlib import Path
-sys.path.insert(0,"/usr/local/lib/paopaogw")
+sys.path.insert(0,"/usr/local/lib/lovestgw")
 import manage_web
 original=manage_web.System.apply
 def hold(self,*args,**kwargs):
- while Path("/var/lib/paopaogw/admin/fixture-settings-gate").exists(): time.sleep(.1)
+ while Path("/var/lib/lovestgw/admin/fixture-settings-gate").exists(): time.sleep(.1)
  return original(self,*args,**kwargs)
 manage_web.System.apply=hold
 server=manage_web.ThreadingHTTPServer(("127.0.0.1",8790),manage_web.Handler)
@@ -322,11 +322,11 @@ server.daemon_threads=True
 server.admin=manage_web.SettingsAdmin()
 server.serve_forever()
 ''')
-        settings_dropin=Path('/etc/systemd/system/paopaogw-settings.service.d/validation.conf')
+        settings_dropin=Path('/etc/systemd/system/lovestgw-settings.service.d/validation.conf')
         settings_dropin.parent.mkdir(parents=True,exist_ok=True)
         settings_dropin.write_text('[Service]\nExecStart=\nExecStart=/usr/bin/python3 /var/tmp/management-settings-worker.py\nPrivateTmp=no\n')
         subprocess.run(['systemctl','daemon-reload'],check=True,timeout=15)
-        subprocess.run(['systemctl','restart','paopaogw-settings'],check=True,timeout=20)
+        subprocess.run(['systemctl','restart','lovestgw-settings'],check=True,timeout=20)
         try:
             for _ in range(50):
                 try:current=request('/sniffbox/settings/config');break
@@ -340,7 +340,7 @@ server.serve_forever()
                 if job.get('stage')=='applying':break
                 time.sleep(.1)
             assert job['stage']=='applying'
-            subprocess.run(['systemctl','restart','paopaogw-settings'],check=True,timeout=20)
+            subprocess.run(['systemctl','restart','lovestgw-settings'],check=True,timeout=20)
             settings_gate.unlink()
             for _ in range(50):
                 try:job=request('/sniffbox/settings/jobs/'+settings_id);break
@@ -349,7 +349,7 @@ server.serve_forever()
             assert request('/sniffbox/settings/status')['recovery_required']
             settings_dropin.unlink()
             subprocess.run(['systemctl','daemon-reload'],check=True,timeout=15)
-            subprocess.run(['systemctl','restart','paopaogw-settings'],check=True,timeout=20)
+            subprocess.run(['systemctl','restart','lovestgw-settings'],check=True,timeout=20)
             ConfigManager(layout,system).recover()
             assert config.read_bytes()==original_ini
             for _ in range(50):
@@ -364,9 +364,9 @@ server.serve_forever()
         finally:
             settings_gate.unlink(missing_ok=True);settings_dropin.unlink(missing_ok=True)
             subprocess.run(['systemctl','daemon-reload'],check=True,timeout=15)
-            subprocess.run(['systemctl','restart','paopaogw-settings'],check=True,timeout=20)
+            subprocess.run(['systemctl','restart','lovestgw-settings'],check=True,timeout=20)
 
-        public = ''.join(p.read_text() for p in Path('/var/lib/paopaogw/admin/operations').glob('*.json'))
+        public = ''.join(p.read_text() for p in Path('/var/lib/lovestgw/admin/operations').glob('*.json'))
         assert all(password not in public for password in passwords.values())
         assert 'http://127.0.0.1:' not in public
         passed('operation_history_excludes_subscription_urls_and_node_passwords')

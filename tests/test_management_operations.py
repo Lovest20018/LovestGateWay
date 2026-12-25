@@ -37,7 +37,7 @@ class OperationHistoryTests(unittest.TestCase):
                    'patch': {'password': 'private-password'}, 'result': {'url': 'https://example.com/private'}})
         rows = history(self.layout)
         self.assertEqual(len(rows), 20)
-        paths = list(self.layout.path('var/lib/paopaogw/admin/operations').glob('*.json'))
+        paths = list(self.layout.path('var/lib/lovestgw/admin/operations').glob('*.json'))
         self.assertEqual(len(paths), 100)
         self.assertTrue(all('private' not in p.read_text() for p in paths))
 
@@ -50,7 +50,7 @@ class OperationHistoryTests(unittest.TestCase):
         self.assertEqual(summary(self.layout, 'settings-hash', runtime, True)['state'], 'recovery_required')
 
     def test_dead_mihomo_keeps_old_identity_and_next_execution_uses_new_id(self):
-        state = self.layout.path('var/lib/paopaogw/mihomo'); state.mkdir(parents=True)
+        state = self.layout.path('var/lib/lovestgw/mihomo'); state.mkdir(parents=True)
         previous = {'id':'dead_task', 'kind':'update', 'status':'running', 'execution':{'pid':99999}}
         (state/'operation.json').write_text(json.dumps(previous))
         record(self.layout, 'mihomo', previous)
@@ -62,9 +62,9 @@ class OperationHistoryTests(unittest.TestCase):
         self.assertEqual(old['kind'], 'update')
 
     def test_queued_claim_requires_exact_action_unit_and_new_invocation(self):
-        state = self.layout.path('var/lib/paopaogw/mihomo'); state.mkdir(parents=True)
+        state = self.layout.path('var/lib/lovestgw/mihomo'); state.mkdir(parents=True)
         queued = {'id':'queued_task', 'kind':'check', 'status':'queued', 'created_at':time.time(),
-                  'queued_invocation':'old', 'execution':{'service':'paopaogw-core-action@check.service'}}
+                  'queued_invocation':'old', 'execution':{'service':'lovestgw-core-action@check.service'}}
         (state/'operation.json').write_text(json.dumps(queued))
         with patch.dict('os.environ', {'INVOCATION_ID':'new'}), \
              patch('manage_operations.service_state',return_value={'ActiveState':'activating','InvocationID':'new'}):
@@ -75,9 +75,9 @@ class OperationHistoryTests(unittest.TestCase):
         self.assertEqual(value['execution']['invocation'], 'new')
 
     def test_queued_window_not_abandoned_and_expired_inactive_queue_is_interrupted(self):
-        state = self.layout.path('var/lib/paopaogw/mihomo'); state.mkdir(parents=True)
+        state = self.layout.path('var/lib/lovestgw/mihomo'); state.mkdir(parents=True)
         value = {'id':'queued_task', 'status':'queued', 'created_at':time.time(),
-                 'execution':{'service':'paopaogw-core-action@check.service'}}
+                 'execution':{'service':'lovestgw-core-action@check.service'}}
         (state/'operation.json').write_text(json.dumps(value))
         with patch('manage_operations.service_state', return_value={'ActiveState':'inactive'}):
             with lifecycle_lock(self.layout): self.assertEqual(mihomo_current(self.layout,state)['status'],'queued')
@@ -86,9 +86,9 @@ class OperationHistoryTests(unittest.TestCase):
             with lifecycle_lock(self.layout): self.assertEqual(mihomo_current(self.layout,state)['status'],'interrupted')
 
     def test_foreign_invocation_cannot_claim_queued_action(self):
-        state = self.layout.path('var/lib/paopaogw/mihomo'); state.mkdir(parents=True)
+        state = self.layout.path('var/lib/lovestgw/mihomo'); state.mkdir(parents=True)
         queued = {'id':'queued_task', 'kind':'check', 'status':'queued', 'created_at':time.time(),
-                  'execution':{'service':'paopaogw-core-action@check.service'}}
+                  'execution':{'service':'lovestgw-core-action@check.service'}}
         (state/'operation.json').write_text(json.dumps(queued))
         with patch.dict('os.environ', {'INVOCATION_ID':'foreign'}), \
              patch('manage_operations.service_state',return_value={'ActiveState':'activating','InvocationID':'expected'}):
@@ -99,14 +99,14 @@ class OperationHistoryTests(unittest.TestCase):
     def test_stale_active_history_is_bounded_and_does_not_include_private_result(self):
         for number in range(105):
             record(self.layout,'mihomo',{'id':str(number),'status':'running','created_at':0})
-        self.assertEqual(len(list(self.layout.path('var/lib/paopaogw/admin/operations').glob('*.json'))),100)
+        self.assertEqual(len(list(self.layout.path('var/lib/lovestgw/admin/operations').glob('*.json'))),100)
         self.assertEqual(public({'status':'failed','stage':'interrupted','result':{'secret':'value'}})['result'],'unknown')
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Linux process identity')
     def test_real_terminated_execution_is_interrupted_and_following_process_does_not_reuse_id(self):
         from manage_operations import finish_mihomo
         import os
-        state=self.layout.path('var/lib/paopaogw/mihomo');state.mkdir(parents=True)
+        state=self.layout.path('var/lib/lovestgw/mihomo');state.mkdir(parents=True)
         code='''import sys,time
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])

@@ -9,10 +9,10 @@ import tempfile
 from manage_common import ManagementError, atomic_write, operation_lock, require_idle, write_json, digest
 from manage_backup import BackupStore
 
-JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
+JOURNAL = 'var/lib/lovestgw/admin/transaction.json'
 from manage_model import load_settings
 
-log = logging.getLogger('paopaogw.subscription')
+log = logging.getLogger('lovestgw.subscription')
 
 
 def canonical_yaml(text):
@@ -38,14 +38,14 @@ def canonical_yaml(text):
 def compare_runtime_candidate(system, pid, candidate, *, runtime=None):
     """Compare the complete effective configs while the running source stays stable."""
     try:
-        current = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        current = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
         if current != pid: return 'runtime_changed_during_comparison'
         running = runtime if runtime is not None else Path('/proc') / pid / 'root/tmp/clash.yaml'
         if not 0 < running.stat().st_size <= 2 * 1024 * 1024: return 'runtime_uncomparable'
         original = running.read_bytes()
         same = canonical_yaml(original.decode()) == canonical_yaml(candidate.read_text(encoding='utf-8'))
         if running.read_bytes() != original or system.command(
-                'systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip() != pid:
+                'systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip() != pid:
             return 'runtime_changed_during_comparison'
         return 'running_config_equivalent' if same else 'effective_config_changed'
     except Exception:
@@ -57,7 +57,7 @@ def render_effective_candidate(layout, ini, target):
     from clash_policy import read_effective_policy
     from clash_ppsub import source_identity
 
-    path = layout.path('etc/paopaogw/files/clash-policy.json')
+    path = layout.path('etc/lovestgw/files/clash-policy.json')
     policy = json.loads(path.read_bytes()) if path.is_file() else None
     document, effective = read_effective_policy(target, policy, source_identity(ini))
     target.write_text(yaml.safe_dump(effective, allow_unicode=True, sort_keys=False), encoding='utf-8')
@@ -65,14 +65,14 @@ def render_effective_candidate(layout, ini, target):
 
 
 def generate_ppsub(layout, pid, source, output, env, timeout):
-    binary = layout.path('usr/local/lib/paopaogw/bin/sniffbox')
+    binary = layout.path('usr/local/lib/lovestgw/bin/sniffbox')
     subprocess.run(['nsenter', '-t', pid, '-m', '--', str(binary), 'ppgw', '-ppsub', str(source),
                     '-output', str(output)], env=env, check=True, timeout=timeout,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def merge_ppsub(layout, pid, ini, output, merged):
-    binary = layout.path('usr/local/lib/paopaogw/bin/sniffbox')
+    binary = layout.path('usr/local/lib/lovestgw/bin/sniffbox')
     subprocess.run(['nsenter', '-t', pid, '-m', '--', str(binary), 'ppgw', '-input', str(output),
                     '-input', '/tmp/clash_base.yaml', '-output', str(merged)],
                    check=True, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -112,7 +112,7 @@ def payload_content(raw):
     return text
 
 
-CACHE = 'var/lib/paopaogw/subscriptions'
+CACHE = 'var/lib/lovestgw/subscriptions'
 MAX_CACHE_BYTES = 32 * 1024 * 1024
 
 
@@ -172,10 +172,10 @@ def initial_nodes(layout, system, ini, raw):
         # Already viable sources must not silently refresh optional manual subscriptions.
         missing = [row for row in missing if row.get('isforced') is True]
     if not missing: return {}
-    pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+    pid = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
         raise ManagementError('CORE_NOT_RUNNING')
-    candidates = layout.path('var/lib/paopaogw/admin/candidates')
+    candidates = layout.path('var/lib/lovestgw/admin/candidates')
     candidates.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.TemporaryDirectory(prefix='initial-', dir=candidates) as name:
         work = Path(name)
@@ -204,7 +204,7 @@ def rollback_subscription(layout, system, journal):
         journal['phase'] = 'rollback_verifying'
         write_json(layout, JOURNAL, journal)
         if journal['restart']:
-            system.command('systemctl', 'restart', 'paopaogw')
+            system.command('systemctl', 'restart', 'lovestgw')
             runtime = system.wait(load_settings(layout))
             if isinstance(runtime, dict):
                 from manage_operations import remember_loaded
@@ -228,7 +228,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
     if (not isinstance(selected, list) or not selected or any(not isinstance(n, str) for n in selected)
             or len(set(selected)) != len(selected) or set(selected) - {row['name'] for row in configured}):
         raise ManagementError('INVALID_EDITOR_REQUEST')
-    pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+    pid = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
         raise ManagementError('CORE_NOT_RUNNING')
     cache = layout.path(CACHE)
@@ -239,7 +239,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
         filename = identity(row) + '.json'
         if (cache / filename).is_file(): original[filename] = (cache / filename).read_bytes()
     if (cache / 'status.json').is_file(): original['status.json'] = (cache / 'status.json').read_bytes()
-    candidates = layout.path('var/lib/paopaogw/admin/candidates')
+    candidates = layout.path('var/lib/lovestgw/admin/candidates')
     candidates.mkdir(parents=True, exist_ok=True, mode=0o700)
     published = False
     with tempfile.TemporaryDirectory(prefix='subscription-', dir=candidates) as name:
@@ -247,7 +247,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
         source = source_path(layout)
         merged = work / 'validated.yaml'
         prefix = ['nsenter', '-t', pid, '-m', '--']
-        code = layout.path('usr/local/lib/paopaogw/bin')
+        code = layout.path('usr/local/lib/lovestgw/bin')
         record_attempt(layout, configured, selected)
         phase = 'fetching'
         action, reason, outcome = 'none', 'refresh_failed', 'failed'
@@ -280,7 +280,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             if not fresh_count:
                 # Every download failed: no restart or cache replacement needed.
                 reason = 'fetch_failed_kept_cache'
-                atomic_write(layout, 'var/lib/paopaogw/subscriptions/status.json',
+                atomic_write(layout, 'var/lib/lovestgw/subscriptions/status.json',
                              (json.dumps(status, ensure_ascii=False) + '\n').encode())
                 record_results(layout, configured, selected, rows)
                 outcome = 'retained'
@@ -320,7 +320,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                 atomic_write(layout, f'{backups.base}/{backup}/candidate/{index:06d}', raw)
             journal = {'kind': 'subscription', 'phase': 'prepared', 'backup': backup,
                        'restart': changed, 'services': services,
-                       'restore_services': {unit: state for unit, state in services.items() if unit == 'paopaogw'},
+                       'restore_services': {unit: state for unit, state in services.items() if unit == 'lovestgw'},
                        'expected': {
                            path: [digest(raw), None if records[path] is None else records[path]['sha256']]
                            for path, raw in updates.items() if path != status_path}}
@@ -338,7 +338,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                 phase = 'applying'
                 progress('applying')
                 action = 'restart'
-                system.command('systemctl', 'restart', 'paopaogw')
+                system.command('systemctl', 'restart', 'lovestgw')
                 phase = 'verifying'
                 progress('verifying')
                 running = system.wait(settings)
@@ -347,7 +347,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                     from manage_model import settings_revision
                     remember_loaded(layout, settings_revision(layout), running)
             # Startup reads the cache; keep the actual manual update result in UI.
-            atomic_write(layout, 'var/lib/paopaogw/subscriptions/status.json',
+            atomic_write(layout, 'var/lib/lovestgw/subscriptions/status.json',
                          (json.dumps(status, ensure_ascii=False) + '\n').encode())
             record_results(layout, configured, selected, rows)
             journal['phase'] = 'complete'

@@ -113,7 +113,7 @@ def choose_password():
 def completion(layout, result):
     from manage_model import load_settings
     settings = load_settings(layout)
-    labels = {'installed': '全新安装完成', 'upgraded': '升级完成', 'rolled_back': '已恢复安装前状态', 'nothing_to_recover': '没有需要恢复的事务'}
+    labels = {'migration_completed': '已完成迁移清理', 'installed': '全新安装完成', 'upgraded': '升级完成', 'rolled_back': '已恢复安装前状态', 'nothing_to_recover': '没有需要恢复的事务'}
     print(labels.get(result['status'], '操作完成') + '。')
     if 'version' not in result: return
     print('版本: ' + result['version'] + '；备份编号: ' + result['backup'])
@@ -121,15 +121,15 @@ def completion(layout, result):
     else:
         from manage_common import STARTUP_LABELS
         print('服务计划: ' + STARTUP_LABELS[result['startup']])
-        if not result['services'].get('paopaogw', {}).get('active'):
-            print('网关尚未启动；需要时运行 sudo systemctl start paopaogw paopaogw-subscription paopaogw-settings。')
+        if not result['services'].get('lovestgw', {}).get('active'):
+            print('网关尚未启动；需要时运行 sudo systemctl start lovestgw lovestgw-subscription lovestgw-settings。')
         host, port = settings['service']['PPGW_WEB_LISTEN'].rsplit(':', 1)
         if host in {'0.0.0.0', '[::]'}:
             found = dict(interfaces()).get(settings['service']['PPGW_INTERFACE'], '').split(', ')[0]
             host = found or '<网关IP>'
         print(f'Web 管理地址: http://{host}:{port}/ui/（服务运行且网络允许访问后可用）')
-    print('管理菜单: sudo ppgw-admin')
-    print('管理密码保存在 /etc/paopaogw/files/ppgw.ini 的 clash_web_password（仅管理员可读）；升级沿用原密码。')
+    print('管理菜单: sudo lovestgw-admin')
+    print('管理密码保存在 /etc/lovestgw/files/ppgw.ini 的 clash_web_password（仅管理员可读）；升级沿用原密码。')
     print('修改密码：Web 网关设置 → 访问与统计 → 修改管理密码。')
     print('首次使用请在 Web 的“维护与更新”安装 Mihomo，再到“订阅与策略”配置来源。')
     print('全新安装采用直连模式；显式代理、UDP、统计、IPv6 和自动更新默认关闭，可在 Web 按需开启。')
@@ -153,7 +153,7 @@ def main(argv=None):
     except (OSError, ValueError, TypeError): parser.exit(1, '安装包清单或摘要校验失败；未执行安装程序。\n')
     sys.path.insert(0, str(package / 'lib'))
     from manage_common import Layout, ManagementError
-    from manage_deploy import Deployer, choose_access_mode
+    from manage_deploy import Deployer, choose_access_mode, install_source
     from manage_model import load_settings, validate
     from manage_common import error_text, choose_startup, STARTUP_LABELS
     try:
@@ -166,7 +166,7 @@ def main(argv=None):
             from manage_config import ConfigManager
             completion(layout, ConfigManager(layout).recover())
             return 0
-        fresh = not any(layout.path('etc/paopaogw/' + name).exists() for name in ('instance-id', 'files/ppgw.ini'))
+        source, fresh = install_source(layout)
         if not fresh and any(value is not None for value in (args.interface, args.web_listen, args.dns_listen, args.access_mode)):
             raise ManagementError('FRESH_OPTIONS_ON_UPGRADE')
         initial_password = None
@@ -188,7 +188,8 @@ def main(argv=None):
         if interactive and missing and args.install_deps is None:
             print('缺少依赖: ' + '、'.join(missing))
             args.install_deps = input('使用 apt 安装运行依赖？[是/否，默认是]: ').strip().lower() in {'', 'yes', 'y', '是'}
-        settings = load_settings(layout)
+        settings = load_settings(source)
+        if source is not layout: print('检测到旧部署，将从 /etc/paopaogw 迁移至 /etc/lovestgw。')
         print('\n安装计划：' + ('全新安装' if fresh else '升级；保留已有配置、密码及数据'))
         print('服务网卡: ' + (args.interface if fresh else settings['service']['PPGW_INTERFACE']))
         print('Web 监听: ' + (args.web_listen or ('0.0.0.0:80' if fresh else settings['service']['PPGW_WEB_LISTEN'])))
@@ -221,9 +222,9 @@ def main(argv=None):
     except ManagementError as error:
         print(error_text(error), file=sys.stderr); return 1
     except (OSError, ValueError, subprocess.SubprocessError):
-        print('安装未完成，请检查系统依赖、磁盘空间、服务日志及 sudo ppgw-admin status。', file=sys.stderr); return 1
+        print('安装未完成，请检查系统依赖、磁盘空间、服务日志及 sudo lovestgw-admin status。', file=sys.stderr); return 1
     except (KeyboardInterrupt, EOFError):
-        print('操作已中断；如已开始安装，请检查 sudo ppgw-admin status，必要时执行 recover。', file=sys.stderr); return 1
+        print('操作已中断；如已开始安装，请检查 sudo lovestgw-admin status，必要时执行 recover。', file=sys.stderr); return 1
 
 
 if __name__ == '__main__': raise SystemExit(main())

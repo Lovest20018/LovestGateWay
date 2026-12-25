@@ -116,7 +116,7 @@ const errors = {
   STALE_POLICY_SNAPSHOT: '运行配置或订阅已变化，请重新载入策略后再编辑。',
   SOURCE_CONFLICT: '更换来源与现有本地策略或 LovestSub 冲突。确认清除选项后重新预览。',
   MANAGEMENT_BUSY: '其他管理操作正在进行，请稍后重试。',
-  RECOVERY_REQUIRED: '上一次事务需要恢复。请在宿主运行 sudo ppgw-admin recover --yes，再刷新页面。',
+  RECOVERY_REQUIRED: '上一次事务需要恢复。请在宿主运行 sudo lovestgw-admin recover --yes，再刷新页面。',
   MIHOMO_REQUIRED: '请先在“维护与更新”中安装 Mihomo。',
   PPSUB_TOO_LARGE: 'LovestSub 配置超过 1 MiB，请精简节点组或规则。',
   SUBSCRIPTION_NODES_UNAVAILABLE: '无法获取可用节点，请检查订阅链接。原配置未更改。',

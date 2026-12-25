@@ -95,7 +95,7 @@ def main():
                               +'rules: ["MATCH,DIRECT"]\n')
         transformed = source.replace('/tmp/', str(root)+'/').replace('/etc/hosts', str(root/'hosts'))
         transformed = transformed.replace('/etc/config/clash/', str(root)+'/')
-        transformed = transformed.replace('/usr/bin/python3 /usr/local/lib/paopaogw/clash_selection.py',
+        transformed = transformed.replace('/usr/bin/python3 /usr/local/lib/lovestgw/clash_selection.py',
                                           shlex.quote(sys.executable)+' '+shlex.quote(str(ROOT/'integration/clash_selection.py')))
         q = shlex.quote
         script = '''

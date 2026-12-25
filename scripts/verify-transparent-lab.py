@@ -5,8 +5,8 @@ from pathlib import Path
 import subprocess
 import time
 
-GATEWAY = 'paopaogw-debian-lab'
-CLIENT = 'paopaogw-lab-client'
+GATEWAY = 'lovestgw-debian-lab'
+CLIENT = 'lovestgw-lab-client'
 
 
 def docker(*args):
@@ -29,15 +29,15 @@ sys.exit(r.returncode)
 '''
     started = time.time()
     container_id = docker('run', '-d', '--name', CLIENT, '--cap-add', 'NET_ADMIN',
-        'paopaogw-lab-systemd', 'python3', '-u', '-c', client_code, gateway_ip)
+        'lovestgw-lab-systemd', 'python3', '-u', '-c', client_code, gateway_ip)
     samples = []
     try:
         for _ in range(10):
             query = '''import json,sys
 from pathlib import Path
-sys.path.insert(0, '/usr/local/lib/paopaogw')
+sys.path.insert(0, '/usr/local/lib/lovestgw')
 from core_client import CoreClient
-rows=CoreClient(Path('/var/lib/paopaogw/core-token')).request('/connections').get('connections') or []
+rows=CoreClient(Path('/var/lib/lovestgw/core-token')).request('/connections').get('connections') or []
 print(json.dumps([{'metadata': {k: row['metadata'].get(k) for k in ('type','host','destinationIP','destinationPort')}} for row in rows
                   if row.get('metadata',{}).get('type')=='TProxy' and row['metadata'].get('host')=='example.com']))'''
             value = json.loads(docker('exec', GATEWAY, 'python3', '-c', query))
@@ -55,7 +55,7 @@ print(json.dumps([{'metadata': {k: row['metadata'].get(k) for k in ('type','host
             'passed': exit_code == 0 and logs[-1].get('http_status') == '200' and bool(observed),
             'limitations': ['One free-mode IPv4 lab flow; not household ROS/DNS/IPv6 validation.',
                 'Selected node/rule and final outbound address are unavailable in this provider.']}
-        Path('/opt/paopaogw-lab/transparent-validation.json').write_text(json.dumps(result, indent=2) + '\n')
+        Path('/opt/lovestgw-lab/transparent-validation.json').write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps({'passed': result['passed'], 'observed_tproxy_connections': len(observed)}))
         assert result['passed']
     finally:

@@ -43,9 +43,9 @@ class DeployTests(unittest.TestCase):
 
     def test_debian_python_service_commands_disable_bytecode(self):
         units = Path(__file__).resolve().parents[1] / 'deploy/debian'
-        required = {'paopaogw.service',
-                    'paopaogw-settings.service', 'paopaogw-subscription.service', 'paopaogw-maintenance.service',
-                    'paopaogw-core-action@.service', 'paopaogw-gateway-update@.service'}
+        required = {'lovestgw.service',
+                    'lovestgw-settings.service', 'lovestgw-subscription.service', 'lovestgw-maintenance.service',
+                    'lovestgw-core-action@.service', 'lovestgw-gateway-update@.service'}
         python_units = set()
         for unit in units.glob('*.service'):
             for line in unit.read_text(encoding='utf-8').splitlines():
@@ -69,25 +69,25 @@ class DeployTests(unittest.TestCase):
         layout = Layout(self.base / 'root'); system = FakeSystem()
         system.stop_all = lambda: system.calls.append('stop')
         system.wait = lambda *args: None
-        config = layout.path('etc/paopaogw/instance-id'); config.parent.mkdir(parents=True); config.write_text('old-id')
-        old_module = 'usr/local/lib/paopaogw/gateway_api.py'
+        config = layout.path('etc/lovestgw/instance-id'); config.parent.mkdir(parents=True); config.write_text('old-id')
+        old_module = 'usr/local/lib/lovestgw/gateway_api.py'
         atomic_write(layout, old_module, b'legacy')
         path, sha = self.package()
         def install(package):
             layout.path(old_module).unlink()
-            new = layout.path('usr/local/lib/paopaogw/build.json'); new.parent.mkdir(parents=True, exist_ok=True); new.write_bytes((package.path / 'lib/build.json').read_bytes())
+            new = layout.path('usr/local/lib/lovestgw/build.json'); new.parent.mkdir(parents=True, exist_ok=True); new.write_bytes((package.path / 'lib/build.json').read_bytes())
             raise ManagementError('INJECTED')
         deployer = Deployer(layout, system, installer=install)
         with self.assertRaises(ManagementError): deployer.deploy(path, sha)
         self.assertEqual(config.read_text(), 'old-id')
         self.assertEqual(layout.path(old_module).read_bytes(), b'legacy')
-        self.assertFalse(layout.path('usr/local/lib/paopaogw/build.json').exists())
+        self.assertFalse(layout.path('usr/local/lib/lovestgw/build.json').exists())
         self.assertIn('restore', system.calls)
 
     def test_external_edit_during_stop_cancels_upgrade_before_install(self):
         layout = Layout(self.base / 'root')
         system = FakeSystem()
-        path = 'etc/paopaogw/files/ppgw.ini'
+        path = 'etc/lovestgw/files/ppgw.ini'
         atomic_write(layout, path, b'max_rec=4000\n')
         system.stop_all = lambda: atomic_write(layout, path, b'max_rec=4567\n')
         installer = Mock()
@@ -100,30 +100,30 @@ class DeployTests(unittest.TestCase):
     def test_failed_upgrade_preserves_external_edits_and_reports_conflict(self):
         layout = Layout(self.base / 'root'); system = FakeSystem()
         system.stop_all = lambda: None; system.wait = lambda *args: None
-        config = layout.path('etc/paopaogw/instance-id'); config.parent.mkdir(parents=True); config.write_text('old-id')
+        config = layout.path('etc/lovestgw/instance-id'); config.parent.mkdir(parents=True); config.write_text('old-id')
         path, sha = self.package()
         def external(package):
             config.write_text('external-id'); raise ManagementError('INJECTED')
         with self.assertRaises(ManagementError): Deployer(layout, system, installer=external).deploy(path, sha)
         self.assertEqual(config.read_text(), 'external-id')
-        journal = json.loads(layout.path('var/lib/paopaogw/admin/transaction.json').read_bytes())
+        journal = json.loads(layout.path('var/lib/lovestgw/admin/transaction.json').read_bytes())
         self.assertEqual(journal['phase'], 'conflict')
 
     def test_upgrade_starts_new_settings_worker_and_keeps_existing_service_choices(self):
         layout = Layout(self.base / 'root'); system = FakeSystem()
-        system.states.update({'paopaogw-maintenance.timer': {'active': True, 'enabled': True}})
+        system.states.update({'lovestgw-maintenance.timer': {'active': True, 'enabled': True}})
         system.stop_all = lambda: None; system.wait = lambda *args: None
         restored = []
         system.restore_services = lambda states: restored.append(states)
-        candidates = {'etc/systemd/system/paopaogw-settings.service': b'fixture unit',
-                      'usr/local/lib/paopaogw/manage_web.py': b'fixture worker'}
+        candidates = {'etc/systemd/system/lovestgw-settings.service': b'fixture unit',
+                      'usr/local/lib/lovestgw/manage_web.py': b'fixture worker'}
         def install(package):
             for name, raw in candidates.items(): atomic_write(layout, name, raw)
         deployer = Deployer(layout, system, installer=install)
         with operation_lock(layout):
             self.assertEqual(deployer._apply(SimpleNamespace(build={'version': 'fixture'}), candidates, False)['status'], 'upgraded')
-        self.assertEqual(restored[-1]['paopaogw-settings'], {'active': True, 'enabled': False})
-        self.assertEqual(restored[-1]['paopaogw-maintenance.timer'], system.states['paopaogw-maintenance.timer'])
+        self.assertEqual(restored[-1]['lovestgw-settings'], {'active': True, 'enabled': False})
+        self.assertEqual(restored[-1]['lovestgw-maintenance.timer'], system.states['lovestgw-maintenance.timer'])
 
     def test_interrupted_live_recovery_requires_readiness_and_remains_retryable(self):
         from manage_config import JOURNAL
@@ -149,11 +149,11 @@ class DeployTests(unittest.TestCase):
         from manage_config import JOURNAL
         layout = Layout(self.base / 'root'); system = FakeSystem()
         system.stop_all = lambda: None
-        installed = layout.path('usr/local/lib/paopaogw/build.json')
+        installed = layout.path('usr/local/lib/lovestgw/build.json')
         installed.parent.mkdir(parents=True); installed.write_bytes(b'old')
-        backup = BackupStore(layout).create(['usr/local/lib/paopaogw/build.json'])
+        backup = BackupStore(layout).create(['usr/local/lib/lovestgw/build.json'])
         write_json(layout, JOURNAL, {'phase': 'installing', 'backup': backup, 'services': system.states,
-                   'expected': {'usr/local/lib/paopaogw/build.json': [hashlib.sha256(x).hexdigest() for x in (b'old', b'new')]}})
+                   'expected': {'usr/local/lib/lovestgw/build.json': [hashlib.sha256(x).hexdigest() for x in (b'old', b'new')]}})
         package = self.base / 'package'; package.mkdir()
         (package / 'install.py').write_text("""import argparse,os,time
 from pathlib import Path
@@ -163,7 +163,7 @@ deadline=time.monotonic()+15
 while not (root/'release-child').exists():
  if time.monotonic()>deadline:raise SystemExit(2)
  time.sleep(.01)
-(root/'usr/local/lib/paopaogw/build.json').write_bytes(b'new')
+(root/'usr/local/lib/lovestgw/build.json').write_bytes(b'new')
 (root/'child-finished').touch()
 """)
         script = """import sys

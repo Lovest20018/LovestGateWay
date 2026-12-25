@@ -14,9 +14,9 @@ import time
 import yaml
 from clash_ppsub import rename_references, source_identity, apply_features
 
-POLICY = Path('/etc/paopaogw/files/clash-policy.json')
+POLICY = Path('/etc/lovestgw/files/clash-policy.json')
 SECTIONS = ('proxy-groups', 'rule-providers', 'rules', 'proxy-providers')
-STATE = Path('/var/lib/paopaogw/admin')
+STATE = Path('/var/lib/lovestgw/admin')
 LAST_GOOD = STATE / 'clash.last-good.yaml'
 
 
@@ -136,12 +136,12 @@ def main():
     if sys.argv[1] == '--dns-base':
         return render_dns_base(Path(sys.argv[2]), sys.argv[3])
     target = Path(sys.argv[1])
-    export = subprocess.run(['/usr/local/lib/paopaogw/bin/sniffbox', 'ppgw', '-ini-export', '/tmp/ppgw.ini'],
+    export = subprocess.run(['/usr/local/lib/lovestgw/bin/sniffbox', 'ppgw', '-ini-export', '/tmp/ppgw.ini'],
                             capture_output=True, text=True, check=True, timeout=5)
     values = dict(item.split('=', 1) for item in shlex.split(export.stdout) if '=' in item)
     policy = json.loads(POLICY.read_bytes()) if POLICY.is_file() else None
     key = os.environ.get('PPGW_REVISION_KEY', '').encode()
-    if not key: key = Path('/etc/paopaogw/revision-key').read_bytes().strip()
+    if not key: key = Path('/etc/lovestgw/revision-key').read_bytes().strip()
     def validate(pending):
         return subprocess.run(['/usr/bin/clash', '-t', '-d', '/etc/config/clash', '-f', str(pending)],
                 timeout=40, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0

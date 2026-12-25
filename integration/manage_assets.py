@@ -34,7 +34,7 @@ def import_asset(layout, source, kind, name, overwrite=False):
     except (ValueError, UnicodeError): raise ManagementError('INVALID_ASSET_CONTENT') from None
     with operation_lock(layout):
         require_idle(layout)
-        path = 'etc/paopaogw/files/' + name
+        path = 'etc/lovestgw/files/' + name
         if layout.path(path).exists() and not overwrite: raise ManagementError('ASSET_EXISTS:use --overwrite')
         backup = BackupStore(layout).create([path], {'kind': 'asset'})
         atomic_write(layout, path, raw)

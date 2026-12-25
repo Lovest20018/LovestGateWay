@@ -60,6 +60,9 @@ def main():
     sys.path.insert(0, str(package / 'lib'))
     from manage_common import Layout, atomic_write
     layout = Layout(args.root)
+    if layout.path('etc/paopaogw').exists():
+        parser.exit(1, '存在旧配置目录，请使用新版 install.sh 执行迁移。\n')
+    old_launcher = layout.path('usr/local/bin/ppgw-admin')
     def install_file(source, destination):
         relative = destination.relative_to(target).as_posix()
         layout.path(relative)  # refuse existing target/parent symlinks before writing
@@ -78,9 +81,9 @@ def main():
             if shutil.which(executable) is None:
                 parser.exit(1, f'缺少运行依赖: {executable}\n')
         # A running release is never overwritten beneath its processes.
-        for service in ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings',
-                        'paopaogw-maintenance', 'paopaogw-core-action@check',
-                        'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local'):
+        for service in ('lovestgw', 'lovestgw-subscription', 'lovestgw-settings',
+                        'lovestgw-maintenance', 'lovestgw-core-action@check',
+                        'lovestgw-core-action@update', 'lovestgw-core-action@rollback', 'lovestgw-core-action@install-local'):
             state = subprocess.run(['systemctl', 'is-active', '--quiet', service], check=False)
             if state.returncode == 0:
                 parser.exit(1, '请先停止网关、订阅、设置和维护服务；建议使用 install.sh 自动处理升级。\n')
@@ -94,15 +97,15 @@ def main():
     for path in RETIRED_MODULES:
         layout.path(path).unlink(missing_ok=True)
     os.umask(0o027)
-    config = target / 'etc/paopaogw'
-    state = target / 'var/lib/paopaogw'
-    code = target / 'usr/local/lib/paopaogw'
+    config = target / 'etc/lovestgw'
+    state = target / 'var/lib/lovestgw'
+    code = target / 'usr/local/lib/lovestgw'
     existing_install = (config / 'files/ppgw.ini').exists() or (config / 'instance-id').exists()
     for directory in (config, config / 'files', state, state / 'logs', state / 'clash', state / 'clash/clash-dashboard', code):
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o750)
     code.chmod(0o755)
-    backups = target / 'var/backups/paopaogw'
+    backups = target / 'var/backups/lovestgw'
     backups.mkdir(parents=True, exist_ok=True, mode=0o700)
     backups.chmod(0o700)
     for source in (package / 'lib').rglob('*'):
@@ -110,9 +113,9 @@ def main():
             dest = code / source.relative_to(package / 'lib')
             dest.parent.mkdir(parents=True, exist_ok=True)
             install_file(source, dest)
-    launcher = target / 'usr/local/bin/ppgw-admin'
+    launcher = target / 'usr/local/bin/lovestgw-admin'
     launcher.parent.mkdir(parents=True, exist_ok=True)
-    install_file(package / 'lib/ppgw-admin', launcher)
+    install_file(package / 'lib/lovestgw-admin', launcher)
     launcher.chmod(0o755)
     unit_dir = target / 'etc/systemd/system'
     unit_dir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +151,7 @@ def main():
     write_new(state / 'hosts', '127.0.0.1 localhost\n::1 localhost\n', 0o640)
     if live:
         subprocess.run(['systemctl', 'daemon-reload'], check=True)
+    old_launcher.unlink(missing_ok=True)
     print('文件安装完成；已有实例身份、凭据、配置和运行数据已保留。')
     print('此低层入口未启动服务；请设置网卡与配置后手动启用服务，或使用 install.sh 完成部署。')
 

@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -B /usr/local/lib/paopaogw/manage_web.py
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lovestgw/manage_web.py
 Environment=TZ=UTC
 Restart=on-failure
 RestartSec=3
@@ -13,7 +13,7 @@ ProtectHome=yes
 ProtectSystem=strict
 # Full restore atomically replaces only BackupStore's fixed managed files.
 # Replacing a file needs its parent writable, including the admin entry and units.
-ReadWritePaths=/etc/paopaogw /var/lib/paopaogw /var/backups/paopaogw /usr/local/lib/paopaogw /usr/local/bin /etc/systemd/system
+ReadWritePaths=/etc/lovestgw /var/lib/lovestgw /var/backups/lovestgw /usr/local/lib/lovestgw /usr/local/bin /etc/systemd/system
 UMask=0077
 
 [Install]

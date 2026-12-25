@@ -51,7 +51,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(self.layout.path(RECEIPT).exists())
 
     def test_saved_change_during_check_cannot_confirm(self):
-        self.system.verify_current.side_effect = lambda _: write_json(self.layout, 'etc/paopaogw/maintenance.json', {'auto_update': False}) or []
+        self.system.verify_current.side_effect = lambda _: write_json(self.layout, 'etc/lovestgw/maintenance.json', {'auto_update': False}) or []
         self.assertEqual(self.acceptance.check()['error'], 'STATE_CHANGED_DURING_CHECK')
         self.assertFalse(self.layout.path(RECEIPT).exists())
 
@@ -61,7 +61,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertFalse(self.layout.path(RECEIPT).exists())
 
     def test_pending_recovery_is_never_overwritten(self):
-        write_json(self.layout, 'var/lib/paopaogw/admin/transaction.json', {'phase': 'conflict'})
+        write_json(self.layout, 'var/lib/lovestgw/admin/transaction.json', {'phase': 'conflict'})
         with self.assertRaisesRegex(ManagementError, 'RECOVERY_REQUIRED'): self.acceptance.check()
         self.system.verify_current.assert_not_called()
         self.assertFalse(self.layout.path(CHECK).exists())
@@ -77,7 +77,7 @@ class AcceptanceTests(unittest.TestCase):
         try:
             self.assertTrue(probing.wait(3))
             with operation_lock(self.layout):
-                write_json(self.layout, 'etc/paopaogw/maintenance.json', {'auto_update':False})
+                write_json(self.layout, 'etc/lovestgw/maintenance.json', {'auto_update':False})
         finally:
             release.set();worker.join(3)
         self.assertFalse(worker.is_alive())

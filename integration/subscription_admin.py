@@ -18,11 +18,11 @@ from manage_model import parse_assignments, settings_revision
 from urllib.parse import urlsplit
 from core_client import CoreClient, ApiError
 
-CONFIG = Path('/etc/paopaogw/files/ppgw.ini')
+CONFIG = Path('/etc/lovestgw/files/ppgw.ini')
 FILES = CONFIG.parent
-STATE = Path('/var/lib/paopaogw/admin')
+STATE = Path('/var/lib/lovestgw/admin')
 CODE = Path(__file__).resolve().parent
-CORE_TOKEN = Path('/var/lib/paopaogw/core-token')
+CORE_TOKEN = Path('/var/lib/lovestgw/core-token')
 POLICY = FILES / 'clash-policy.json'
 CLASH_YAML_EDITING_MESSAGE = '本版本仅支持通过 LovestSub 编辑器维护配置，请先在“配置来源”切换到 LovestSub。'
 
@@ -32,7 +32,7 @@ def managed_worker(function):
     def run(self, *args, **kwargs):
         try:
             # Tests may place CONFIG in an isolated root; production uses /.
-            layout = Layout(CONFIG.parents[3] if CONFIG.as_posix().endswith('/etc/paopaogw/files/ppgw.ini') else STATE.parent)
+            layout = Layout(CONFIG.parents[3] if CONFIG.as_posix().endswith('/etc/lovestgw/files/ppgw.ini') else STATE.parent)
             with management_lock(layout):
                 require_idle(layout)
                 return function(self, *args, **kwargs)
@@ -43,7 +43,7 @@ def managed_worker(function):
 
 
 def management_layout():
-    return Layout(CONFIG.parents[3] if CONFIG.as_posix().endswith('/etc/paopaogw/files/ppgw.ini') else STATE.parent)
+    return Layout(CONFIG.parents[3] if CONFIG.as_posix().endswith('/etc/lovestgw/files/ppgw.ini') else STATE.parent)
 
 
 def revision(raw):
@@ -89,7 +89,7 @@ def geo_catalog(layout):
     result = {}
     for name in ('GeoSite', 'GeoIP'):
         try:
-            path = layout.path(f'var/lib/paopaogw/clash/{name}.dat')
+            path = layout.path(f'var/lib/lovestgw/clash/{name}.dat')
             with path.open('rb') as stream:
                 data = memoryview(stream.read(64 * 1024 * 1024 + 1))
             if len(data) > 64 * 1024 * 1024:
@@ -113,9 +113,9 @@ def geo_catalog(layout):
 
 def saved_group_icons(layout):
     """Only expose display choices, never provider URLs or subscription data."""
-    path = layout.path('etc/paopaogw/files/ppsub.json')
+    path = layout.path('etc/lovestgw/files/ppsub.json')
     if not path.is_file():
-        path = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+        path = layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json')
     try:
         with path.open('rb') as stream:
             raw = stream.read(1024 * 1024 + 1)
@@ -236,8 +236,8 @@ class Admin:
 
     def core_idle(self):
         if self.operation and self.operation.get('status') == 'applying': raise ValueError('MANAGEMENT_BUSY')
-        for unit in ('paopaogw-maintenance', 'paopaogw-core-action@check', 'paopaogw-core-action@update',
-                     'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local'):
+        for unit in ('lovestgw-maintenance', 'lovestgw-core-action@check', 'lovestgw-core-action@update',
+                     'lovestgw-core-action@rollback', 'lovestgw-core-action@install-local'):
             state = subprocess.run(['systemctl', 'show', unit, '--property=ActiveState', '--value'],
                                    capture_output=True, text=True, timeout=5)
             if state.stdout.strip() in {'active', 'activating', 'deactivating', 'reloading'}: raise ValueError('MANAGEMENT_BUSY')
@@ -251,7 +251,7 @@ class Admin:
         from mihomo_update import atomic_json, STATE as update_state
         from manage_operations import record, lifecycle_lock, mihomo_current, service_state, ACTIVE
         layout = self._operation_layout or management_layout()
-        unit = 'paopaogw-core-action@' + action + '.service'
+        unit = 'lovestgw-core-action@' + action + '.service'
         with lifecycle_lock(layout):
             pending = mihomo_current(layout, update_state)
             if pending and pending.get('status') in ACTIVE: raise ValueError('MANAGEMENT_BUSY')
@@ -321,7 +321,7 @@ class Admin:
             atomic_write(STATE / 'clash-policy.before-reset.json', old)
             POLICY.unlink()
             written = True
-            subprocess.run(['systemctl', 'restart', 'paopaogw'], check=True, timeout=30,
+            subprocess.run(['systemctl', 'restart', 'lovestgw'], check=True, timeout=30,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             from manage_runtime import System
             from manage_model import load_settings
@@ -332,7 +332,7 @@ class Admin:
             try:
                 if written and not POLICY.exists():
                     atomic_write(POLICY, old)
-                    subprocess.run(['systemctl', 'restart', 'paopaogw'], timeout=30,
+                    subprocess.run(['systemctl', 'restart', 'lovestgw'], timeout=30,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception: pass
             with self.lock: self.operation.update(status='failed', recovery='check_required',
@@ -444,7 +444,7 @@ class Admin:
         values = config_values()
         suburl = values.get('suburl', '')
         local = FILES / 'ppsub.json'
-        runtime = layout.path('var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json')
+        runtime = layout.path('var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json')
         from manage_preview import source_details
         details = source_details(layout, values)
         # The editable source URL is retained for the existing source editor;
@@ -549,7 +549,7 @@ class Admin:
                 if raw is None: path.unlink()
                 else: atomic_write(path, raw)
             restarting = True
-            subprocess.run(['systemctl', 'restart', 'paopaogw.service'], check=True, timeout=25,
+            subprocess.run(['systemctl', 'restart', 'lovestgw.service'], check=True, timeout=25,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if system.wait(load_settings(layout)).get('status') != 'running':
                 raise ManagementError('NOT_READY')
@@ -571,7 +571,7 @@ class Admin:
                     restored = False
             if restored and restarting:
                 try:
-                    subprocess.run(['systemctl', 'restart', 'paopaogw.service'], timeout=25,
+                    subprocess.run(['systemctl', 'restart', 'lovestgw.service'], timeout=25,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except Exception:
                     pass

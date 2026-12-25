@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from manage_common import ManagementError, read_bytes, digest
 
-PATHS = {'ini': 'etc/paopaogw/files/ppgw.ini', 'service': 'etc/paopaogw/service.env',
-         'maintenance': 'etc/paopaogw/maintenance.json'}
-EXTRA_PATHS = ('etc/paopaogw/network',
-               'etc/paopaogw/files/ppsub.json', 'etc/paopaogw/files/clash-policy.json')
+PATHS = {'ini': 'etc/lovestgw/files/ppgw.ini', 'service': 'etc/lovestgw/service.env',
+         'maintenance': 'etc/lovestgw/maintenance.json'}
+EXTRA_PATHS = ('etc/lovestgw/network',
+               'etc/lovestgw/files/ppsub.json', 'etc/lovestgw/files/clash-policy.json')
 # type, default, optional minimum/maximum or choices
 SCHEMA = {
  'ini': {
@@ -188,7 +188,7 @@ def public_settings(settings):
 def settings_revision(layout):
     records = {path: None if (raw := read_bytes(layout, path)) is None else digest(raw)
                for path in (*PATHS.values(), *EXTRA_PATHS)}
-    directory = layout.path('etc/paopaogw/files')
+    directory = layout.path('etc/lovestgw/files')
     if directory.exists():
         for path in sorted(directory.rglob('*')):
             layout.check(path)
@@ -208,7 +208,7 @@ class RevisionSample:
 
     def metadata(self, layout):
         names = set((*PATHS.values(), *EXTRA_PATHS))
-        directory = layout.path('etc/paopaogw/files')
+        directory = layout.path('etc/lovestgw/files')
         if directory.exists():
             for path in directory.rglob('*'):
                 layout.check(path)
@@ -278,7 +278,7 @@ def render_updates(layout, patch):
             if value != current[namespace][key]: changes.setdefault(namespace, {})[key] = value
     requested_ipv6 = patch.get('service', {}).get('PPGW_IPV6')
     if type(requested_ipv6) is bool:
-        network = read_bytes(layout, 'etc/paopaogw/network', b'')
+        network = read_bytes(layout, 'etc/lovestgw/network', b'')
         if (b'eth06' in network) != requested_ipv6: changes.setdefault('service', {})['PPGW_IPV6'] = requested_ipv6
     for namespace, fields in changes.items():
         path = PATHS[namespace]; raw = read_bytes(layout, path, b'')
@@ -287,7 +287,7 @@ def render_updates(layout, patch):
             obj = json.loads(raw) if raw else {}; obj.update(fields)
             updates[path] = (json.dumps(obj, ensure_ascii=False, indent=2) + '\n').encode()
     if 'PPGW_IPV6' in changes.get('service', {}):
-        path = 'etc/paopaogw/network'; raw = read_bytes(layout, path, b'')
+        path = 'etc/lovestgw/network'; raw = read_bytes(layout, path, b'')
         # The native controller tests substring presence, including legacy comments.
         lines = [line.replace('eth06', 'gateway-ipv6') for line in raw.decode().splitlines() if line.strip() != 'eth06']
         if changes['service']['PPGW_IPV6']: lines.append('eth06')

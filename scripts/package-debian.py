@@ -46,7 +46,7 @@ def main():
             copy(ROOT / 'deploy/debian' / filename, 'lib/' + filename, True)
         for filename in ('install.py', 'uninstall.sh', 'install.sh', 'deploy.py'):
             copy(ROOT / 'deploy/debian' / filename, filename, True)
-        copy(ROOT / 'deploy/debian/ppgw-admin', 'lib/ppgw-admin', True)
+        copy(ROOT / 'deploy/debian/lovestgw-admin', 'lib/lovestgw-admin', True)
         for source in sorted((ROOT / 'integration').glob('manage*.py')):
             copy(source, 'lib/' + source.name)
         for filename in ('ppg.sh', 'nft.sh'):

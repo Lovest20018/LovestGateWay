@@ -13,10 +13,10 @@ import time
 from manage_common import ManagementError
 from manage_model import load_settings, parse_assignments, validate
 
-SERVICES = ('paopaogw', 'paopaogw-subscription',
-            'paopaogw-settings',
-            'paopaogw-maintenance.timer', 'paopaogw-maintenance', 'paopaogw-core-action@check',
-            'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local')
+SERVICES = ('lovestgw', 'lovestgw-subscription',
+            'lovestgw-settings',
+            'lovestgw-maintenance.timer', 'lovestgw-maintenance', 'lovestgw-core-action@check',
+            'lovestgw-core-action@update', 'lovestgw-core-action@rollback', 'lovestgw-core-action@install-local')
 
 
 def dns_owner(settings):
@@ -94,11 +94,11 @@ class System:
         result = subprocess.run(args, capture_output=True, text=True, timeout=45)
         if check and result.returncode: raise ManagementError('SYSTEM_OPERATION_FAILED:' + args[0])
         return result
-    def status(self):
-        if not self.layout.live: return {unit: {'active': False, 'enabled': False} for unit in SERVICES}
+    def status(self, units=SERVICES):
+        if not self.layout.live: return {unit: {'active': False, 'enabled': False} for unit in units}
         return {unit: {'active': self.command('systemctl', 'is-active', '--quiet', unit, check=False).returncode == 0,
                        'enabled': self.command('systemctl', 'is-enabled', unit, check=False).stdout.strip() in {'enabled', 'enabled-runtime'}}
-                for unit in SERVICES}
+                for unit in units}
     def preflight(self, settings):
         if not self.layout.live: return
         interface = settings['service']['PPGW_INTERFACE']
@@ -112,21 +112,21 @@ class System:
         if ini['udp_max_sessions'] != '' and ini['udp_reserved_sessions'] >= ini['udp_max_sessions']: raise ManagementError('INVALID_UDP_BUDGET')
         if ini['openport'] and not ini['openport_auth']: raise ManagementError('EXPLICIT_PROXY_AUTH_REQUIRED')
         if mode == 'socks5' and not ini['socks5_ip']: raise ManagementError('SOCKS5_IP_REQUIRED')
-        if mode in {'yaml', 'suburl'} and not self.layout.path('usr/local/lib/paopaogw/bin/clash').is_file(): raise ManagementError('MIHOMO_REQUIRED')
+        if mode in {'yaml', 'suburl'} and not self.layout.path('usr/local/lib/lovestgw/bin/clash').is_file(): raise ManagementError('MIHOMO_REQUIRED')
         if mode in {'yaml', 'ovpn'}:
             key = 'yamlfile' if mode == 'yaml' else 'ovpnfile'
-            asset = self.layout.path('etc/paopaogw/files/' + ini[key])
+            asset = self.layout.path('etc/lovestgw/files/' + ini[key])
             if not asset.is_file(): raise ManagementError('ASSET_REQUIRED:' + key)
             if mode == 'yaml':
-                binary = self.layout.path('usr/local/lib/paopaogw/bin/clash')
+                binary = self.layout.path('usr/local/lib/lovestgw/bin/clash')
                 if not binary.exists(): raise ManagementError('MIHOMO_REQUIRED')
-                self.command(str(binary), '-t', '-d', str(self.layout.path('var/lib/paopaogw/clash')), '-f', str(asset))
+                self.command(str(binary), '-t', '-d', str(self.layout.path('var/lib/lovestgw/clash')), '-f', str(asset))
             else:
                 if not shutil.which('openvpn') or not self.layout.path('dev/net/tun').exists(): raise ManagementError('OPENVPN_TUN_REQUIRED')
                 from manage_assets import validate_ovpn
                 try: validate_ovpn(asset.read_text())
                 except (ValueError, UnicodeError): raise ManagementError('UNSAFE_OPENVPN_CONFIG') from None
-        if mode == 'suburl' and not ini['suburl'] and not self.layout.path('etc/paopaogw/files/ppsub.json').exists(): raise ManagementError('SUBSCRIPTION_REQUIRED')
+        if mode == 'suburl' and not ini['suburl'] and not self.layout.path('etc/lovestgw/files/ppsub.json').exists(): raise ManagementError('SUBSCRIPTION_REQUIRED')
     def install_preflight(self):
         if not self.layout.live: return
         self.layout.require_root()
@@ -181,7 +181,7 @@ class System:
     def verify_services(self, expected):
         if not self.layout.live: return
         actual = self.status()
-        persistent = {'paopaogw', 'paopaogw-subscription', 'paopaogw-settings', 'paopaogw-maintenance.timer'}
+        persistent = {'lovestgw', 'lovestgw-subscription', 'lovestgw-settings', 'lovestgw-maintenance.timer'}
         for unit, state in expected.items():
             # One-shot maintenance tasks may finish successfully during readiness checks.
             if unit in persistent and unit not in self.preserve_units and actual.get(unit) != state:
@@ -189,16 +189,16 @@ class System:
 
     def client(self):
         from core_client import CoreClient, core_base_url
-        return CoreClient(self.layout.path('var/lib/paopaogw/core-token'), core_base_url(self.layout.path('etc/paopaogw/service.env')))
+        return CoreClient(self.layout.path('var/lib/lovestgw/core-token'), core_base_url(self.layout.path('etc/lovestgw/service.env')))
     def runtime(self): return self.client().request('/sniffbox/info').get('integration', {})
     def validate_policy(self, document):
         import tempfile
         import yaml
         from pathlib import Path
         if not self.layout.live: raise ManagementError('LIVE_POLICY_VALIDATION_REQUIRED')
-        pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
-        directory = self.layout.path('var/lib/paopaogw/admin/candidates')
+        directory = self.layout.path('var/lib/lovestgw/admin/candidates')
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=directory, suffix='.yaml', delete=False) as stream:
             candidate = Path(stream.name)
@@ -206,7 +206,7 @@ class System:
                 candidate.chmod(0o600)
                 stream.write(yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode())
                 stream.close()
-                result = self.command('nsenter', '-t', pid, '-m', '--', '/usr/local/lib/paopaogw/bin/clash',
+                result = self.command('nsenter', '-t', pid, '-m', '--', '/usr/local/lib/lovestgw/bin/clash',
                                       '-t', '-d', '/etc/config/clash', '-f', str(candidate), check=False)
                 if result.returncode:
                     detail = policy_validation_detail(result.stderr or '') or policy_validation_detail(result.stdout or '')
@@ -216,12 +216,12 @@ class System:
             finally: candidate.unlink(missing_ok=True)
     def prepare(self, action, before):
         self._old_runtime = None
-        if self.layout.live and action in {'reload', 'restart', 'mihomo_reload'} and before.get('paopaogw', {}).get('active'):
+        if self.layout.live and action in {'reload', 'restart', 'mihomo_reload'} and before.get('lovestgw', {}).get('active'):
             try: self._old_runtime = self.runtime()
             except Exception: pass  # CLI can repair a saved listener that no longer matches the running core.
             schedule = action == 'mihomo_reload' and self._mihomo_update.get('schedule_only')
             if (action == 'reload' or schedule) and self._old_runtime:
-                pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+                pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
                 if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
                 # Fence the controller before the persistent INI can change. The
                 # reload command replaces this with the target export digest.
@@ -229,7 +229,7 @@ class System:
                 marker.write_text('pending\n', encoding='ascii')
                 marker.chmod(0o600)
     def verify_loaded(self, settings):
-        pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ValueError()
         path = Path('/proc') / pid / 'root/tmp/sniffbox_running.ini'
         if path.stat().st_size > 2*1024*1024: raise ValueError()
@@ -249,7 +249,7 @@ class System:
 
     def verify_mihomo_dns(self, listen, expected):
         import yaml
-        pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
             raise ManagementError('CORE_NOT_RUNNING')
         target = Path('/proc') / pid / 'root/tmp/clash.yaml'
@@ -304,18 +304,18 @@ class System:
     def verify_mihomo(self, settings, pid=None):
         import yaml
         if pid is None:
-            pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+            pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
             if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
                 raise ManagementError('CORE_NOT_RUNNING')
         from manage_common import read_bytes
         from clash_policy import protected_revision
         from clash_ppsub import source_identity
-        status = json.loads(read_bytes(self.layout, 'var/lib/paopaogw/admin/policy-status.json', b'{}'))
+        status = json.loads(read_bytes(self.layout, 'var/lib/lovestgw/admin/policy-status.json', b'{}'))
         if status.get('status') != 'loaded' or status.get('source_identity') != source_identity(settings['ini']):
             raise ManagementError('SOURCE_NOT_CONFIRMED')
-        key = read_bytes(self.layout, 'etc/paopaogw/revision-key', b'').strip()
+        key = read_bytes(self.layout, 'etc/lovestgw/revision-key', b'').strip()
         if not key: raise ManagementError('SOURCE_NOT_CONFIRMED')
-        policy = read_bytes(self.layout, 'etc/paopaogw/files/clash-policy.json')
+        policy = read_bytes(self.layout, 'etc/lovestgw/files/clash-policy.json')
         if protected_revision(json.loads(policy) if policy else None, key) != status.get('policy_revision'):
             raise ManagementError('POLICY_NOT_CONFIRMED')
         # Copying the submitted JSON does not prove the generated YAML was accepted.
@@ -328,14 +328,14 @@ class System:
     def verify_current(self, settings):
         """One bounded read-only check; no network subscription fetch or service action."""
         states = self.status()
-        if not states.get('paopaogw', {}).get('active'): raise ManagementError('CORE_NOT_RUNNING')
+        if not states.get('lovestgw', {}).get('active'): raise ManagementError('CORE_NOT_RUNNING')
         try: self.verify_loaded(settings)
         except (ValueError, OSError): raise ManagementError('RUNNING_CONFIG_MISMATCH') from None
         info = self.client().request('/sniffbox/info')
         self.verify_dns(settings, info)
         self.verify_scope(settings, info)
         checks = ['core_ini', 'dns', 'nft_scope']
-        pid = self.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+        pid = self.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
         if not pid.isascii() or not pid.isdigit() or int(pid) <= 0: raise ManagementError('CORE_NOT_RUNNING')
         raw = (Path('/proc') / pid / 'environ').read_bytes()
         env = dict(item.split('=', 1) for item in raw.decode().split('\0') if '=' in item)
@@ -347,15 +347,15 @@ class System:
         if settings['ini']['mode'] in {'yaml', 'suburl'}:
             from manage_common import read_bytes
             self.verify_mihomo(settings, pid)
-            native = read_bytes(self.layout, 'etc/paopaogw/files/ppsub.json')
+            native = read_bytes(self.layout, 'etc/lovestgw/files/ppsub.json')
             if settings['ini']['mode'] == 'suburl' and native:
-                loaded = read_bytes(self.layout, 'var/lib/paopaogw/clash/clash-dashboard/data/ppsub.json', b'{}')
+                loaded = read_bytes(self.layout, 'var/lib/lovestgw/clash/clash-dashboard/data/ppsub.json', b'{}')
                 saved, current = json.loads(native), json.loads(loaded)
                 saved.pop('exported_at', None); current.pop('exported_at', None)
                 if saved != current: raise ManagementError('SOURCE_NOT_CONFIRMED')
             elif settings['ini']['mode'] == 'yaml':
                 import yaml
-                raw = read_bytes(self.layout, 'etc/paopaogw/files/' + settings['ini']['yamlfile'])
+                raw = read_bytes(self.layout, 'etc/lovestgw/files/' + settings['ini']['yamlfile'])
                 loaded = Path('/proc') / pid / 'root/tmp/ppgw.yaml.down'
                 if raw is None or loaded.stat().st_size > 2*1024*1024 or yaml.safe_load(raw) != yaml.safe_load(loaded.read_bytes()):
                     raise ManagementError('SOURCE_NOT_CONFIRMED')
@@ -364,12 +364,12 @@ class System:
         elif settings['ini']['mode'] == 'ovpn':
             # OpenVPN has no loaded-resource fingerprint yet.
             raise ManagementError('SOURCE_NOT_CONFIRMED')
-        expected = {'paopaogw-maintenance.timer': settings['maintenance']['auto_update']}
+        expected = {'lovestgw-maintenance.timer': settings['maintenance']['auto_update']}
         for unit, enabled in expected.items():
             # Installation may deliberately use manual startup. Verify live
             # operation here without inventing a different enablement plan.
             if states.get(unit, {}).get('active') != enabled: raise ManagementError('SERVICE_STATE_MISMATCH')
-        for unit in ('paopaogw-settings', 'paopaogw-subscription'):
+        for unit in ('lovestgw-settings', 'lovestgw-subscription'):
             if not states.get(unit, {}).get('active'): raise ManagementError('SERVICE_STATE_MISMATCH')
         checks.append('management_services')
         return checks
@@ -401,7 +401,7 @@ class System:
                     if not info.get('clash_version'): raise ValueError()
                     self.verify_mihomo(settings)
                     client.request('/proxies')
-                    if self.command('systemctl', 'is-active', '--quiet', 'paopaogw-subscription', check=False).returncode == 0:
+                    if self.command('systemctl', 'is-active', '--quiet', 'lovestgw-subscription', check=False).returncode == 0:
                         client.request('/sniffbox/subscription/config')
                 return {'status': 'running', 'boot_id': actual.get('boot_id'), 'config_revision': actual.get('config_revision')}
             except Exception: time.sleep(.5)
@@ -410,7 +410,7 @@ class System:
     def apply(self, action, settings, changes, before):
         if not self.layout.live: return {'status': 'staged'}
         old = getattr(self, '_old_runtime', None)
-        if action == 'mihomo_reload' and before.get('paopaogw', {}).get('active'):
+        if action == 'mihomo_reload' and before.get('lovestgw', {}).get('active'):
             if not old: raise ManagementError('MIHOMO_RELOAD_IDENTITY_UNAVAILABLE')
             from mihomo_reload import apply_policy
             if self._mihomo_update.get('schedule_only'):
@@ -424,21 +424,21 @@ class System:
             if 'source_revision' in self._mihomo_update:
                 self.verify_current(settings)
             result['application'] = evidence
-        elif action in {'reload', 'restart'} and before.get('paopaogw', {}).get('active'):
+        elif action in {'reload', 'restart'} and before.get('lovestgw', {}).get('active'):
             if action == 'reload' and not old: action = 'restart'
             if action == 'reload': self.client().request('/sniffbox/reload/core', {})
-            else: self.command('systemctl', 'restart', 'paopaogw')
+            else: self.command('systemctl', 'restart', 'lovestgw')
             if action == 'reload' and native_schedule_only(settings['ini'], changes):
                 result = self.wait(settings, old, action, schedule_only=True)
             else:
                 result = self.wait(settings, old, action)
-        else: result = {'status': 'saved', 'reason': 'core_unchanged' if before.get('paopaogw', {}).get('active') else 'core_inactive'}
+        else: result = {'status': 'saved', 'reason': 'core_unchanged' if before.get('lovestgw', {}).get('active') else 'core_inactive'}
         if 'TZ' in changes.get('service', {}):
-            if before.get('paopaogw-subscription', {}).get('active'):
-                self.command('systemctl', 'restart', 'paopaogw-subscription')
+            if before.get('lovestgw-subscription', {}).get('active'):
+                self.command('systemctl', 'restart', 'lovestgw-subscription')
         maintenance = changes.get('maintenance', {})
         if 'auto_update' in maintenance:
-            self.command('systemctl', 'enable' if maintenance['auto_update'] else 'disable', '--now', 'paopaogw-maintenance.timer')
+            self.command('systemctl', 'enable' if maintenance['auto_update'] else 'disable', '--now', 'lovestgw-maintenance.timer')
         return result
     def stop_all(self):
         if self.layout.live:

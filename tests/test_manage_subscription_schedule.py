@@ -17,7 +17,7 @@ class ProviderScheduleTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        self.source = self.layout.path('etc/paopaogw/files/ppsub.json')
+        self.source = self.layout.path('etc/lovestgw/files/ppsub.json')
         self.source.parent.mkdir(parents=True)
         self.rows = [{'name': 'ProviderA', 'url': 'https://example.com/private', 'update_mode': 'manual'},
                      {'name': 'ProviderB', 'url': 'https://example.com/k', 'update_mode': 'auto', 'update_interval': '1d'},
@@ -82,7 +82,7 @@ class ProviderScheduleTests(unittest.TestCase):
     def test_status_and_scheduler_share_next_time_and_failure_preserves_last_success(self):
         import hashlib
         due_providers(self.layout, self.settings, 1000)
-        cache = self.layout.path('var/lib/paopaogw/subscriptions')
+        cache = self.layout.path('var/lib/lovestgw/subscriptions')
         cache.mkdir(parents=True, exist_ok=True)
         row = self.rows[1]
         (cache / (identity(row) + '.json')).write_text(json.dumps({'name':row['name'], 'saved_at':2000,
@@ -107,7 +107,7 @@ class ProviderScheduleTests(unittest.TestCase):
         from manage_subscription_schedule import saved_projection, identity
         row = self.rows[0] if hasattr(self,'rows') else json.loads(self.source.read_bytes())['subs'][0]
         key = identity(row)
-        path = self.layout.path('var/lib/paopaogw/subscriptions/' + key + '.json')
+        path = self.layout.path('var/lib/lovestgw/subscriptions/' + key + '.json')
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'name':row['name'],'url_sha256':'a','saved_at':1,'raw_yaml':'private-node-data'}))
         first = saved_projection(self.layout,key)

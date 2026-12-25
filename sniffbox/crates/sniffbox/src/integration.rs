@@ -48,7 +48,7 @@ impl Identity {
         self.config_revision.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
     pub fn value(&self) -> serde_json::Value {
-        let policy = std::fs::read("/var/lib/paopaogw/admin/policy-status.json").ok()
+        let policy = std::fs::read("/var/lib/lovestgw/admin/policy-status.json").ok()
             .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
         serde_json::json!({"schema_version": 1, "boot_id": self.boot_id,
             "core_version": crate::SNIFFBOX_VERSION, "evidence_schema": 1,

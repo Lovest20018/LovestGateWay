@@ -17,7 +17,7 @@ COMMA_PAYLOAD_RULES = LOGIC_RULES | {'SUB-RULE', 'DOMAIN-REGEX', 'PROCESS-NAME-R
 
 
 def running_materialized_document():
-    result = subprocess.run(['systemctl', 'show', 'paopaogw.service', '--property=MainPID', '--value'],
+    result = subprocess.run(['systemctl', 'show', 'lovestgw.service', '--property=MainPID', '--value'],
                             capture_output=True, text=True, check=True, timeout=5)
     pid = result.stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:

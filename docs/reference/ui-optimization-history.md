@@ -8,7 +8,7 @@
 
 ## 0. 实施约束（必须遵守）
 
-1. **兼容性**：不得修改 `ppgw-admin`、`paopaogw` 服务名、配置路径、API `kind=paopaogateway`、PPsub 格式标记、浏览器存储键 `PaoPaoGateWay` / `ppgw-*` / `conns_cols`。
+1. **兼容性**：不得修改 `lovestgw-admin`、`lovestgw` 服务名、配置路径、API `kind=paopaogateway`、PPsub 格式标记、浏览器存储键 `PaoPaoGateWay` / `ppgw-*` / `conns_cols`。
 2. **不改业务语义**：只改展示、交互、性能与安全加固；不得改变订阅、策略、规则的计算与保存结果，不得自动修改用户配置。
 3. **敏感信息**：不得把真实订阅地址、Token、管理密码写入代码、测试、fixture、文档或提交信息。测试环境凭据向项目负责人索取。
 4. **小步提交**：每个条目独立提交，提交信息使用现有风格（如 `fix(ui): ...`、`feat(web): ...`）。提交前通过 `python3 scripts/check-public-source.py`。

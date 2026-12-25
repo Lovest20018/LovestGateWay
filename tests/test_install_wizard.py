@@ -80,7 +80,7 @@ class InstallWizardTests(unittest.TestCase):
             '--access-mode', 'fakeip', '--startup', 'disabled', '--yes'], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'fakeip')
-        env = self.root / 'etc/paopaogw/service.env'
+        env = self.root / 'etc/lovestgw/service.env'
         env.write_text('PPGW_INTERFACE=ens18\n')
         self.assertEqual(self.run_install('--yes').returncode, 0)
         self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'legacy')
@@ -92,12 +92,12 @@ class InstallWizardTests(unittest.TestCase):
             result = self.run_install(*args)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(expected, result.stderr)
-            self.assertFalse((self.root / 'etc/paopaogw').exists())
+            self.assertFalse((self.root / 'etc/lovestgw').exists())
 
     def test_upgrade_preserves_credentials_and_rejects_initial_options(self):
         first = self.run_install('--interface', 'ens18', '--startup', 'disabled', '--yes')
         self.assertEqual(first.returncode, 0, first.stderr)
-        config = self.root / 'etc/paopaogw'
+        config = self.root / 'etc/lovestgw'
         before = {name: (config / name).read_bytes() for name in ('instance-id', 'files/ppgw.ini', 'service.env')}
         failed = self.run_install('--web-listen', '0.0.0.0:9999', '--yes')
         self.assertNotEqual(failed.returncode, 0); self.assertIn('升级保留', failed.stderr)
@@ -105,7 +105,7 @@ class InstallWizardTests(unittest.TestCase):
         (config / 'api.json').write_text('{"enabled":true}')
         (config / 'read-token').write_text('old')
         (config / 'maintenance.json').write_text('{"history_enabled":true,"auto_update":false}')
-        old_unit = self.root / 'etc/systemd/system/paopaogw-api.service'
+        old_unit = self.root / 'etc/systemd/system/lovestgw-api.service'
         old_unit.write_text('legacy')
         result = self.run_install('--yes')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -113,6 +113,128 @@ class InstallWizardTests(unittest.TestCase):
         self.assertNotIn('api', load_settings(Layout(self.root)))
         self.assertIn('保留原有运行及开机自启状态', result.stdout)
         for name, raw in before.items(): self.assertEqual((config / name).read_bytes(), raw)
+
+    def legacy(self):
+        fixtures = {
+            'etc/paopaogw/instance-id': b'legacy-instance',
+            'etc/paopaogw/revision-key': b'legacy-revision',
+            'etc/paopaogw/service.env': b'PPGW_INTERFACE=ens18\nPPGW_ACCESS_MODE=fakeip\n',
+            'etc/paopaogw/network': b'# custom',
+            'etc/paopaogw/maintenance.json': b'{"auto_update":false}',
+            'etc/paopaogw/files/ppgw.ini': b'#paopao-gateway\nclash_web_password="preserved password"\n',
+            'etc/paopaogw/files/ppsub.json': b'{"subs":[]}',
+            'etc/paopaogw/files/clash-policy.json': b'{}',
+            'etc/paopaogw/files/local.yaml': b'port: 7890',
+            'etc/paopaogw/files/local.ovpn': b'client',
+            'var/lib/paopaogw/hosts': b'127.0.0.1 example',
+            'var/lib/paopaogw/subscriptions/cache': b'cache',
+            'var/lib/paopaogw/clash/geoip.dat': b'geo',
+            'var/lib/paopaogw/clash/cache.db': b'cache-db',
+            'var/lib/paopaogw/client-remarks.json': b'{"client":1}',
+            'var/lib/paopaogw/smart-history.json': b'{"history":[]}',
+            'usr/local/lib/paopaogw/bin/clash': b'current core',
+            'usr/local/lib/paopaogw/bin/clash.previous': b'previous core',
+            'usr/local/lib/paopaogw/bin/sniffbox': b'old gateway',
+            'usr/local/bin/ppgw-admin': b'old launcher',
+            'var/backups/paopaogw/old/index.json': b'old backup',
+            'etc/systemd/system/paopaogw.service': b'old unit',
+            'etc/systemd/system/paopaogw-settings.service': b'settings',
+            'etc/systemd/system/paopaogw-core-action@.service': b'template',
+            'etc/systemd/system/paopaogw-observe.service': b'obsolete',
+            'run/paopaogw/sessions.json': b'old sessions',
+        }
+        for name, data in fixtures.items():
+            atomic_write(Layout(self.root), name, data)
+        return fixtures
+
+    def test_migrate_from_package_without_interface_and_upgrade_again(self):
+        old = self.legacy()
+        result = self.run_install('--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('升级完成', result.stdout)
+        self.assertIn('ens18', result.stdout)
+        self.assertNotIn('preserved password', result.stdout + result.stderr)
+        for name, data in old.items():
+            self.assertFalse((self.root / name).exists(), name)
+            if name.startswith(('etc/paopaogw/', 'var/lib/', 'usr/local/lib/paopaogw/bin/clash')):
+                self.assertEqual((self.root / name.replace('paopaogw', 'lovestgw')).read_bytes(), data)
+        self.assertEqual((self.root / 'var/backups/lovestgw/legacy/old/index.json').read_bytes(), b'old backup')
+        launcher = self.root / 'usr/local/bin/lovestgw-admin'
+        self.assertTrue(launcher.is_file())
+        self.assertFalse(launcher.is_symlink())
+        (self.root / 'usr/local/bin/ppgw-admin').write_bytes(b'residue')
+        self.assertEqual(self.run_install('--yes').returncode, 0)
+        self.assertFalse((self.root / 'usr/local/bin/ppgw-admin').exists())
+
+    def test_legacy_conflict_and_incomplete_transaction_refuse_without_changes(self):
+        old = self.legacy()
+        new = self.root / 'etc/lovestgw'
+        new.mkdir()
+        self.assertIn('MIGRATION_CONFLICT', self.run_install('--yes').stderr)
+        self.assertEqual(list(new.iterdir()), [])
+        new.rmdir()
+        atomic_write(Layout(self.root), 'var/lib/paopaogw/admin/transaction.json', b'{"phase":"installing"}')
+        self.assertIn('RECOVERY_REQUIRED', self.run_install('--yes').stderr)
+        for name, raw in old.items():
+            self.assertEqual((self.root / name).read_bytes(), raw)
+
+    def test_migration_rejects_existing_target_data_and_linked_launcher(self):
+        self.legacy()
+        state = 'var/lib/lovestgw/hosts'
+        atomic_write(Layout(self.root), state, b'unrelated')
+        self.assertIn('MIGRATION_TARGET_BUSY', self.run_install('--yes').stderr)
+        self.assertEqual((self.root / state).read_bytes(), b'unrelated')
+        (self.root / state).unlink()
+        if os.name == 'posix':
+            (self.root / 'usr/local/bin/lovestgw-admin').symlink_to('ppgw-admin')
+            self.assertIn('SYMLINK_REFUSED', self.run_install('--yes').stderr)
+        self.assertEqual((self.root / 'usr/local/bin/ppgw-admin').read_bytes(), b'old launcher')
+
+    def test_migration_interruption_recovers_via_package_without_installed_cli(self):
+        import hashlib
+        before = self.legacy()
+        archive = self.base / 'lovestgateway-wizard-test-debian-amd64.tar.gz'
+        def interrupt(package):
+            raise SystemExit(11)
+        with self.assertRaises(SystemExit):
+            Deployer(Layout(self.root), installer=interrupt).deploy(archive, hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertIn('MIGRATION_PENDING', self.run_install('--yes').stderr)
+        result = self.run_install('--recover', '--yes')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, raw in before.items():
+            self.assertEqual((self.root / name).read_bytes(), raw)
+        self.assertFalse((self.root / 'etc/lovestgw').exists())
+
+    def test_legacy_preserve_and_failed_readiness_restore_originals(self):
+        import hashlib
+        from manage_migration import LEGACY, PRIMARY
+        from manage_runtime import System
+        old = self.legacy()
+        archive = self.base / 'lovestgateway-wizard-test-debian-amd64.tar.gz'
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        layout = Layout(self.root)
+        system = System(layout)
+        states = {name: {'active': i in (0, 2, 3), 'enabled': i in (1, 2)} for i, name in enumerate(LEGACY)}
+        system.status = lambda units=None: states if units == LEGACY else {}
+        restored = []
+        system.restore_services = restored.append
+        expected = {name.replace('paopaogw', 'lovestgw'): states[name] for name in PRIMARY}
+        def fail_after_start(settings):
+            self.assertEqual(settings['ini']['clash_web_password'], 'preserved password')
+            self.assertEqual(settings['service']['PPGW_ACCESS_MODE'], 'fakeip')
+            layout.path('usr/local/lib/lovestgw/bin/clash').write_bytes(b'changed')
+            raise ManagementError('READINESS_TIMEOUT')
+        system.wait = fail_after_start
+        with self.assertRaisesRegex(ManagementError, 'DEPLOY_FAILED_ROLLED_BACK'):
+            Deployer(layout, system).deploy(archive, sha)
+        self.assertEqual(restored, [expected, states])
+        for name, raw in old.items():
+            self.assertEqual((self.root / name).read_bytes(), raw)
+        for name in ('etc/lovestgw', 'usr/local/bin/lovestgw-admin', 'usr/local/lib/lovestgw',
+                     'etc/systemd/system/lovestgw.service', 'var/lib/lovestgw/hosts'):
+            self.assertFalse(layout.path(name).exists())
+        system.wait = lambda settings: None
+        self.assertEqual(Deployer(layout, system).deploy(archive, sha)['services'], expected)
 
     def test_fresh_interactive_network_list_plan_and_chinese_confirmation(self):
         spec = importlib.util.spec_from_file_location('wizard_under_test', self.package / 'deploy.py')
@@ -154,7 +276,7 @@ class InstallWizardTests(unittest.TestCase):
         with self.assertRaisesRegex(ManagementError, 'DASHBOARD_PASSWORD_TOO_SHORT'):
             Deployer(Layout(self.root)).deploy(archive, hashlib.sha256(archive.read_bytes()).hexdigest(),
                                               interface='ens18', startup='disabled', initial_password='seven77')
-        self.assertFalse((self.root / 'etc/paopaogw').exists())
+        self.assertFalse((self.root / 'etc/lovestgw').exists())
 
     def test_chinese_help_argument_errors_and_error_codes(self):
         help_result = self.run_install('--help')
@@ -170,14 +292,14 @@ class StartupPlanTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        self.original = {'paopaogw': {'active': False, 'enabled': True},
-                         'paopaogw-subscription': {'active': True, 'enabled': False}}
+        self.original = {'lovestgw': {'active': False, 'enabled': True},
+                         'lovestgw-subscription': {'active': True, 'enabled': False}}
         self.states = []; self.waits = []
         self.system = SimpleNamespace(status=lambda: self.original, stop_all=lambda: None,
                         restore_services=lambda value: self.states.append(value),
                         wait=lambda settings: self.waits.append('core'))
-        self.candidates = {'etc/paopaogw/maintenance.json': b'{"auto_update":false}',
-                           'etc/systemd/system/paopaogw-settings.service': b'fixture'}
+        self.candidates = {'etc/lovestgw/maintenance.json': b'{"auto_update":false}',
+                           'etc/systemd/system/lovestgw-settings.service': b'fixture'}
         def install(_):
             for path, raw in self.candidates.items(): atomic_write(self.layout, path, raw)
         self.deployer = Deployer(self.layout, self.system, install)
@@ -191,24 +313,24 @@ class StartupPlanTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.states.clear(); self.waits.clear()
                 result = self.apply(mode)
-                for unit in ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings'):
+                for unit in ('lovestgw', 'lovestgw-subscription', 'lovestgw-settings'):
                     self.assertEqual(result['services'][unit], {'active': active, 'enabled': enabled})
-                self.assertEqual(result['services']['paopaogw-maintenance.timer'], {'active': False, 'enabled': False})
+                self.assertEqual(result['services']['lovestgw-maintenance.timer'], {'active': False, 'enabled': False})
                 self.assertEqual(self.waits, ['core'] if active else [])
-                self.assertEqual(self.original['paopaogw'], {'active': False, 'enabled': True})
+                self.assertEqual(self.original['lovestgw'], {'active': False, 'enabled': True})
 
     def test_upgrade_preserves_core_and_initializes_settings(self):
         result = self.apply(fresh=False)
         self.assertEqual(result['startup'], 'preserve')
-        self.assertEqual(result['services']['paopaogw'], self.original['paopaogw'])
-        self.assertEqual(result['services']['paopaogw-settings'], {'active': False, 'enabled': True})
+        self.assertEqual(result['services']['lovestgw'], self.original['lovestgw'])
+        self.assertEqual(result['services']['lovestgw-settings'], {'active': False, 'enabled': True})
 
     def test_failed_startup_verification_restores_original_service_states(self):
         self.system.verify_services = lambda _: (_ for _ in ()).throw(ManagementError('SERVICE_STATE_MISMATCH'))
         with self.assertRaisesRegex(ManagementError, 'DEPLOY_FAILED_ROLLED_BACK'): self.apply('auto')
         self.assertEqual(self.states[-1], self.original)
-        self.assertFalse(self.layout.path('etc/systemd/system/paopaogw-settings.service').exists())
-        journal = json.loads(self.layout.path('var/lib/paopaogw/admin/transaction.json').read_bytes())
+        self.assertFalse(self.layout.path('etc/systemd/system/lovestgw-settings.service').exists())
+        journal = json.loads(self.layout.path('var/lib/lovestgw/admin/transaction.json').read_bytes())
         self.assertEqual(journal['phase'], 'rolled_back')
 
 

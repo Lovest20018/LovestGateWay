@@ -26,7 +26,7 @@
 
 安装脚本负责依赖、网卡、初始认证、服务和升级恢复。新安装以 `free` 模式启动，显式代理、UDP、核心流量统计、IPv6 和 Mihomo 自动更新默认关闭。保留随机管理密码及私网/回环访问范围。
 
-日常配置在 Web 中按需修改。`ppgw-admin` 继续用于批量操作、备份恢复、安装升级和 Web 无法访问时的修复。低层 `install.py --enable-test-features` 保留为显式测试选项，正常安装不套用测试配置。
+日常配置在 Web 中按需修改。`lovestgw-admin` 继续用于批量操作、备份恢复、安装升级和 Web 无法访问时的修复。低层 `install.py --enable-test-features` 保留为显式测试选项，正常安装不套用测试配置。
 
 ## 代理与规则
 
@@ -76,7 +76,7 @@ LovestSub 的手动节点组开启故障转移后，代理页和规则页的目�
 
 新连接的流量按建连时的设备编号累计，核心日志按写入时的归属显示。地址转移不会把既有记录划给新设备。设备改名后同一编号显示新名称，已删除或当时未知的设备显示原 IP。旧核心缺少设备编号的记录仍按当前 IP 匹配。
 
-来源和客户端筛选可选整台设备，也能按单个 IP 筛选。「流量」选择「按设备」后，列表与导出按同一口径合并，并保留参与汇总的原始地址。需要逐地址明细时选择「完整记录」。Debian 上的手动地址和已确认 MAC 保存在 `/var/lib/paopaogw/client-remarks.json`。
+来源和客户端筛选可选整台设备，也能按单个 IP 筛选。「流量」选择「按设备」后，列表与导出按同一口径合并，并保留参与汇总的原始地址。需要逐地址明细时选择「完整记录」。Debian 上的手动地址和已确认 MAC 保存在 `/var/lib/lovestgw/client-remarks.json`。
 
 ## 网关设置
 
@@ -101,7 +101,7 @@ LovestSub 的手动节点组开启故障转移后，代理页和规则页的目�
 - **节点 DNS 预解析**位于高级选项。开启时保留原节点，并增加 `@subdns` 等固定 IP 副本。关闭后，LovestSub 的原始域名节点仍按订阅专属 DoH/DoT 策略实时解析。普通订阅和本地 YAML 要求自动选点方式为 `yes`（`fast_node=yes`）才能预解析。
 - **额外 DNS 服务器**也称扩展 DNS，在预解析时补充节点 IP。LovestSub 生成订阅专属 DoH/DoT 策略时，有效的额外 DNS 地址也会加入引导 DNS，用于解析加密 DNS 服务器的域名。关闭预解析后仍可用于引导。
 
-配置应用复用脚本的类型校验、版本检查、备份、事务锁、加载验收与失败回退。配置已被其他操作修改时拒绝旧版本提交。Web 任务由 `paopaogw-settings.service` 独立执行，核心重启时仍能记录结果；浏览器以任务号恢复查询。修改管理密码后需重新登录。监听地址变化时提供新地址链接，链接仅携带公开任务号，不携带密码或 Token。
+配置应用复用脚本的类型校验、版本检查、备份、事务锁、加载验收与失败回退。配置已被其他操作修改时拒绝旧版本提交。Web 任务由 `lovestgw-settings.service` 独立执行，核心重启时仍能记录结果；浏览器以任务号恢复查询。修改管理密码后需重新登录。监听地址变化时提供新地址链接，链接仅携带公开任务号，不携带密码或 Token。
 
 | 变更 | 应用方式 |
 | --- | --- |
@@ -122,7 +122,7 @@ Debian 控制循环默认每 10 分钟输出一次运行摘要，配置变化、
 
 “切换配置来源”的目标为 LovestSub。可导入新的 LovestSub JSON（兼容旧 `ppsub.json`），也可留空复用已保存的本机配置。切换前先保存或放弃草稿，再预览并确认。有旧覆盖策略等来源冲突时，勾选允许备份并清除冲突文件，预览会说明清理范围。切换成功后，编辑器重新读取新来源。旧覆盖策略仍可通过“恢复订阅原策略”备份并撤销。
 
-“策略编辑”支持添加、复制、排序、删除和重命名订阅提供商。规则支持手动规则、URL 下载和规则集提供商，规则集格式可选 `auto`、`yaml`、`text`、`mrs`。也可导入或导出编辑 JSON（默认 `lovestsub.json`，兼容旧 `ppsub.json`），通过高级 JSON 编辑保留扩展字段。宿主完整安装的备份和恢复使用 `ppgw-admin`。
+“策略编辑”支持添加、复制、排序、删除和重命名订阅提供商。规则支持手动规则、URL 下载和规则集提供商，规则集格式可选 `auto`、`yaml`、`text`、`mrs`。也可导入或导出编辑 JSON（默认 `lovestsub.json`，兼容旧 `ppsub.json`），通过高级 JSON 编辑保留扩展字段。宿主完整安装的备份和恢复使用 `lovestgw-admin`。
 
 LovestSub 的 1 MiB 上限按去掉排版空白后的 JSON 文档计算，使用 UTF-8 字节数。预览不会下载订阅。确认导入或保存时，如果所有提供商都没有对应的节点缓存，网关会先在临时目录获取节点。其他提供商已有缓存时，只补取缺少缓存的必需提供商。首次获取失败会保留原配置，日常重启仍使用本机缓存。
 
@@ -134,7 +134,7 @@ LovestSub 自动启用 Mihomo 的 `proxy-server-nameserver-policy` 来应用订�
 
 ### 智能测速与订阅范围
 
-将节点组（或策略组）模式切换为「智能测速」后，由网关内置 Rust 调度器持续测速并通过官方 `MetaCubeX/mihomo` 控制接口自动选点，历史按小时压缩持久化到 `/var/lib/paopaogw/smart-history.json`（保留 7 天，重启不丢记录）：
+将节点组（或策略组）模式切换为「智能测速」后，由网关内置 Rust 调度器持续测速并通过官方 `MetaCubeX/mihomo` 控制接口自动选点，历史按小时压缩持久化到 `/var/lib/lovestgw/smart-history.json`（保留 7 天，重启不丢记录）：
 
 - **评分与防污染机制**：结合 12 小时半衰期衰减计算加权中位延迟、P90、波动（Swing）、毛刺率（SpikeRate）与可用率，对少样本节点做贝叶斯收缩（至少 3 次有效采样才进入长周期评分，冷启动阶段平滑使用近期短窗口分）。当相邻间隔 `<= 10 秒` 内出现至少 5 个不同节点 100% 全部超时，判定为局部或上游短暂断网，该批失败样本不计入 7 天历史。
 - **P25 动态门控与防抖**：以健康节点 P25 延迟动态计算门控上限（高丢包恢复中的节点不污染 P25 基线）；当前在用节点连续 2 次超限才会被门控踢出，候选节点准入更严格；仅在当前节点连续 2 次确认失败时立即秒切并清理旧节点上的卡死连接，常规择优统一在单轮巡检结束后按容差决策。
@@ -146,7 +146,7 @@ LovestSub 自动启用 Mihomo 的 `proxy-server-nameserver-policy` 来应用订�
 - **代理页查看与操作**：节点卡片显示 `打分`（越低越优）和门控触发时的 `门控` 徽标；点击「详情」查看 `7日稳定度`、`可用率`、`中位`、`波动`、`毛刺`、累计次数与门控状态；支持手动「锁定 / 解锁」节点（锁定节点宕机或点击「组测速」会恢复自动选点）。策略组点击「组测速」或子组卡片「测速」时，会自动解析到当前落地节点并显示最新延迟。
 - **来源说明**：7 天位压缩小时历史、12 小时衰减稳定度评分、贝叶斯收缩、10 秒全败断网聚簇过滤与 P25 非对称滞回门控的设计思路借鉴自开源项目 [Bettbox](https://github.com/appshubcc/Bettbox)（GPL-3.0），在 LovestGateWay 中以 Rust 独立实现并扩展了多订阅分范围判定与单订阅兜底能力。
 
-使用**保存并应用**预览，再确认。全局监测、入站、定时重启、提供商、分组、规则和订阅更新计划统一写入本机 `/etc/paopaogw/files/ppsub.json`（保留兼容文件名）及网关设置，并一起备份、验收和回退。读取失败或配置版本变化后，可用“重新读取”同步配置和更新计划，放弃草稿前会提示确认。订阅页与网关设置之间切换会保留草稿，另一页暂时只读，并提供返回草稿的入口。
+使用**保存并应用**预览，再确认。全局监测、入站、定时重启、提供商、分组、规则和订阅更新计划统一写入本机 `/etc/lovestgw/files/ppsub.json`（保留兼容文件名）及网关设置，并一起备份、验收和回退。读取失败或配置版本变化后，可用“重新读取”同步配置和更新计划，放弃草稿前会提示确认。订阅页与网关设置之间切换会保留草稿，另一页暂时只读，并提供返回草稿的入口。
 
 预览列出提供商、节点组、规则集和规则的应用前后数量、增删改及顺序变化。对象名称在各类最多显示 20 项，规则仅展示数量。LovestSub 按名称匹配，更名显示为删除和新增。手写规则另列行数，导出时间不计入配置修改。预览同时显示本次应用方式。核心未运行时会提示待启动加载。
 
@@ -161,15 +161,15 @@ LovestSub 的每个提供商显示已保存节点数、最近尝试、最近成�
 正常安装/升级自动纳入新服务；使用低层安装入口时手动启用：
 
 ```sh
-sudo systemctl enable --now paopaogw-settings.service
+sudo systemctl enable --now lovestgw-settings.service
 ```
 
 失败回退会保留任务执行服务，避免它重启自身而丢失结果。若任务曾中断或提示需恢复，在宿主检查：
 
 ```sh
-sudo ppgw-admin status
-sudo ppgw-admin recover --yes
-sudo journalctl -u paopaogw-settings --since '10 minutes ago'
+sudo lovestgw-admin status
+sudo lovestgw-admin recover --yes
+sudo journalctl -u lovestgw-settings --since '10 minutes ago'
 ```
 
 服务未运行时，保存配置不会被标为已加载。外部配置冲突时不覆盖外部修改，需先核对持久文件与备份。备份和恢复详情见[脚本管理](debian-management.md)。
@@ -183,14 +183,14 @@ sudo journalctl -u paopaogw-settings --since '10 minutes ago'
 
 维护下载器由这台 Debian 直接访问 `api.github.com`、`github.com` 和官方跳转的 `release-assets.githubusercontent.com`。它不使用 HTTP_PROXY，也不经尚未安装的 Mihomo。管理电脑能访问 GitHub，不代表 Debian 机器能访问。检查成功后再安装；核对版本/摘要失败不会跳过校验。
 
-维护操作失败会在页面显示中文原因和诊断码：`RELEASE_DNS_FAILED`（域名解析）、`RELEASE_NETWORK_TIMEOUT`（超时）、`RELEASE_NETWORK_FAILED`（连接失败）、`RELEASE_TLS_FAILED`（HTTPS，检查时钟/CA）、`RELEASE_RATE_LIMITED`（GitHub 限流），以及下载文件或版本校验失败。`metadata` 阶段表示查询版本失败，`download` 表示版本已取得但下载资产失败。操作状态保存在 `/var/lib/paopaogw/maintenance/operation.json`。日志不输出上游正文、凭据或完整 URL。
+维护操作失败会在页面显示中文原因和诊断码：`RELEASE_DNS_FAILED`（域名解析）、`RELEASE_NETWORK_TIMEOUT`（超时）、`RELEASE_NETWORK_FAILED`（连接失败）、`RELEASE_TLS_FAILED`（HTTPS，检查时钟/CA）、`RELEASE_RATE_LIMITED`（GitHub 限流），以及下载文件或版本校验失败。`metadata` 阶段表示查询版本失败，`download` 表示版本已取得但下载资产失败。操作状态保存在 `/var/lib/lovestgw/maintenance/operation.json`。日志不输出上游正文、凭据或完整 URL。
 
 旧安装包仅显示通用“维护未完成”；可先在 Debian 本机执行以下只读检查，将输出用于定位网络或版本资产问题：
 
 ```sh
 sudo python3 - <<'PY'
 import json, sys
-sys.path.insert(0, '/usr/local/lib/paopaogw')
+sys.path.insert(0, '/usr/local/lib/lovestgw')
 import mihomo_update as m
 try:
     release = m.release_asset(json.loads(m.fetch(m.API, 2 * 1024 * 1024)))
@@ -241,7 +241,7 @@ sudo sh install.sh
 
 此流程不请求 GitHub API，也不依赖在线稳定版检查成功。一次文件最多 64 MiB；每块最多 16 KiB（编码后兼容原生入口的 32 KiB 请求上限），通过已有管理认证、同源检查和固定 loopback 转发入口提交，不开放文件路径或任意命令接口。上传时显示进度，服务端检查完整长度与 SHA256，再由独立 systemd 任务安装。需要替换时沿用 ELF 架构、实际版本、配置检查和启动验收失败回退；完全相同的二进制跳过替换和重启，同版本的不同 CPU 构建允许手动替换。网页刷新不会中断已经提交的安装，再次打开维护页会读取并跟踪后台结果；尚未提交的上传需要重新选择文件。暂存上传最多两个，过期暂存会在下一次上传时清理。
 
-安装可能重启网关；网关配置、订阅、管理密码和实例身份保留。查看后台：`systemctl status paopaogw-core-action@install-local`，或 `journalctl -u paopaogw-core-action@install-local -n 50 --no-pager`。旧页面需先升级网关完整包并强制刷新，单独的 Mihomo 离线核心包不包含此网页功能。
+安装可能重启网关；网关配置、订阅、管理密码和实例身份保留。查看后台：`systemctl status lovestgw-core-action@install-local`，或 `journalctl -u lovestgw-core-action@install-local -n 50 --no-pager`。旧页面需先升级网关完整包并强制刷新，单独的 Mihomo 离线核心包不包含此网页功能。
 
 ### Mihomo CPU 自动选型
 
@@ -307,4 +307,4 @@ LovestSub 的每个订阅提供商都可设置“跟随全局计划”“仅手�
 
 管理任务服务是 Web 恢复的保留项。若备份记录的该服务 active/enabled 与当前不同，预览和结果会明确显示仍保留当前状态；需要完整还原其运行与开机状态时，应从服务器使用 CLI 恢复。其他服务按预览中的目标状态恢复并验收。
 
-恢复若替换了管理程序或该服务的单元定义，正在执行的管理服务仍使用原来已载入的代码或启动设置。先确认任务终态与验收结果，再在服务器执行 `sudo systemctl restart paopaogw-settings`，刷新页面核对版本。中断事务可从页面单独预览恢复；如页面或已安装程序不可用，使用可信发布包中的 `install.sh --recover --yes` 恢复，参见脚本管理文档。
+恢复若替换了管理程序或该服务的单元定义，正在执行的管理服务仍使用原来已载入的代码或启动设置。先确认任务终态与验收结果，再在服务器执行 `sudo systemctl restart lovestgw-settings`，刷新页面核对版本。中断事务可从页面单独预览恢复；如页面或已安装程序不可用，使用可信发布包中的 `install.sh --recover --yes` 恢复，参见脚本管理文档。

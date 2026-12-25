@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn cgroup_ownership_rejects_foreign_and_unreadable_processes() {
-        let ours = Some(b"0::/system.slice/paopaogw.service\n".as_slice());
+        let ours = Some(b"0::/system.slice/lovestgw.service\n".as_slice());
         assert!(same_cgroup(ours, ours));
         assert!(!same_cgroup(ours, Some(b"0::/system.slice/docker.scope\n")));
         assert!(!same_cgroup(None, ours));

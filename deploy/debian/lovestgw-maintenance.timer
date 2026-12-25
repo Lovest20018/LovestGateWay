@@ -6,7 +6,7 @@ OnBootSec=5min
 OnUnitActiveSec=1d
 RandomizedDelaySec=10min
 Persistent=true
-Unit=paopaogw-maintenance.service
+Unit=lovestgw-maintenance.service
 
 [Install]
 WantedBy=timers.target

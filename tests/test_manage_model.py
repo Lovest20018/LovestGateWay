@@ -14,7 +14,7 @@ class ModelTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        self.ini = self.layout.path('etc/paopaogw/files/ppgw.ini')
+        self.ini = self.layout.path('etc/lovestgw/files/ppgw.ini')
         self.ini.parent.mkdir(parents=True)
         self.ini.write_bytes(b'#paopao-gateway\r\n# retained comment\r\nmode="free"\r\nclash_web_password="old-password-long-enough"\r\ncustom_extra="kept"\r\n')
 
@@ -30,7 +30,7 @@ class ModelTests(unittest.TestCase):
 
     def test_roundtrip_preserves_comments_unknown_fields_and_secret_quotes(self):
         updates, changes = render_updates(self.layout, {'ini': {'dns_port': 5353, 'clash_web_password': "new'p#ass$word-long"}})
-        raw = updates['etc/paopaogw/files/ppgw.ini']
+        raw = updates['etc/lovestgw/files/ppgw.ini']
         self.assertIn(b'# retained comment', raw)
         self.assertIn(b'custom_extra="kept"', raw)
         self.ini.write_bytes(raw)
@@ -44,10 +44,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(changes, {})
 
     def test_native_dns_listener_is_validated_and_preserves_other_settings(self):
-        env = self.layout.path('etc/paopaogw/service.env')
+        env = self.layout.path('etc/lovestgw/service.env')
         env.write_text('PPGW_INTERFACE=ens33\nPPGW_WEB_LISTEN="192.0.2.10:18080"\n')
         updates, _ = render_updates(self.layout, {'service': {'PPGW_DNS_LISTEN': '192.0.2.10:53'}})
-        raw = updates['etc/paopaogw/service.env']
+        raw = updates['etc/lovestgw/service.env']
         self.assertIn(b'PPGW_DNS_LISTEN="192.0.2.10:53"', raw)
         self.assertIn(b'PPGW_WEB_LISTEN="192.0.2.10:18080"', raw)
         with self.assertRaises(ManagementError):
@@ -57,7 +57,7 @@ class ModelTests(unittest.TestCase):
         self.ini.write_bytes(b'#paopao-gateway\nsuburl="ppsub@http://127.0.0.1/ppsub.json"\nclash_web_password="one\\$two\\`three\\\"four" # retain inline\n')
         self.assertEqual(load_settings(self.layout)['ini']['clash_web_password'], 'one$two`three"four')
         updates, _ = render_updates(self.layout, {'ini': {'clash_web_password': 'another-long-password'}})
-        self.assertIn(b'# retain inline', updates['etc/paopaogw/files/ppgw.ini'])
+        self.assertIn(b'# retain inline', updates['etc/lovestgw/files/ppgw.ini'])
 
     def test_redaction_and_revision_cover_credentials(self):
         value = public_settings(load_settings(self.layout))
@@ -82,23 +82,23 @@ class ModelTests(unittest.TestCase):
                 render_updates(self.layout, patch)
 
     def test_ipv6_marker_and_service_settings_move_together(self):
-        env = self.layout.path('etc/paopaogw/service.env')
+        env = self.layout.path('etc/lovestgw/service.env')
         env.write_text('# keep env\nPPGW_INTERFACE=eth0\nPPGW_IPV6=no\n')
-        network = self.layout.path('etc/paopaogw/network')
+        network = self.layout.path('etc/lovestgw/network')
         network.write_text('# unchanged host networking\n')
         updates, _ = render_updates(self.layout, {'service': {'PPGW_IPV6': True}})
-        self.assertIn(b'eth06', updates['etc/paopaogw/network'])
-        self.assertIn(b'# keep env', updates['etc/paopaogw/service.env'])
+        self.assertIn(b'eth06', updates['etc/lovestgw/network'])
+        self.assertIn(b'# keep env', updates['etc/lovestgw/service.env'])
         for path, raw in updates.items(): self.layout.path(path).write_bytes(raw)
         updates, _ = render_updates(self.layout, {'service': {'PPGW_IPV6': False}})
-        self.assertNotIn(b'eth06', updates['etc/paopaogw/network'])
+        self.assertNotIn(b'eth06', updates['etc/lovestgw/network'])
 
     def test_json_unknown_fields_and_explicit_secret_clear(self):
-        path = self.layout.path('etc/paopaogw/maintenance.json')
+        path = self.layout.path('etc/lovestgw/maintenance.json')
         path.write_text(json.dumps({'history_enabled': False, 'extra': 'keep'}))
         updates, _ = render_updates(self.layout, {'maintenance': {'core_variant': 'v2'}, 'ini': {'socks5_password': None}})
-        self.assertEqual(json.loads(updates['etc/paopaogw/maintenance.json'])['extra'], 'keep')
-        self.assertNotIn('etc/paopaogw/files/ppgw.ini', updates)
+        self.assertEqual(json.loads(updates['etc/lovestgw/maintenance.json'])['extra'], 'keep')
+        self.assertNotIn('etc/lovestgw/files/ppgw.ini', updates)
 
     def test_symlink_targets_and_busy_lock_rejected(self):
         # Two independent opens in the same process must still exclude one another.

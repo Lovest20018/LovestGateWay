@@ -33,7 +33,7 @@ pub async fn run_reload_loop(shared: Arc<SharedState>, source: ConfigSource) {
                 source.write_running_snapshot();
                 if std::env::var("PPGW_DEBIAN").as_deref() == Ok("1") {
                     let _ = persist_core_token(
-                        std::path::Path::new("/var/lib/paopaogw/core-token"),
+                        std::path::Path::new("/var/lib/lovestgw/core-token"),
                         &sb_web::derive_secret(&new.web.password),
                     );
                 }

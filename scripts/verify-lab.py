@@ -8,11 +8,11 @@ import struct
 import subprocess
 import time
 import sys
-sys.path.insert(0, '/usr/local/lib/paopaogw')
+sys.path.insert(0, '/usr/local/lib/lovestgw')
 from core_client import CoreClient, ApiError
 
 
-ROOT = Path('/var/lib/paopaogw')
+ROOT = Path('/var/lib/lovestgw')
 EVIDENCE = {'kind': 'isolated-debian-validation', 'checks': {}}
 
 
@@ -48,7 +48,7 @@ def query_fakeip(domain):
 
 
 def main():
-    identity = Path('/etc/paopaogw/instance-id').read_bytes()
+    identity = Path('/etc/lovestgw/instance-id').read_bytes()
     initial = wait_core()
     EVIDENCE['instance'] = initial
     fake = query_fakeip('example.com')
@@ -63,38 +63,38 @@ def main():
     # The existing policy table is unrelated to this project and must survive.
     before = run('nft', '-j', 'list', 'table', 'inet', 'lab_sentinel')
     hosts = hashlib.sha256(Path('/etc/hosts').read_bytes()).hexdigest()
-    run('systemctl', 'restart', 'paopaogw')
+    run('systemctl', 'restart', 'lovestgw')
     restarted = wait_core()
-    assert Path('/etc/paopaogw/instance-id').read_bytes() == identity
+    assert Path('/etc/lovestgw/instance-id').read_bytes() == identity
     assert restarted['boot_id'] != initial['boot_id']
     assert restarted['config_revision'] == initial['config_revision']
     EVIDENCE['checks']['restart_identity_and_revision'] = True
-    config = Path('/etc/paopaogw/files/ppgw.ini')
+    config = Path('/etc/lovestgw/files/ppgw.ini')
     original_config = config.read_text()
     config.write_text(original_config + '\nbox=route.block_unknown=true\n')
-    run('systemctl', 'restart', 'paopaogw')
+    run('systemctl', 'restart', 'lovestgw')
     changed = wait_core()
     assert changed['config_revision'] != restarted['config_revision']
     config.write_text(original_config)
-    run('systemctl', 'restart', 'paopaogw')
+    run('systemctl', 'restart', 'lovestgw')
     restored = wait_core()
     assert restored['config_revision'] == restarted['config_revision']
     EVIDENCE['checks']['effective_revision_change_and_restore'] = True
-    run('systemctl', 'stop', 'paopaogw')
-    assert subprocess.run(['systemctl', 'is-active', '--quiet', 'paopaogw']).returncode != 0
+    run('systemctl', 'stop', 'lovestgw')
+    assert subprocess.run(['systemctl', 'is-active', '--quiet', 'lovestgw']).returncode != 0
     assert run('nft', '-j', 'list', 'table', 'inet', 'lab_sentinel') == before
     assert hashlib.sha256(Path('/etc/hosts').read_bytes()).hexdigest() == hosts
     routes = subprocess.run(['ip', '-4', '-j', 'route', 'show', 'table', '100'], capture_output=True, text=True)
     assert routes.returncode != 0 or json.loads(routes.stdout) == []
     EVIDENCE['checks']['core_stop_no_automatic_restart'] = True
     EVIDENCE['checks']['host_hosts_and_unrelated_firewall_preserved'] = True
-    run('systemctl', 'start', 'paopaogw')
+    run('systemctl', 'start', 'lovestgw')
     wait_core()
     EVIDENCE['limitations'] = ['Local proxy probe is not a transparent-ingress or client-path test.',
         'DNS real address, final target address, rule/node decision and TLS/TCP stage evidence unavailable.',
         'Only free mode and IPv4 lab DNS have been exercised; other modes require separate validation.']
-    Path('/var/lib/paopaogw/validation.json').write_text(json.dumps(EVIDENCE, indent=2) + '\n')
-    print(json.dumps({'checks': EVIDENCE['checks'], 'evidence': '/var/lib/paopaogw/validation.json'}))
+    Path('/var/lib/lovestgw/validation.json').write_text(json.dumps(EVIDENCE, indent=2) + '\n')
+    print(json.dumps({'checks': EVIDENCE['checks'], 'evidence': '/var/lib/lovestgw/validation.json'}))
 
 
 if __name__ == '__main__':

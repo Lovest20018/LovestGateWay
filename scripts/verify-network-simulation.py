@@ -5,12 +5,12 @@ from pathlib import Path
 import subprocess
 import time
 
-GW = 'paopaogw-release-validation'
-CLIENT = 'paopaogw-release-client'
-SERVER = 'paopaogw-release-target'
-NETWORK = 'paopaogw-release-sim'
-IMAGE = 'paopaogw-lab-systemd'
-REPORT = Path('/opt/paopaogw-lab/network-simulation-validation.json')
+GW = 'lovestgw-release-validation'
+CLIENT = 'lovestgw-release-client'
+SERVER = 'lovestgw-release-target'
+NETWORK = 'lovestgw-release-sim'
+IMAGE = 'lovestgw-lab-systemd'
+REPORT = Path('/opt/lovestgw-lab/network-simulation-validation.json')
 
 
 def run(*args, input=None, check=True):
@@ -57,7 +57,7 @@ threading.Event().wait()
 def wait_core(mode):
     for _ in range(90):
         try:
-            info = json.loads(python(GW, "import sys,json;from pathlib import Path;sys.path.insert(0,'/usr/local/lib/paopaogw');from core_client import CoreClient;print(json.dumps(CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/info')))"))
+            info = json.loads(python(GW, "import sys,json;from pathlib import Path;sys.path.insert(0,'/usr/local/lib/lovestgw');from core_client import CoreClient;print(json.dumps(CoreClient(Path('/var/lib/lovestgw/core-token')).request('/sniffbox/info')))"))
             if info['mode'] == mode: return info
         except Exception: pass
         time.sleep(.5)
@@ -66,7 +66,7 @@ def wait_core(mode):
 
 def main():
     assert exec_(GW, 'test', '-f', '/run/release-validation-only') == ''
-    exec_(GW, 'test', '-f', '/var/lib/paopaogw/release-features-validation.json')
+    exec_(GW, 'test', '-f', '/var/lib/lovestgw/release-features-validation.json')
     for name in (CLIENT, SERVER):
         if json.loads(run('docker', 'container', 'inspect', name, check=False) or '[]'):
             raise AssertionError('Refuse to reuse an existing simulation container')
@@ -85,8 +85,8 @@ def main():
         exec_(CLIENT, 'ip', '-6', 'route', 'add', '2001:db8:91::3/128', 'via', 'fd99:91::2')
         python(SERVER, "from pathlib import Path;Path('/var/tmp/target.py').write_text(" + repr(SERVER_SCRIPT) + ")")
         run('docker', 'exec', '-d', SERVER, 'python3', '/var/tmp/target.py')
-        python(GW, "from pathlib import Path;import sys;sys.path.insert(0,'/usr/local/lib/paopaogw');from subscription_admin import update_config;p=Path('/etc/paopaogw/files/ppgw.ini');p.write_bytes(update_config(p.read_bytes(),{'mode':'free'}));p=Path('/etc/paopaogw/service.env');p.write_text(p.read_text().replace('PPGW_INTERFACE=eth0','PPGW_INTERFACE=eth1'))")
-        exec_(GW, 'systemctl', 'restart', 'paopaogw'); wait_core('free')
+        python(GW, "from pathlib import Path;import sys;sys.path.insert(0,'/usr/local/lib/lovestgw');from subscription_admin import update_config;p=Path('/etc/lovestgw/files/ppgw.ini');p.write_bytes(update_config(p.read_bytes(),{'mode':'free'}));p=Path('/etc/lovestgw/service.env');p.write_text(p.read_text().replace('PPGW_INTERFACE=eth0','PPGW_INTERFACE=eth1'))")
+        exec_(GW, 'systemctl', 'restart', 'lovestgw'); wait_core('free')
         time.sleep(1)
         report = {'environment': 'isolated simulated Docker topology, documentation/test addresses', 'checks': {}}
         for family, address in (('ipv4', '198.18.91.3'), ('ipv6', '[2001:db8:91::3]')):
@@ -103,7 +103,7 @@ for family,address in ((socket.AF_INET,'198.18.91.3'),(socket.AF_INET6,'2001:db8
    checks[('ipv6' if family==socket.AF_INET6 else 'ipv4')+'_udp_'+str(port)]=True
 print(json.dumps(checks))'''))
         report['checks'].update(udp)
-        auth = json.loads(python(GW, "from pathlib import Path;import json;print(json.dumps(Path('/etc/paopaogw/proxy-auth').read_text().strip()))"))
+        auth = json.loads(python(GW, "from pathlib import Path;import json;print(json.dumps(Path('/etc/lovestgw/proxy-auth').read_text().strip()))"))
         response = exec_(CLIENT, 'curl', '--noproxy', '', '--socks5-hostname', '172.29.91.2:1080',
                          '--proxy-user', auth, '-sS', '--max-time', '8', 'http://198.18.91.3:8088/authenticated')
         assert json.loads(response)['path'] == '/authenticated'
@@ -111,7 +111,7 @@ print(json.dumps(checks))'''))
                            '-sS', '--max-time', '3', 'http://198.18.91.3:8088/unauthorized', check=False)
         assert not unauthorized
         report['checks']['private_authenticated_explicit_proxy'] = True
-        lifecycle = json.loads(python(GW, "from pathlib import Path;import sys,json;sys.path.insert(0,'/usr/local/lib/paopaogw');from core_client import CoreClient;r=CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/evidence',{'resource':'connections','limit':200});print(json.dumps(r))"))
+        lifecycle = json.loads(python(GW, "from pathlib import Path;import sys,json;sys.path.insert(0,'/usr/local/lib/lovestgw');from core_client import CoreClient;r=CoreClient(Path('/var/lib/lovestgw/core-token')).request('/sniffbox/evidence',{'resource':'connections','limit':200});print(json.dumps(r))"))
         rows = lifecycle['data']['items']
         assert any(row.get('inbound') == 'tproxy' and ':' in row.get('source_address','') for row in rows), rows
         report['checks']['ipv6_actual_tcp_lifecycle'] = True

@@ -103,7 +103,7 @@ fn build_for_access(p: &PpgwIni, debian: bool, access: Option<&str>) -> Config {
         clash_sock: "/tmp/clash.sock".into(),
         webroot: "/etc/config/clash/clash-dashboard".into(),
         screen_dev: if debian {
-            "/var/lib/paopaogw/logs/controller.log".into()
+            "/var/lib/lovestgw/logs/controller.log".into()
         } else { "/dev/vcs1".into() },
         reload_cmd: vec!["/usr/bin/ppg.sh".into(), "reload".into()],
     };
@@ -338,7 +338,7 @@ mod tests {
         assert!(!cfg.inbound.tune_nic);
         assert!(!cfg.inbound.tune_rps);
         assert!(cfg.cloudflared.token.is_none());
-        assert_eq!(cfg.web.screen_dev, std::path::PathBuf::from("/var/lib/paopaogw/logs/controller.log"));
+        assert_eq!(cfg.web.screen_dev, std::path::PathBuf::from("/var/lib/lovestgw/logs/controller.log"));
     }
 
     #[test]

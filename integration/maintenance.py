@@ -31,7 +31,7 @@ def main(layout=None):
             upload_id = metadata['id']
             updater.install_local(archive, metadata['sha256'], metadata['version'])
         else:
-            config = json.loads(Path('/etc/paopaogw/maintenance.json').read_bytes())
+            config = json.loads(Path('/etc/lovestgw/maintenance.json').read_bytes())
             updater.check()
             if config.get('auto_update', True) and updater.status().get('update_available'):
                 updater.update()

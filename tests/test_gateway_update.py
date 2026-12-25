@@ -163,7 +163,7 @@ class GatewayUpdateTests(unittest.TestCase):
         self.assertEqual(self.updater.status()['operation']['status'],'succeeded')
         self.assertEqual(settings_revision(self.layout),before)
         self.assertTrue(self.updater.status()['operation']['backup'])
-        self.assertTrue(self.layout.path('etc/systemd/system/paopaogw-gateway-update@.service').is_file())
+        self.assertTrue(self.layout.path('etc/systemd/system/lovestgw-gateway-update@.service').is_file())
         # A valid test release whose live installation fails after writing must restore the snapshot.
         write_json(self.layout, BUILD, old)
         installer = package/'install.py'

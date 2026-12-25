@@ -26,13 +26,13 @@ fi
 export PPGWTTY
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
     PPGWTTYS=""
-    PPGWTTY=/var/lib/paopaogw/logs/controller.log
+    PPGWTTY=/var/lib/lovestgw/logs/controller.log
     export PPGWTTY
 fi
 # a line to every console
 ppgwecho() {
     if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
-        mkdir -p /var/lib/paopaogw/logs
+        mkdir -p /var/lib/lovestgw/logs
         if [ "$(stat -c %s "$PPGWTTY" 2>/dev/null || echo 0)" -gt 1048576 ]; then
             mv "$PPGWTTY" "$PPGWTTY.previous"
         fi
@@ -531,7 +531,7 @@ load_clash() {
             if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
                 # Read only while the owned Mihomo is stopped. A mere cache.db
                 # existence check also matches empty config-preflight caches.
-                saved_start_node=$(/usr/bin/python3 /usr/local/lib/paopaogw/clash_selection.py /etc/config/clash/cache.db 2>"$PPGWTTY")
+                saved_start_node=$(/usr/bin/python3 /usr/local/lib/lovestgw/clash_selection.py /etc/config/clash/cache.db 2>"$PPGWTTY")
             fi
             sync_ntp
             ppgw -clash-up
@@ -579,7 +579,7 @@ load_clash() {
     if [ "${PPGW_DEBIAN:-0}" = "1" ] && [ -n "$saved_start_node" ] && [ "$select_start_node" = "yes" ]; then
         # The controller can answer before Mihomo applies profile.store-selected.
         # Wait for the actual choice instead of racing it with speed selection.
-        if printf '%s' "$saved_start_node" | /usr/bin/python3 /usr/local/lib/paopaogw/clash_selection.py --wait-restored /tmp/clash.sock /tmp/clash.yaml 2>"$PPGWTTY"; then
+        if printf '%s' "$saved_start_node" | /usr/bin/python3 /usr/local/lib/lovestgw/clash_selection.py --wait-restored /tmp/clash.sock /tmp/clash.yaml 2>"$PPGWTTY"; then
             select_start_node=no
             log "Preserved saved Clash node selection." succ
         else
@@ -988,7 +988,7 @@ reload_gw() {
     if [ "${PPGW_DEBIAN:-0}" != "1" ]; then . /etc/profile; fi
     sync_ntp
     if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
-        /usr/local/lib/paopaogw/network.py start || exit 1
+        /usr/local/lib/lovestgw/network.py start || exit 1
     else
     # ip_forward
     if sysctl -a 2>&1 | grep -qE "net\.ipv4\.ip_forward[ =]+1"; then
@@ -1085,7 +1085,7 @@ reload_gw() {
             sed -i "s/{clashmode}/$clashmode/g" /tmp/clash_base.yaml
             # Refreshes and retries also merge against this rendered base.
             if [ "${PPGW_DEBIAN:-0}" = "1" ] && [ "${PPGW_ACCESS_MODE:-legacy}" = "standalone" ]; then
-                /usr/bin/python3 /usr/local/lib/paopaogw/clash_policy.py --dns-base /tmp/clash_base.yaml "$fake_cidr" || return 1
+                /usr/bin/python3 /usr/local/lib/lovestgw/clash_policy.py --dns-base /tmp/clash_base.yaml "$fake_cidr" || return 1
             fi
             ppgw -input /tmp/paopao_custom.yaml -input /tmp/clash_base.yaml -output /tmp/clash.yaml
         fi
@@ -1108,7 +1108,7 @@ reload_gw() {
             fi
         fi
         if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
-            if ! /usr/bin/python3 /usr/local/lib/paopaogw/clash_policy.py /tmp/clash.yaml; then
+            if ! /usr/bin/python3 /usr/local/lib/lovestgw/clash_policy.py /tmp/clash.yaml; then
                 log "Local policy could not be applied; keeping the current gateway." warn
                 return 1
             fi
@@ -1138,7 +1138,7 @@ reload_gw() {
 }
 
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
-    . /usr/local/lib/paopaogw/runtime.sh
+    . /usr/local/lib/lovestgw/runtime.sh
 fi
 
 # The transactional manager has already restricted this request to safe fields.

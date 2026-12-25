@@ -175,7 +175,7 @@ def application(preview, system, layout):
     def is_active(unit):
         value = states.get(unit, {}).get('active') if isinstance(states, dict) else None
         return value if type(value) is bool else None
-    active = is_active('paopaogw') if layout.live else False
+    active = is_active('lovestgw') if layout.live else False
     state = 'staged' if not layout.live else 'unknown' if active is None else 'active' if active else 'inactive'
     services, possible = [], []
     def affects(name, unit=None):
@@ -188,7 +188,7 @@ def application(preview, system, layout):
         changes = preview.get('changes', {})
         maintenance = changes.get('maintenance', {})
         if 'TZ' in changes.get('service', {}):
-            affects('subscription', 'paopaogw-subscription')
+            affects('subscription', 'lovestgw-subscription')
         if 'auto_update' in maintenance: affects('maintenance_timer')
     services = list(dict.fromkeys(services))
     possible = [name for name in dict.fromkeys(possible) if name not in services]
@@ -200,7 +200,7 @@ def application(preview, system, layout):
 
 
 def _read_policy(layout):
-    path = layout.path('etc/paopaogw/files/clash-policy.json')
+    path = layout.path('etc/lovestgw/files/clash-policy.json')
     if not path.is_file(): return None
     try:
         if path.stat().st_size > 2 * 1024 * 1024: return False
@@ -212,7 +212,7 @@ def source_details(layout, values=None, policy=_UNSET, native=None):
     values = values if values is not None else load_settings(layout)['ini']
     if native is None:
         native = values.get('mode') == 'suburl' and (str(values.get('suburl', '')).startswith('ppsub@')
-            or layout.path('etc/paopaogw/files/ppsub.json').is_file())
+            or layout.path('etc/lovestgw/files/ppsub.json').is_file())
     mode = values.get('mode')
     kind = 'native_ppsub' if native else 'local_yaml' if mode == 'yaml' else 'remote_yaml' if mode == 'suburl' else 'none'
     policy = _read_policy(layout) if policy is _UNSET else policy

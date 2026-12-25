@@ -21,7 +21,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def core_base_url(env_file=Path('/etc/paopaogw/service.env')):
+def core_base_url(env_file=Path('/etc/lovestgw/service.env')):
     from manage_common import ManagementError
     from manage_model import parse_assignments, endpoint
     try:

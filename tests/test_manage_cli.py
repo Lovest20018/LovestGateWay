@@ -17,7 +17,7 @@ class CliTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        ini = self.layout.path('etc/paopaogw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
+        ini = self.layout.path('etc/lovestgw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
         ini.write_text('#paopao-gateway\nmode=free\nclash_web_password=old-password-long\n')
     def run_cli(self, *args, stdin=''):
         return subprocess.run([sys.executable, str(ROOT / 'integration/manage.py'), '--root', str(self.layout.root), *args], input=stdin, text=True, capture_output=True)
@@ -51,7 +51,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(deploy.call_args.kwargs['access_mode'], expected)
 
     def test_alternate_loopback_listener(self):
-        env = self.layout.path('etc/paopaogw/service.env'); env.write_text('PPGW_WEB_LISTEN="0.0.0.0:8080"\n')
+        env = self.layout.path('etc/lovestgw/service.env'); env.write_text('PPGW_WEB_LISTEN="0.0.0.0:8080"\n')
         self.assertEqual(core_base_url(env), 'http://127.0.0.1:8080')
         env.write_text('PPGW_WEB_LISTEN="[::]:8081"\n')
         self.assertEqual(core_base_url(env), 'http://[::1]:8081')
@@ -79,7 +79,7 @@ class CliTests(unittest.TestCase):
         with patch('sys.stdin.isatty', return_value=True), patch('builtins.input', side_effect=lambda _: next(answers)), redirect_stdout(output):
             self.assertEqual(menu(self.layout, System(self.layout)), 0)
         self.assertIn('操作失败', output.getvalue())
-        self.assertFalse(self.layout.path('etc/paopaogw/files/custom.yaml').exists())
+        self.assertFalse(self.layout.path('etc/lovestgw/files/custom.yaml').exists())
 
     def test_vpn_quoted_hook_and_external_include_are_rejected(self):
         source = self.layout.path('source.ovpn')

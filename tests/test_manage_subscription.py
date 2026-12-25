@@ -36,13 +36,13 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        self.cache = self.layout.path('var/lib/paopaogw/subscriptions')
+        self.cache = self.layout.path('var/lib/lovestgw/subscriptions')
         self.cache.mkdir(parents=True)
         self.provider = {'name': 'Airport', 'url': 'https://example.com/a'}
         self.filename = identity(self.provider) + '.json'
         self.original = b'{"raw_yaml":"previous valid nodes"}\n'
         (self.cache / self.filename).write_bytes(self.original)
-        source=self.layout.path('etc/paopaogw/files/ppsub.json'); source.parent.mkdir(parents=True)
+        source=self.layout.path('etc/lovestgw/files/ppsub.json'); source.parent.mkdir(parents=True)
         source.write_text(json.dumps({'subs':[{'name':'Airport','url':'https://example.com/a'}]}))
         self.commands = []
         self.rows = [{'name': 'Airport', 'nodes': 3, 'source': 'fresh', 'update_failed': False}]
@@ -97,7 +97,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         other = {'name': 'Other', 'url': 'https://example.com/other'}
         old = self.cache / (identity(other) + '.json')
         old.write_bytes(b'prior nodes')
-        self.layout.path('etc/paopaogw/files/ppsub.json').write_text(json.dumps({'subs': [self.provider, other]}))
+        self.layout.path('etc/lovestgw/files/ppsub.json').write_text(json.dumps({'subs': [self.provider, other]}))
         self.rows.append({'name': 'Other', 'nodes': 2, 'source': 'cache', 'update_failed': True})
         with patch('manage_subscription.subprocess.run', side_effect=self.execute):
             rows = refresh_nodes(self.layout, self.system)
@@ -141,7 +141,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         self.assertEqual(len(snapshots), 1)
         current = snapshots.pop()
         self.assertEqual(set(store.index(current)['files']), {
-            'var/lib/paopaogw/subscriptions/' + name for name in (self.filename, 'status.json')})
+            'var/lib/lovestgw/subscriptions/' + name for name in (self.filename, 'status.json')})
         another = store.create([], {'kind': 'subscription', 'trigger': 'scheduled'})
         store.finish_scheduled(another, keep=1)
         self.assertEqual(set(store.list()), {manual, pending, another})
@@ -159,7 +159,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         system.wait = lambda settings: {'status': 'running'}
         system.verify_services = lambda states: None
         manager = ConfigManager(self.layout, system)
-        source = self.layout.path('etc/paopaogw/files/ppsub.json')
+        source = self.layout.path('etc/lovestgw/files/ppsub.json')
         source.unlink()
         (self.cache / self.filename).unlink()
         patch_data = {'ini': {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json'}}
@@ -200,7 +200,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         from manage_config import ConfigManager
         from manage_subscription_schedule import identity
         providers = [{'name': name, 'url': 'https://example.com/' + name} for name in ('A', 'B')]
-        self.layout.path('etc/paopaogw/files/ppsub.json').write_text(json.dumps({'subs': providers}))
+        self.layout.path('etc/lovestgw/files/ppsub.json').write_text(json.dumps({'subs': providers}))
         original = {identity(row) + '.json': json.dumps({'raw_yaml': 'old ' + row['name']}).encode() for row in providers}
         for name, raw in original.items(): (self.cache / name).write_bytes(raw)
         fixture = Path(__file__).parent / 'fixtures/subscription_crash.py'
@@ -237,8 +237,8 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
                         patch('manage_subscription.atomic_write', side_effect=publish):
                     with self.assertRaises(Interrupted): refresh_nodes(self.layout, self.system, progress=progress)
                 with self.assertRaisesRegex(ManagementError, 'RECOVERY_REQUIRED'): require_idle(self.layout)
-                journal = json.loads(self.layout.path('var/lib/paopaogw/admin/transaction.json').read_bytes())
-                candidate = self.layout.path('var/backups/paopaogw/' + journal['backup'] + '/candidate')
+                journal = json.loads(self.layout.path('var/lib/lovestgw/admin/transaction.json').read_bytes())
+                candidate = self.layout.path('var/backups/lovestgw/' + journal['backup'] + '/candidate')
                 self.assertTrue(list(candidate.iterdir()))
                 self.assertEqual(ConfigManager(self.layout, self.system).recover()['status'], 'rolled_back')
                 self.assertEqual((self.cache / self.filename).read_bytes(), self.original)
@@ -290,7 +290,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
     def test_total_download_failure_keeps_nodes_without_restarting(self):
         self.rows[0].update(source='cache', update_failed=True)
         with patch('manage_subscription.subprocess.run', side_effect=self.execute), \
-                self.assertLogs('paopaogw.subscription', level='INFO') as events:
+                self.assertLogs('lovestgw.subscription', level='INFO') as events:
             rows = refresh_nodes(self.layout, self.system)
         self.assertIn('trigger=manual', events.output[0])
         self.assertIn('action=none reason=fetch_failed_kept_cache outcome=retained', events.output[0])
@@ -303,18 +303,18 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
         running.write_text('geodata-mode: true\nproxies: [{name: A}]\n')
         with patch('manage_subscription.subprocess.run', side_effect=self.execute), \
                 patch('manage_subscription.compare_runtime_candidate', side_effect=lambda *args: compare_runtime_candidate(*args, runtime=running)), \
-                self.assertLogs('paopaogw.subscription', level='INFO') as events:
+                self.assertLogs('lovestgw.subscription', level='INFO') as events:
             rows = refresh_nodes(self.layout, self.system)
         self.assertIn('action=restart reason=effective_config_changed outcome=applied', events.output[0])
         self.assertEqual(rows[0]['result'], 'updated')
         self.assertEqual(rows[0]['name'], self.rows[0]['name'])
         self.assertIn(b'new valid nodes', (self.cache / self.filename).read_bytes())
         self.assertEqual(self.waits, 1)
-        self.assertEqual(self.commands.count(('systemctl', 'restart', 'paopaogw')), 1)
+        self.assertEqual(self.commands.count(('systemctl', 'restart', 'lovestgw')), 1)
 
     def test_equivalent_generated_candidate_publishes_cache_without_restart(self):
         from clash_ppsub import source_identity
-        config = self.layout.path('etc/paopaogw/files/ppgw.ini')
+        config = self.layout.path('etc/lovestgw/files/ppgw.ini')
         config.write_text('#paopao-gateway\nmode=suburl\ndns_ip=192.0.2.53\ndns_port=5304\n'
                           'suburl=ppsub@http://127.0.0.1/ppsub.json\ndns_burn=yes\nex_dns=192.0.2.54:53\n')
         config.with_name('clash-policy.json').write_text(json.dumps({
@@ -337,7 +337,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
 
         with patch('manage_subscription.subprocess.run', side_effect=execute), \
                 patch('manage_subscription.compare_runtime_candidate', side_effect=lambda *args: compare_runtime_candidate(*args, runtime=running)), \
-                self.assertLogs('paopaogw.subscription', level='INFO') as events:
+                self.assertLogs('lovestgw.subscription', level='INFO') as events:
             rows = refresh_nodes(self.layout, self.system, trigger='scheduled')
         self.assertIn('trigger=scheduled', events.output[0])
         self.assertIn('action=none reason=running_config_equivalent outcome=cached', events.output[0])
@@ -361,7 +361,7 @@ class SubscriptionCacheTransactionTests(unittest.TestCase):
             with self.assertRaises(RuntimeError): refresh_nodes(self.layout, self.system)
         self.assertEqual((self.cache / self.filename).read_bytes(), self.original)
         self.assertEqual(self.waits, 2)
-        self.assertEqual(self.commands.count(('systemctl', 'restart', 'paopaogw')), 2)
+        self.assertEqual(self.commands.count(('systemctl', 'restart', 'lovestgw')), 2)
 
     def test_metadata_only_update_accepts_new_timestamp_without_restart(self):
         from manage_subscription_schedule import identity

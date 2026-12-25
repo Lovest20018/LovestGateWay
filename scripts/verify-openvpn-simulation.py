@@ -11,7 +11,7 @@ spec = spec_from_file_location('network_fixture', Path(__file__).with_name('veri
 fixture = module_from_spec(spec); spec.loader.exec_module(fixture)
 GW, CLIENT, SERVER = fixture.GW, fixture.CLIENT, fixture.SERVER
 run, exec_, python = fixture.run, fixture.exec_, fixture.python
-ROOT = Path('/opt/paopaogw-lab')
+ROOT = Path('/opt/lovestgw-lab')
 
 
 def main():
@@ -32,8 +32,8 @@ for name,usage in [('server','serverAuth'),('client','clientAuth')]:
 for p in root.iterdir():p.chmod(0o600)
 client='client\nproto udp\nremote 172.29.91.3 1194\nnobind\nremote-cert-tls server\nresolv-retry infinite\nconnect-retry 1\npersist-key\npersist-tun\ndata-ciphers AES-256-GCM\nauth-nocache\nroute 198.18.91.3 255.255.255.255\nverb 3\n'
 for tag,file in [('ca','ca.crt'),('cert','client.crt'),('key','client.key')]:client+='<'+tag+'>\n'+(root/file).read_text()+'</'+tag+'>\n'
-Path('/etc/paopaogw/files/custom.ovpn').write_text(client)
-Path('/etc/paopaogw/files/custom.ovpn').chmod(0o600)
+Path('/etc/lovestgw/files/custom.ovpn').write_text(client)
+Path('/etc/lovestgw/files/custom.ovpn').chmod(0o600)
 ''')
     # docker cp transfers keys directly between our temporary containers through a root-only host folder.
     pki = ROOT / 'disposable-vpn-pki'; pki.mkdir(mode=0o700, exist_ok=True)
@@ -62,8 +62,8 @@ log /var/tmp/release-vpn/server.log
 '''
     python(SERVER, "from pathlib import Path;Path('/var/tmp/release-vpn/server.conf').write_text(" + repr(server) + ")")
     run('docker', 'exec', '-d', SERVER, 'openvpn', '--config', '/var/tmp/release-vpn/server.conf')
-    python(GW, "from pathlib import Path;import sys;sys.path.insert(0,'/usr/local/lib/paopaogw');from subscription_admin import update_config;p=Path('/etc/paopaogw/files/ppgw.ini');p.write_bytes(update_config(p.read_bytes(),{'mode':'ovpn','ovpnfile':'custom.ovpn'}))")
-    exec_(GW, 'systemctl', 'restart', 'paopaogw'); fixture.wait_core('ovpn')
+    python(GW, "from pathlib import Path;import sys;sys.path.insert(0,'/usr/local/lib/lovestgw');from subscription_admin import update_config;p=Path('/etc/lovestgw/files/ppgw.ini');p.write_bytes(update_config(p.read_bytes(),{'mode':'ovpn','ovpnfile':'custom.ovpn'}))")
+    exec_(GW, 'systemctl', 'restart', 'lovestgw'); fixture.wait_core('ovpn')
     for _ in range(100):
         if '10.77.91.' in run('docker', 'exec', GW, 'ip', '-4', 'addr', 'show', 'dev', 'tun114', check=False):break
         time.sleep(.5)

@@ -93,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 
 ### 智能测速（Smart）说明与操作
 
-LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下，在 Rust 调度器中内置 7 天统计型智能测速（历史持久化至 `/var/lib/paopaogw/smart-history.json`）：
+LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下，在 Rust 调度器中内置 7 天统计型智能测速（历史持久化至 `/var/lib/lovestgw/smart-history.json`）：
 
 - **怎么配置**：在 **订阅与策略 → 策略编辑** 展开节点组 → 模式选 **智能测速** → 按需设置后点击 **保存并应用**：
   - **切换灵敏度**（节点组/策略组均支持）：**保守**（`1.25×` 容差，更少切换）、**均衡**（`1.15×`，默认）、**积极**（`1.05×`，更快响应延迟变化）。
@@ -121,4 +121,4 @@ LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下�
 | 开发环境、目录与反馈规范 | [参与开发](CONTRIBUTING.md) |
 | 实现状态与验收边界 | [项目状态](docs/optimization-roadmap.md) |
 
-终端管理可运行 `sudo ppgw-admin`。源码主线持续开发，部署应使用正式 Release；正式包仅提供 Debian amd64。
+终端管理可运行 `sudo lovestgw-admin`。源码主线持续开发，部署应使用正式 Release；正式包仅提供 Debian amd64。

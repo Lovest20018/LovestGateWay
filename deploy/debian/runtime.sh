@@ -1,4 +1,4 @@
-export PPGW_SUB_CACHE_DIR=${PPGW_SUB_CACHE_DIR:-/var/lib/paopaogw/subscriptions}
+export PPGW_SUB_CACHE_DIR=${PPGW_SUB_CACHE_DIR:-/var/lib/lovestgw/subscriptions}
 # Sourced by ppg.sh only under the Debian service mount namespace.
 ppgw_owned_pid() {
     # The host can also run containers or other services with identical binaries.

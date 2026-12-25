@@ -1,0 +1,40 @@
+[Unit]
+Description=LovestGateWay forwarding core
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PPGW_DEBIAN=1
+Environment=TZ=Asia/Shanghai
+EnvironmentFile=/etc/lovestgw/service.env
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lovestgw/launch.py
+ExecStopPost=/usr/local/lib/lovestgw/network.py stop
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+LimitNOFILE=1048576
+UMask=0027
+RuntimeDirectory=lovestgw
+RuntimeDirectoryPreserve=restart
+Environment=PPGW_SESSION_STORE=/run/lovestgw/sessions.json
+RuntimeDirectoryMode=0750
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lovestgw /run/lovestgw
+# Legacy absolute paths exist only inside this service's mount namespace.
+BindReadOnlyPaths=/usr/local/lib/lovestgw/bin/sniffbox:/usr/bin/sniffbox
+BindReadOnlyPaths=/usr/local/lib/lovestgw/ppg.sh:/usr/bin/ppg.sh
+BindReadOnlyPaths=/usr/local/lib/lovestgw/nft.sh:/usr/bin/nft.sh
+BindReadOnlyPaths=-/usr/local/lib/lovestgw/bin/clash:/usr/bin/clash
+BindReadOnlyPaths=/etc/lovestgw/files:/www
+BindReadOnlyPaths=/etc/lovestgw/network:/etc/config/network
+BindPaths=/var/lib/lovestgw/clash:/etc/config/clash
+BindPaths=/var/lib/lovestgw/hosts:/etc/hosts
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

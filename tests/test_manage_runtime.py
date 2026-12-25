@@ -18,7 +18,7 @@ class RuntimeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = LiveFixture(self.temp.name)
-        self.system = System(self.layout, preserve_units={'paopaogw-settings'})
+        self.system = System(self.layout, preserve_units={'lovestgw-settings'})
         self.commands = []
         def command(*args, **kw):
             self.commands.append(args)
@@ -93,7 +93,7 @@ class RuntimeTests(unittest.TestCase):
     def test_verify_current_rejects_wrong_or_missing_scope(self):
         from unittest.mock import patch
         settings = load_settings(self.layout)
-        self.system.status = lambda: {'paopaogw': {'active': True}}
+        self.system.status = lambda: {'lovestgw': {'active': True}}
         self.system.verify_loaded = lambda _: None
         info = {}
         self.system.client = lambda: SimpleNamespace(request=lambda _: info)
@@ -174,7 +174,7 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(MihomoPolicyError) as caught:
             self.system.validate_policy({'rules': ['MATCH,DIRECT']})
         self.assertEqual(caught.exception.detail, '第 4 条规则：找不到规则的目标代理或节点组。')
-        self.assertEqual(list(self.layout.path('var/lib/paopaogw/admin/candidates').iterdir()), [])
+        self.assertEqual(list(self.layout.path('var/lib/lovestgw/admin/candidates').iterdir()), [])
 
         result.stderr = ''
         diagnostics = (
@@ -190,7 +190,7 @@ class RuntimeTests(unittest.TestCase):
                 with self.assertRaises(MihomoPolicyError) as caught:
                     self.system.validate_policy({'rules': ['MATCH,DIRECT']})
                 self.assertEqual(caught.exception.detail, detail)
-                self.assertEqual(list(self.layout.path('var/lib/paopaogw/admin/candidates').iterdir()), [])
+                self.assertEqual(list(self.layout.path('var/lib/lovestgw/admin/candidates').iterdir()), [])
 
         for raw, expected in [
             ('Parse config error: proxy group 0: missing name', '第 1 条节点组'),
@@ -223,29 +223,29 @@ class RuntimeTests(unittest.TestCase):
                 self.assertNotIsInstance(failure.exception, MihomoPolicyError)
 
     def test_rollback_keeps_the_job_worker_alive_and_restores_other_units(self):
-        states = {unit: {'active': True, 'enabled': True} for unit in ('paopaogw', 'paopaogw-settings', 'paopaogw-subscription')}
+        states = {unit: {'active': True, 'enabled': True} for unit in ('lovestgw', 'lovestgw-settings', 'lovestgw-subscription')}
         self.system.stop_all(); self.system.restore_services(states)
-        self.assertFalse(any('paopaogw-settings' in command for command in self.commands))
-        self.assertIn(('systemctl', 'restart', 'paopaogw'), self.commands)
-        self.assertIn(('systemctl', 'restart', 'paopaogw-subscription'), self.commands)
+        self.assertFalse(any('lovestgw-settings' in command for command in self.commands))
+        self.assertIn(('systemctl', 'restart', 'lovestgw'), self.commands)
+        self.assertIn(('systemctl', 'restart', 'lovestgw-subscription'), self.commands)
 
     def test_maintenance_timer_change_does_not_restart_the_forwarder(self):
         self.system.apply('none', load_settings(self.layout), {'maintenance': {'auto_update': False}},
-                          {'paopaogw': {'active': True}})
-        self.assertEqual(self.commands, [('systemctl', 'disable', '--now', 'paopaogw-maintenance.timer')])
+                          {'lovestgw': {'active': True}})
+        self.assertEqual(self.commands, [('systemctl', 'disable', '--now', 'lovestgw-maintenance.timer')])
 
     def test_reload_uses_core_only_endpoint_and_falls_back_when_old_state_unknown(self):
         requests = []
         self.system.client = lambda: SimpleNamespace(request=lambda *args: requests.append(args))
         self.system.wait = lambda *args: {'status': 'running'}
-        settings = load_settings(self.layout); before = {'paopaogw': {'active': True}}
+        settings = load_settings(self.layout); before = {'lovestgw': {'active': True}}
         self.system._old_runtime = {'boot_id': 'fixture'}
         self.system.apply('reload', settings, {}, before)
         self.assertEqual(requests, [('/sniffbox/reload/core', {})])
         self.assertEqual(self.commands, [])
         self.system._old_runtime = None
         self.system.apply('reload', settings, {}, before)
-        self.assertEqual(self.commands, [('systemctl', 'restart', 'paopaogw')])
+        self.assertEqual(self.commands, [('systemctl', 'restart', 'lovestgw')])
 
     def test_password_preflight_accepts_eight_and_rejects_seven_characters(self):
         from manage_common import ManagementError
@@ -279,13 +279,13 @@ class RuntimeTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout='loaded')
         self.system.command = failed
         with self.assertRaisesRegex(ManagementError, 'SYSTEM_OPERATION_FAILED'):
-            self.system.restore_services({'paopaogw': {'active': True, 'enabled': True}})
+            self.system.restore_services({'lovestgw': {'active': True, 'enabled': True}})
 
     def test_boot_state_mismatch_is_not_success(self):
         from manage_common import ManagementError
-        self.system.status = lambda: {'paopaogw': {'active': True, 'enabled': False}}
+        self.system.status = lambda: {'lovestgw': {'active': True, 'enabled': False}}
         with self.assertRaisesRegex(ManagementError, 'SERVICE_STATE_MISMATCH'):
-            self.system.verify_services({'paopaogw': {'active': True, 'enabled': True}})
+            self.system.verify_services({'lovestgw': {'active': True, 'enabled': True}})
 
     def test_dns_preflight_rejects_tcp_or_udp_occupancy(self):
         import socket

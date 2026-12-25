@@ -35,16 +35,16 @@ class NativeReloadTests(unittest.TestCase):
             def require_root(self): pass
         self.layout = layout = Fixture(directory.name)
         self.system = system = System(layout, timeout=0.15)
-        self.ini = layout.path('etc/paopaogw/files/ppgw.ini')
+        self.ini = layout.path('etc/lovestgw/files/ppgw.ini')
         ini = b'mode=suburl\nsuburl=ppsub@http://127.0.0.1/ppsub.json\nfast_node=check\nsubtime=1d\n'
-        atomic_write(layout, 'etc/paopaogw/files/ppgw.ini', ini)
-        atomic_write(layout, 'etc/paopaogw/revision-key', b'synthetic-key')
+        atomic_write(layout, 'etc/lovestgw/files/ppgw.ini', ini)
+        atomic_write(layout, 'etc/lovestgw/revision-key', b'synthetic-key')
         provider = {'name': 'Test', 'url': 'https://provider.invalid/'}
         self.saved = {'exported_at': 'first', 'subs': [provider], 'node-groups': [{'name': 'MAIN'}],
                       'rules': [{'fixrule': ['MATCH,MAIN']}]}
         self.old = json.dumps(self.saved).encode()
         for path in (NATIVE_SOURCE, NATIVE_RUNTIME): atomic_write(layout, path, self.old)
-        self.cache = 'var/lib/paopaogw/subscriptions/' + identity(provider) + '.json'
+        self.cache = 'var/lib/lovestgw/subscriptions/' + identity(provider) + '.json'
         atomic_write(layout, self.cache, b'{"fixture":true}')
         self.proc = layout.root / 'proc'
         self.tmp = self.proc / '123/root/tmp'
@@ -75,12 +75,12 @@ class NativeReloadTests(unittest.TestCase):
         system.client = lambda: SimpleNamespace(request=request)
         system.command = command
         system.preflight = Mock()
-        active = ('paopaogw', 'paopaogw-settings', 'paopaogw-subscription', 'paopaogw-maintenance.timer')
+        active = ('lovestgw', 'lovestgw-settings', 'lovestgw-subscription', 'lovestgw-maintenance.timer')
         system.status = lambda: {unit: {'active': unit in active, 'enabled': unit in active}
                                  for unit in active}
         self.admin = SimpleNamespace(core=system.client())
         proc_path = lambda path: self.proc if str(path) == '/proc' else Path(path)
-        admin_state = layout.path('var/lib/paopaogw/admin')
+        admin_state = layout.path('var/lib/lovestgw/admin')
         for item in (patch.object(clash_policy, 'STATE', admin_state),
                      patch.object(clash_policy, 'LAST_GOOD', admin_state / 'clash.last-good.yaml'),
                      patch('mihomo_reload.Path', side_effect=proc_path), patch('manage_runtime.Path', side_effect=proc_path),
@@ -225,7 +225,7 @@ class NativeReloadTests(unittest.TestCase):
     def test_uncertain_controller_result_restores_both_inputs_and_verifies_original(self):
         self.controller.changed = True  # identity changed after PUT
         def restore(states):
-            self.assertEqual(list(states), ['paopaogw'])
+            self.assertEqual(list(states), ['lovestgw'])
             self.assertEqual(read_bytes(self.layout, NATIVE_SOURCE), self.old)
             self.assertEqual(read_bytes(self.layout, NATIVE_RUNTIME), self.old)
             self.controller.doc = deepcopy(BASE)
@@ -250,7 +250,7 @@ class NativeReloadTests(unittest.TestCase):
         self.controller.request = controller
         original_command = self.system.command
         def command(*args, **kwargs):
-            if args == ('systemctl', 'restart', 'paopaogw'):
+            if args == ('systemctl', 'restart', 'lovestgw'):
                 self.assertEqual(self.ini.read_bytes(), initial_ini)
                 for path in (NATIVE_SOURCE, NATIVE_RUNTIME):
                     self.assertEqual(read_bytes(self.layout, path), self.old)
@@ -263,7 +263,7 @@ class NativeReloadTests(unittest.TestCase):
         self.system.command = command
         with self.assertRaisesRegex(ManagementError, 'APPLY_FAILED_ROLLED_BACK'):
             self.save(schedule=True)
-        self.assertEqual(self.command_calls.count(('systemctl','restart','paopaogw')), 1)
+        self.assertEqual(self.command_calls.count(('systemctl','restart','lovestgw')), 1)
         self.assertEqual(yaml.safe_load(clash_policy.LAST_GOOD.read_bytes()), BASE)
         self.assertEqual(json.loads(read_bytes(self.layout, POLICY_STATUS))['effective_revision'],
                          protected_revision(BASE, b'synthetic-key'))

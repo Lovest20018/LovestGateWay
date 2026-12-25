@@ -6,7 +6,7 @@
 
 ## 安装
 
-推荐使用[脚本管理入口](../debian-management.md)：核对发布包外部 SHA256 并解压后运行 `sudo sh install.sh --interface eth0 --install-deps --yes`，使用默认开机自启并立即启动的计划完成依赖、备份、安装和启动验收。直接运行 `sudo sh install.sh` 可按中文向导选择网卡、监听及启动方式；`--startup manual` 仅本次运行，`--startup disabled` 只安装。升级默认保留原有状态。升级使用 `sudo ppgw-admin deploy --archive 包.tar.gz --sha256 可信摘要 --yes`。中文菜单运行 `sudo ppgw-admin`。以下原生 `install.py` 是保留的低层入口，需自行停止服务和控制启动。
+推荐使用[脚本管理入口](../debian-management.md)：核对发布包外部 SHA256 并解压后运行 `sudo sh install.sh --interface eth0 --install-deps --yes`，使用默认开机自启并立即启动的计划完成依赖、备份、安装和启动验收。直接运行 `sudo sh install.sh` 可按中文向导选择网卡、监听及启动方式；`--startup manual` 仅本次运行，`--startup disabled` 只安装。升级默认保留原有状态。升级使用 `sudo lovestgw-admin deploy --archive 包.tar.gz --sha256 可信摘要 --yes`。中文菜单运行 `sudo lovestgw-admin`。以下原生 `install.py` 是保留的低层入口，需自行停止服务和控制启动。
 
 安装基础依赖：
 
@@ -21,17 +21,17 @@ sudo python3 install.py
 
 安装会校验包内 manifest，不自动启用服务。配置和实例身份首次生成，重复安装保留；更新前须停止核心、订阅写入、设置与维护服务。源构建请用当前 Rust stable、clang/libclang-dev、cmake、perl、g++，执行 `cargo test --workspace --locked` 和 `cargo build --release --locked -p sniffbox`；不执行 `cargo update`。构建元数据记录 Git 基线提交及源文件摘要，未提交构建不可只用提交号识别。
 
-修改 `/etc/paopaogw/service.env` 的 `PPGW_INTERFACE`，填写实际网卡名，如 `ens18`。IP、默认路由、DNS、NTP 由 Debian 管理。修改 `/etc/paopaogw/files/ppgw.ini`；格式和五种模式沿用上游，密码首次安装随机生成，8 位随机字符。配置不作为 shell 执行。
+修改 `/etc/lovestgw/service.env` 的 `PPGW_INTERFACE`，填写实际网卡名，如 `ens18`。IP、默认路由、DNS、NTP 由 Debian 管理。修改 `/etc/lovestgw/files/ppgw.ini`；格式和五种模式沿用上游，密码首次安装随机生成，8 位随机字符。配置不作为 shell 执行。
 
 FakeIP DNS 默认在 `0.0.0.0:53` 同时监听 UDP 和 TCP，两个协议共用同一 FakeIP 地址池。安装预检同时检查两个协议的端口占用；任一监听失败时核心启动失败。与其他服务共用宿主时，可设置 `PPGW_DNS_LISTEN="192.0.2.10:53"`，将文档示例地址替换为实际网关 LAN 地址，避免接管宿主的 `127.0.0.1:53`。该字段可通过脚本配置管理修改，生效需要重启核心；原有宿主 resolver 配置保持不变。
 
-`free`、`socks5` 不需要 mihomo。`yaml`、`suburl` 模式先运行 `sudo python3 /usr/local/lib/paopaogw/mihomo_update.py install`，直接从 MetaCubeX/mihomo 官方 GitHub 稳定版按 CPU 与系统能力选择 amd64-v1/v2/v3 资产，v1 可使用旧 compatible 命名，验证官方 SHA256、ELF、版本和现有配置后安装。Geo 数据按规则需要放入 `/var/lib/paopaogw/clash/`，可用原生面板 Geo 更新入口维护。配置文件放 `/etc/paopaogw/files/custom.yaml` 或填订阅地址；依赖远端配置的模式需要目标可达。`ovpn` 的 openvpn/openssl 已列为安装依赖，配置和证书放同一 files 目录；优先使用内嵌证书的单个 .ovpn 文件。Cloudflared 已从 Debian 运行路径、API 和导航入口移除，旧 token 不再启用进程或 nft UID 规则。
+`free`、`socks5` 不需要 mihomo。`yaml`、`suburl` 模式先运行 `sudo python3 /usr/local/lib/lovestgw/mihomo_update.py install`，直接从 MetaCubeX/mihomo 官方 GitHub 稳定版按 CPU 与系统能力选择 amd64-v1/v2/v3 资产，v1 可使用旧 compatible 命名，验证官方 SHA256、ELF、版本和现有配置后安装。Geo 数据按规则需要放入 `/var/lib/lovestgw/clash/`，可用原生面板 Geo 更新入口维护。配置文件放 `/etc/lovestgw/files/custom.yaml` 或填订阅地址；依赖远端配置的模式需要目标可达。`ovpn` 的 openvpn/openssl 已列为安装依赖，配置和证书放同一 files 目录；优先使用内嵌证书的单个 .ovpn 文件。Cloudflared 已从 Debian 运行路径、API 和导航入口移除，旧 token 不再启用进程或 nft UID 规则。
 
 ```sh
-sudo systemctl enable --now paopaogw.service paopaogw-subscription.service paopaogw-settings.service
+sudo systemctl enable --now lovestgw.service lovestgw-subscription.service lovestgw-settings.service
 # 可在 Web 管理自动更新
-sudo systemctl status paopaogw.service paopaogw-settings.service
-sudo journalctl -u paopaogw.service --since '10 minutes ago'
+sudo systemctl status lovestgw.service lovestgw-settings.service
+sudo journalctl -u lovestgw.service --since '10 minutes ago'
 ```
 
 ## 订阅与策略
@@ -41,12 +41,12 @@ sudo journalctl -u paopaogw.service --since '10 minutes ago'
 安装 Mihomo 后，启用内部订阅写入服务。
 
 ```sh
-sudo systemctl enable --now paopaogw-subscription.service
+sudo systemctl enable --now lovestgw-subscription.service
 ```
 
 该服务仅监听 `127.0.0.1:8789`。面板经已认证的 `/sniffbox/subscription/config`、`status`、`apply` 固定路由读取和写入，浏览器不需要访问 8789 或再次输入密码。
 
-编辑器优先读本机 `/etc/paopaogw/files/ppsub.json`（保留兼容文件名与 `ppsub@` 内部前缀），也可读取远程 LovestSub 的运行副本并在首次保存时转为本机来源。全局选项、提供商、节点组、规则和更新计划统一保存。保存前校验配置版本及字段，应用后核对核心加载结果。加载失败且配置未被外部修改时恢复原文件。运行完整 Clash 配置的实例会得到只读状态及切换指引。
+编辑器优先读本机 `/etc/lovestgw/files/ppsub.json`（保留兼容文件名与 `ppsub@` 内部前缀），也可读取远程 LovestSub 的运行副本并在首次保存时转为本机来源。全局选项、提供商、节点组、规则和更新计划统一保存。保存前校验配置版本及字段，应用后核对核心加载结果。加载失败且配置未被外部修改时恢复原文件。运行完整 Clash 配置的实例会得到只读状态及切换指引。
 
 LovestSub 保留原有 JSON 字段。节点组在手动选择下可设置 `failover: true`，并通过 `monitor_url`、`expected_status` 和 `retries` 配置健康检查。自动测速和智能测速分别使用测速参数与 `smart`。代理快照只对当前生效的 LovestSub 手动 Selector 组附加 `failover: true`，代理页和规则页据此显示「手动 · 故障转移」。点击节点沿用 Mihomo Selector 的选择接口。
 
@@ -60,7 +60,7 @@ LovestSub 按订阅将节点域名与专属 DoH/DoT 写入 Mihomo 的 `proxy-ser
 
 兼容策略管理接口仍可在支持范围内热加载静态规则和节点组。LovestSub 编辑保存和来源切换按配置事务应用。有关热加载的白名单、连接验收和失败恢复，见[热加载说明](../mihomo-reload-assessment.md)。
 
-更新时同时停止正在运行的 `paopaogw-subscription`，安装后再启动。
+更新时同时停止正在运行的 `lovestgw-subscription`，安装后再启动。
 
 ## 与宿主隔离
 
@@ -72,13 +72,13 @@ Debian 模式按本服务的 cgroup 识别 sniffbox、mihomo 和 OpenVPN 进程�
 
 主路由的 FakeIP/真实地址段静态路由、DNS 转发以及终端实际访问需独立验收。本机代理探测通过不代表透明入口或终端路径通过。
 
-管理器通过核心专用 reload 路径更新访问 CIDR、认证、转发阈值和已开启的统计上限，检查 boot-id 保持及 revision 变化。该路径不重新加载 Mihomo。监听、出站模式、记录开关等需 `systemctl restart paopaogw`。内存计数随核心重启清零。持久输入位于 files/ppgw.ini。
+管理器通过核心专用 reload 路径更新访问 CIDR、认证、转发阈值和已开启的统计上限，检查 boot-id 保持及 revision 变化。该路径不重新加载 Mihomo。监听、出站模式、记录开关等需 `systemctl restart lovestgw`。内存计数随核心重启清零。持久输入位于 files/ppgw.ini。
 
 ## 更新、克隆与卸载
 
-更新前备份 `/etc/paopaogw`、`/var/lib/paopaogw` 和原安装包。推荐使用新包的 `install.sh` 完成升级。使用 `install.py --root /临时目录` 可验证文件布局，不触碰运行服务。
+更新前备份 `/etc/lovestgw`、`/var/lib/lovestgw` 和原安装包。推荐使用新包的 `install.sh` 完成升级。使用 `install.py --root /临时目录` 可验证文件布局，不触碰运行服务。
 
-普通重启保留 instance-id，核心每次启动生成 boot-id。克隆后在克隆机重新生成 `/etc/paopaogw/instance-id`。
+普通重启保留 instance-id，核心每次启动生成 boot-id。克隆后在克隆机重新生成 `/etc/lovestgw/instance-id`。
 
 `sudo sh uninstall.sh` 停止/禁用本项目核心、订阅、设置和维护服务、移除服务定义与项目程序。配置、身份、凭据和数据保留，便于恢复。其他服务及宿主网络配置不动。
 
@@ -87,19 +87,19 @@ Debian 模式按本服务的 cgroup 识别 sniffbox、mihomo 和 OpenVPN 进程�
 
 ## 官方核心维护与冲突恢复
 
-`paopaogw-maintenance.timer` 启动后每天检查官方稳定版；新安装 maintenance.json 的 auto_update 默认 false。可在“网关设置 → 维护与更新”检查、在线更新和回退；订阅与策略编辑器负责配置编辑与保存应用。下载不经过第三方镜像；官方 digest 缺失、下载校验不符或配置校验失败时不替换。新核心加载失败自动恢复旧二进制，上一成功核心保留为 bin/clash.previous。首次安装核心也可执行上面的 install 命令。
+`lovestgw-maintenance.timer` 启动后每天检查官方稳定版；新安装 maintenance.json 的 auto_update 默认 false。可在“网关设置 → 维护与更新”检查、在线更新和回退；订阅与策略编辑器负责配置编辑与保存应用。下载不经过第三方镜像；官方 digest 缺失、下载校验不符或配置校验失败时不替换。新核心加载失败自动恢复旧二进制，上一成功核心保留为 bin/clash.previous。首次安装核心也可执行上面的 install 命令。
 
-刷新完整配置时，`ppg.sh` 调用 `integration/clash_policy.py` 对生成的 `/tmp/clash.yaml` 应用与来源匹配的旧覆盖并校验最终配置，保存 `/var/lib/paopaogw/admin/clash.last-good.yaml`，同时更新 `policy-status.json`。相同来源的无效候选可使用最后成功版本。“恢复订阅原策略”会备份本地覆盖，再撤销并重新加载，失败时恢复覆盖。runtime API 分别提供源订阅、本地策略和最终配置摘要。
+刷新完整配置时，`ppg.sh` 调用 `integration/clash_policy.py` 对生成的 `/tmp/clash.yaml` 应用与来源匹配的旧覆盖并校验最终配置，保存 `/var/lib/lovestgw/admin/clash.last-good.yaml`，同时更新 `policy-status.json`。相同来源的无效候选可使用最后成功版本。“恢复订阅原策略”会备份本地覆盖，再撤销并重新加载，失败时恢复覆盖。runtime API 分别提供源订阅、本地策略和最终配置摘要。
 
-所有服务调度使用 Asia/Shanghai。控制器日志写入 /var/lib/paopaogw/logs/controller.log，保留一个 1 MiB 轮转文件；启动屏页面读取本实例日志。URL 在展示和控制器日志中脱敏。核心输出仍通过 journalctl 查询。
+所有服务调度使用 Asia/Shanghai。控制器日志写入 /var/lib/lovestgw/logs/controller.log，保留一个 1 MiB 轮转文件；启动屏页面读取本实例日志。URL 在展示和控制器日志中脱敏。核心输出仍通过 journalctl 查询。
 
 升级服务顺序示例（先备份配置、状态和旧包）：
 
 ```sh
-sudo systemctl stop paopaogw-maintenance.timer
-sudo systemctl stop paopaogw-maintenance paopaogw-core-action@check paopaogw-core-action@update paopaogw-core-action@rollback paopaogw-settings paopaogw-subscription paopaogw
+sudo systemctl stop lovestgw-maintenance.timer
+sudo systemctl stop lovestgw-maintenance lovestgw-core-action@check lovestgw-core-action@update lovestgw-core-action@rollback lovestgw-settings lovestgw-subscription lovestgw
 sudo python3 install.py
-sudo systemctl enable --now paopaogw paopaogw-subscription paopaogw-settings
+sudo systemctl enable --now lovestgw lovestgw-subscription lovestgw-settings
 # 按更新前记录恢复维护 timer 状态
 ```
 

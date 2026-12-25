@@ -22,7 +22,7 @@ class PreviewTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(); self.addCleanup(self.temporary.cleanup)
         self.layout = Layout(self.temporary.name)
-        self.files = self.layout.path('etc/paopaogw/files'); self.files.mkdir(parents=True)
+        self.files = self.layout.path('etc/lovestgw/files'); self.files.mkdir(parents=True)
         (self.files / 'ppgw.ini').write_text('#paopao-gateway\nmode=suburl\nsuburl=https://example.com/?token=old-private\nclash_web_password=long-private-password\n')
         self.system = FakeSystem()
 
@@ -124,7 +124,7 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(preview['application']['action'], 'reload')
             self.assertFalse(preview['application']['pending_load'])
             self.assertTrue(preview['application']['reload_fallback_possible'])
-            self.system.states['paopaogw']['active'] = False
+            self.system.states['lovestgw']['active'] = False
             preview = complete_preview({'action': 'restart', 'changes': {}}, self.layout, self.system)
             self.assertTrue(preview['application']['pending_load'])
             self.assertFalse(preview['application']['core_active'])
@@ -147,16 +147,16 @@ class PreviewTests(unittest.TestCase):
         value = preview({})
         self.assertFalse(value['change_summary']['changed'])
         self.assertEqual(value['application']['action'], 'none')
-        self.assertFalse(self.layout.path('var/backups/paopaogw').exists())
+        self.assertFalse(self.layout.path('var/backups/lovestgw').exists())
 
     def test_auxiliary_impact_matches_disabled_active_and_unknown_service_branches(self):
         admin = SettingsAdmin(self.layout, self.system, start_job=lambda callback: None)
-        self.system.states['paopaogw-subscription'] = {'active': False}
+        self.system.states['lovestgw-subscription'] = {'active': False}
         def preview(patch):
             return admin.preview({'base_revision': settings_revision(self.layout), 'patch': patch})
         with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True):
             self.assertEqual(preview({'service': {'TZ': 'UTC'}})['application']['services'], [])
-            self.system.states['paopaogw-subscription']['active'] = True
+            self.system.states['lovestgw-subscription']['active'] = True
             timezone = preview({'service': {'TZ': 'UTC'}})
             self.assertEqual(timezone['application']['services'], ['subscription'])
             with patch.object(self.system, 'status', side_effect=OSError('unavailable')):

@@ -13,7 +13,7 @@ from manage_model import settings_revision
 class FakeSystem:
     def __init__(self):
         self.calls = []; self.fail = False; self.external = None
-        self.states = {'paopaogw': {'active': True, 'enabled': False}}
+        self.states = {'lovestgw': {'active': True, 'enabled': False}}
     def status(self): return self.states.copy()
     def preflight(self, settings): pass
     def apply(self, action, settings, changes, before):
@@ -27,7 +27,7 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name); self.system = FakeSystem()
-        self.ini = self.layout.path('etc/paopaogw/files/ppgw.ini'); self.ini.parent.mkdir(parents=True)
+        self.ini = self.layout.path('etc/lovestgw/files/ppgw.ini'); self.ini.parent.mkdir(parents=True)
         self.original = b'#paopao-gateway\nmode=free\nnet_rec=yes\nclash_web_password=long-enough-password\n'
         self.ini.write_bytes(self.original)
         self.manager = ConfigManager(self.layout, self.system)
@@ -55,12 +55,12 @@ class ConfigTests(unittest.TestCase):
         preview = self.apply({'maintenance': {'core_variant': 'v2'}}, dry_run=True)
         self.assertEqual(preview['action'], 'none')
         self.apply({'maintenance': {'core_variant': 'v2'}})
-        self.assertEqual(json.loads(self.layout.path('etc/paopaogw/maintenance.json').read_bytes())['core_variant'], 'v2')
+        self.assertEqual(json.loads(self.layout.path('etc/lovestgw/maintenance.json').read_bytes())['core_variant'], 'v2')
         self.assertEqual(self.system.calls, ['none'])
         with self.assertRaises(ManagementError): self.apply({'maintenance': {'core_variant': 'v4'}})
 
     def test_live_rollback_needs_runtime_verification_before_claiming_success(self):
-        journal={'backup':'fixture','expected':{},'services':{'paopaogw':{'active':True,'enabled':False}}}
+        journal={'backup':'fixture','expected':{},'services':{'lovestgw':{'active':True,'enabled':False}}}
         self.system.verify_services=Mock()
         self.system.wait=Mock(side_effect=ManagementError('CORE_NOT_READY'))
         with patch.object(Layout,'live',new_callable=PropertyMock,return_value=True), \
@@ -76,20 +76,20 @@ class ConfigTests(unittest.TestCase):
 
     def test_live_rollback_keeps_inactive_core_without_readiness_waits(self):
         journal={'backup':'fixture','expected':{},'services':{
-            'paopaogw':{'active':False,'enabled':False},'paopaogw-api':{'active':False,'enabled':False}}}
+            'lovestgw':{'active':False,'enabled':False},'lovestgw-api':{'active':False,'enabled':False}}}
         self.system.verify_services=Mock();self.system.wait=Mock()
         with patch.object(Layout,'live',new_callable=PropertyMock,return_value=True), \
              patch.object(self.manager.backups,'restore'):
             self.manager._rollback(journal)
         self.system.wait.assert_not_called()
-        self.system.verify_services.assert_called_once_with({'paopaogw': {'active': False, 'enabled': False}})
+        self.system.verify_services.assert_called_once_with({'lovestgw': {'active': False, 'enabled': False}})
         self.assertEqual(self.manager.journal()['phase'],'rolled_back')
 
     def test_restore_service_failure_keeps_transaction_recoverable_for_retry(self):
         from manage_common import write_json
         from manage_config import JOURNAL
         journal={'kind':'config','phase':'applying','backup':'fixture','expected':{},
-                 'services':{'paopaogw':{'active':False,'enabled':False}}}
+                 'services':{'lovestgw':{'active':False,'enabled':False}}}
         write_json(self.layout,JOURNAL,journal)
         with patch.object(self.manager.backups,'restore'), \
              patch.object(self.system,'restore_services',side_effect=ManagementError('SYSTEM_OPERATION_FAILED')):
@@ -153,13 +153,13 @@ class ConfigTests(unittest.TestCase):
         self.manager.recover()
         self.assertEqual(self.ini.read_bytes(), self.original)
     def test_stale_ppsub_requires_explicit_source_cleanup(self):
-        old = self.layout.path('etc/paopaogw/files/ppsub.json'); old.write_text('{}')
+        old = self.layout.path('etc/lovestgw/files/ppsub.json'); old.write_text('{}')
         with self.assertRaises(ManagementError): self.apply({'ini': {'suburl': 'https://example.com/x'}})
         self.apply({'ini': {'suburl': 'https://example.com/x'}}, reset_source=True)
         self.assertFalse(old.exists())
 
     def test_imported_native_ppsub_is_kept_when_switching_to_its_source(self):
-        local = self.layout.path('etc/paopaogw/files/ppsub.json'); local.write_text('{"subs":[]}')
+        local = self.layout.path('etc/lovestgw/files/ppsub.json'); local.write_text('{"subs":[]}')
         self.apply({'ini': {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json'}})
         self.assertTrue(local.exists())
 
@@ -169,7 +169,7 @@ class ConfigTests(unittest.TestCase):
     def test_backup_restore_and_tamper_refusal(self):
         from manage_backup import BackupStore
         store = BackupStore(self.layout)
-        identifier = store.create(['etc/paopaogw/files/ppgw.ini'])
+        identifier = store.create(['etc/lovestgw/files/ppgw.ini'])
         self.ini.write_bytes(b'changed'); store.restore(identifier)
         self.assertEqual(self.ini.read_bytes(), self.original)
         data = store.directory(identifier) / 'data/000000'
@@ -180,7 +180,7 @@ class ConfigTests(unittest.TestCase):
         from manage_backup import BackupStore
         from manage import restore_backup
         class Killed(BaseException): pass
-        store = BackupStore(self.layout); target = store.create(['etc/paopaogw/files/ppgw.ini'])
+        store = BackupStore(self.layout); target = store.create(['etc/lovestgw/files/ppgw.ini'])
         current = self.original + b'max_rec=11\n'; self.ini.write_bytes(current)
         self.system.stop_all = lambda: None
         self.system.restore_services = lambda states: (_ for _ in ()).throw(Killed())
@@ -196,9 +196,9 @@ class ConfigTests(unittest.TestCase):
         self.system.stop_all = lambda: None
         self.system.wait = lambda *args: None
         store = BackupStore(self.layout)
-        partial = store.create(['etc/paopaogw/files/ppgw.ini'])
+        partial = store.create(['etc/lovestgw/files/ppgw.ini'])
         full = store.create()
-        local = self.layout.path('etc/paopaogw/files/ppsub.json'); local.write_text('{"new":true}')
+        local = self.layout.path('etc/lovestgw/files/ppsub.json'); local.write_text('{"new":true}')
         restore_backup(self.layout, self.system, partial)
         self.assertTrue(local.exists())
         restore_backup(self.layout, self.system, full)
@@ -207,10 +207,10 @@ class ConfigTests(unittest.TestCase):
     def test_generated_bytecode_is_not_a_program_edit_or_snapshot_input(self):
         from manage_backup import BackupStore
         store = BackupStore(self.layout)
-        cache = self.layout.path('usr/local/lib/paopaogw/__pycache__/manage_common.cpython-311.pyc')
+        cache = self.layout.path('usr/local/lib/lovestgw/__pycache__/manage_common.cpython-311.pyc')
         cache.parent.mkdir(parents=True); cache.write_bytes(b'generated cache')
         self.assertNotIn(cache.relative_to(self.layout.root).as_posix(), store.paths())
-        identifier = store.create(['etc/paopaogw/files/ppgw.ini'])
+        identifier = store.create(['etc/lovestgw/files/ppgw.ini'])
         store.restore(identifier, expected={cache.relative_to(self.layout.root).as_posix(): ['old-cache-digest']})
         self.assertEqual(self.ini.read_bytes(), self.original)
 

@@ -14,7 +14,7 @@ from manage_subscription_schedule import providers, identity
 layout = Layout(sys.argv[1])
 point = sys.argv[2]
 rows = providers(layout)
-provider_paths = {f'var/lib/paopaogw/subscriptions/{identity(row)}.json' for row in rows}
+provider_paths = {f'var/lib/lovestgw/subscriptions/{identity(row)}.json' for row in rows}
 
 def run(command, **kwargs):
     if '-ppsub' in command:
@@ -39,7 +39,7 @@ def publish(layout, path, raw, *args, **kwargs):
 
 def progress(stage):
     if point == 'before_verification' and stage == 'verifying':
-        (layout.path('var/lib/paopaogw/subscriptions/status.json')).write_text('{"at":123,"source":"cache"}')
+        (layout.path('var/lib/lovestgw/subscriptions/status.json')).write_text('{"at":123,"source":"cache"}')
         os._exit(77)
 
 system = SimpleNamespace(command=lambda *args: SimpleNamespace(stdout='123'), wait=lambda _: None)

@@ -23,7 +23,7 @@ def main():
     args = parser.parse_args()
     if os.geteuid() != 0 or not Path('/run/management-validation-only').is_file():
         parser.error('requires root and a disposable fixture marker')
-    sys.path.insert(0, '/usr/local/lib/paopaogw')
+    sys.path.insert(0, '/usr/local/lib/lovestgw')
     from manage_common import Layout
     from manage_model import load_settings
     from manage_runtime import System
@@ -41,7 +41,7 @@ def main():
         return 'http://' + host.replace('0.0.0.0:', '127.0.0.1:')
 
     def request(path, body=None, token=None, expected=200):
-        if token is None: token = Path('/var/lib/paopaogw/core-token').read_text().strip()
+        if token is None: token = Path('/var/lib/lovestgw/core-token').read_text().strip()
         req = Request(base() + path, data=None if body is None else json.dumps(body).encode(),
                       headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
         try:
@@ -112,13 +112,13 @@ def main():
             stream.sendall(message); assert stream.recv(len(message)) == message
         echo(b'before-hot-reload')
         boot = system.runtime()['boot_id']
-        worker = system.command('systemctl', 'show', 'paopaogw-settings', '--property=MainPID', '--value').stdout.strip()
-        old_token = Path('/var/lib/paopaogw/core-token').read_text().strip()
+        worker = system.command('systemctl', 'show', 'lovestgw-settings', '--property=MainPID', '--value').stdout.strip()
+        old_token = Path('/var/lib/lovestgw/core-token').read_text().strip()
         preview, job = config({'ini': {'max_rec': value['settings']['ini']['max_rec'] + 1,
                                        'clash_web_password': 'rotated-private-fixture-password'}})
         assert preview['action'] == 'reload' and job['result']['action'] == 'reload'
         assert system.runtime()['boot_id'] == boot
-        assert system.command('systemctl', 'show', 'paopaogw-settings', '--property=MainPID', '--value').stdout.strip() == worker
+        assert system.command('systemctl', 'show', 'lovestgw-settings', '--property=MainPID', '--value').stdout.strip() == worker
         request('/sniffbox/settings/config', token=old_token, expected=401)
         echo(b'after-hot-reload-and-password-rotation')
         record('password_and_statistics_hot_reload_keep_existing_proxy_stream')
@@ -149,7 +149,7 @@ def main():
     assert current['proxy-groups'][0]['hidden'] is True
     request('/sniffbox/settings/policy/preview', payload, expected=409)
     record('real_mihomo_validation_native_policy_rename_and_hidden_fields_retained')
-    pid = system.command('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout.strip()
+    pid = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
     root = Path('/proc') / pid / 'root/tmp'
     clash_pid = system.command('pgrep', '-x', 'clash').stdout.strip()
     digest = hashlib.sha256((root / 'clash.yaml').read_bytes()).hexdigest()
@@ -160,10 +160,10 @@ def main():
     assert system.command('pgrep', '-x', 'clash').stdout.strip() == clash_pid
     record('mihomo_mode_core_only_reload_keeps_generated_config_and_boot')
     submit('policy_reset', {'base_revision': show()['revision']})
-    assert not Path('/etc/paopaogw/files/clash-policy.json').exists()
+    assert not Path('/etc/lovestgw/files/clash-policy.json').exists()
     assert request('/sniffbox/settings/policy')['groups'][0]['name'] == 'Fixture'
     record('policy_reset_restores_original_source')
-    jobs = list(Path('/var/lib/paopaogw/admin/web-jobs').glob('*.json'))
+    jobs = list(Path('/var/lib/lovestgw/admin/web-jobs').glob('*.json'))
     assert all('rotated-private-fixture-password' not in p.read_text() and 'hidden-fixture-node-secret' not in p.read_text() for p in jobs)
     record('persisted_job_receipts_do_not_store_credentials')
     args.report.write_text(json.dumps({'complete': True, 'passed': checks,

@@ -163,7 +163,7 @@ def main():
         from manage_common import Layout
         from manage_config import ConfigManager
         from manage_model import settings_revision
-        layout=Layout(work/'transaction'); ini=layout.path('etc/paopaogw/files/ppgw.ini')
+        layout=Layout(work/'transaction'); ini=layout.path('etc/lovestgw/files/ppgw.ini')
         ini.parent.mkdir(parents=True); ini.write_text('#paopao-gateway\nmode=yaml\nclash_web_password=fixture-password-long\n')
         policy=ini.parent/'clash-policy.json'; policy.write_bytes(b'{"accepted":true}')
         after=deepcopy(before); after['rules'].insert(0, 'DOMAIN,uncertain.test,REJECT')
@@ -174,7 +174,7 @@ def main():
                 return result
         class FixtureSystem:
             def preflight(self, settings): pass
-            def status(self): return {'paopaogw': {'active': True, 'enabled': True}}
+            def status(self): return {'lovestgw': {'active': True, 'enabled': True}}
             def apply(self, action, settings, changes, services):
                 assert action=='mihomo_reload'
                 return reload_verified(before, after, Uncertain(), validate, persist)

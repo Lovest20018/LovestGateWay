@@ -21,7 +21,7 @@ def main():
     args = parser.parse_args()
     if not Path('/run/management-validation-only').is_file() or os.geteuid() != 0:
         parser.error('requires root and disposable fixture marker /run/management-validation-only')
-    sys.path.insert(0, '/usr/local/lib/paopaogw')
+    sys.path.insert(0, '/usr/local/lib/lovestgw')
     from manage_common import Layout, ManagementError, operation_lock
     from manage_model import load_settings, settings_revision, render_updates
     from manage_config import ConfigManager
@@ -35,7 +35,7 @@ def main():
         function(); results.append(name); print('PASS ' + name, flush=True)
         args.report.write_text(json.dumps({'passed': results, 'complete': False}, indent=2) + '\n')
     def apply(patch, **kwargs): return manager.apply(patch, settings_revision(layout), **kwargs)
-    ini = Path('/etc/paopaogw/files/ppgw.ini')
+    ini = Path('/etc/lovestgw/files/ppgw.ini')
     def initial():
         system.wait(load_settings(layout))
     record('installed_core_ready', initial)
@@ -44,7 +44,7 @@ def main():
         result = apply({'ini': {'max_rec': count}}); current = system.runtime()
         assert result['action'] == 'reload' and old['boot_id'] == current['boot_id'] and old['config_revision'] != current['config_revision']
         system.verify_loaded(load_settings(layout))
-        assert Path('/var/lib/paopaogw/core-token').stat().st_mode & 0o777 == 0o600
+        assert Path('/var/lib/lovestgw/core-token').stat().st_mode & 0o777 == 0o600
     record('real_hot_reload_snapshot_revision', hot)
     def no_op():
         raw = ini.read_bytes(); boot = system.runtime()['boot_id']
@@ -62,7 +62,7 @@ def main():
     def toggles():
         apply({'maintenance': {'auto_update': False}})
         states = system.status()
-        assert not states['paopaogw-maintenance.timer']['active'] and not states['paopaogw-maintenance.timer']['enabled']
+        assert not states['lovestgw-maintenance.timer']['active'] and not states['lovestgw-maintenance.timer']['enabled']
     record('maintenance_disabled', toggles)
     def invalid_settings():
         revision = settings_revision(layout)
@@ -76,7 +76,7 @@ def main():
         admin = subscription_admin.Admin(); admin.operation = {'status': 'applying'}
         before = ini.read_bytes()
         with operation_lock(layout):
-            child = subprocess.run(['python3', '-c', "import sys;sys.path.insert(0,'/usr/local/lib/paopaogw');from manage_common import operation_lock;\nwith operation_lock(): pass"], capture_output=True)
+            child = subprocess.run(['python3', '-c', "import sys;sys.path.insert(0,'/usr/local/lib/lovestgw');from manage_common import operation_lock;\nwith operation_lock(): pass"], capture_output=True)
             assert child.returncode != 0 and b'MANAGEMENT_BUSY' in child.stderr
             worker = threading.Thread(target=admin.worker, args=(before, before+b'# not written\n', None))
             worker.start(); worker.join(5)
@@ -91,7 +91,7 @@ def main():
             except ManagementError: pass
             else: raise AssertionError('unsafe VPN accepted')
         source.unlink()
-        symlink = Path('/etc/paopaogw/files/verify-link.yaml'); symlink.symlink_to('/etc/passwd')
+        symlink = Path('/etc/lovestgw/files/verify-link.yaml'); symlink.symlink_to('/etc/passwd')
         try:
             try: settings_revision(layout)
             except ManagementError: pass
@@ -100,27 +100,27 @@ def main():
     record('unsafe_vpn_and_symlinks_rejected', assets)
     archive_sha = hashlib.sha256(args.archive.read_bytes()).hexdigest()
     def upgrade():
-        identity = {name: Path('/etc/paopaogw/' + name).read_bytes() for name in ('instance-id', 'revision-key', 'files/ppgw.ini', 'service.env', 'maintenance.json')}
+        identity = {name: Path('/etc/lovestgw/' + name).read_bytes() for name in ('instance-id', 'revision-key', 'files/ppgw.ini', 'service.env', 'maintenance.json')}
         states = system.status()
         Deployer(layout, system).deploy(args.archive, archive_sha)
-        assert all(Path('/etc/paopaogw/' + name).read_bytes() == raw for name,raw in identity.items())
+        assert all(Path('/etc/lovestgw/' + name).read_bytes() == raw for name,raw in identity.items())
         assert system.status() == states
     record('actual_upgrade_preserves_identity_settings_services', upgrade)
     def failed_upgrade():
-        original = Path('/usr/local/lib/paopaogw/build.json').read_bytes(); states = system.status()
+        original = Path('/usr/local/lib/lovestgw/build.json').read_bytes(); states = system.status()
         class FailOnce(System):
             def wait(self, *args, **kwargs): raise ManagementError('INJECTED_READINESS_FAILURE')
         try: Deployer(layout, FailOnce(layout, timeout=1)).deploy(args.archive, archive_sha)
         except ManagementError: pass
         else: raise AssertionError('injected failure accepted')
         assert manager.journal()['phase'] == 'rolled_back'
-        assert Path('/usr/local/lib/paopaogw/build.json').read_bytes() == original and system.status() == states
+        assert Path('/usr/local/lib/lovestgw/build.json').read_bytes() == original and system.status() == states
         system.wait(load_settings(layout))
     record('real_services_failed_upgrade_rollback', failed_upgrade)
     def killed_transaction():
         original = ini.read_bytes()
         script = """import sys,os,signal
-sys.path.insert(0,'/usr/local/lib/paopaogw')
+sys.path.insert(0,'/usr/local/lib/lovestgw')
 from manage_common import Layout
 from manage_model import settings_revision,load_settings
 from manage_runtime import System
@@ -139,7 +139,7 @@ ConfigManager(layout,Killed(layout)).apply({'ini':{'max_rec':value}},settings_re
     record('sigkill_and_recover_persistent_config', killed_transaction)
     def killed_program_upgrade():
         from manage_deploy import verify_package
-        module = Path('/usr/local/lib/paopaogw/manage_deploy.py'); original = module.read_bytes()
+        module = Path('/usr/local/lib/lovestgw/manage_deploy.py'); original = module.read_bytes()
         with tempfile.TemporaryDirectory(prefix='ppgw-kill-upgrade-') as temporary:
             broken = Path(temporary) / 'candidate.tar.gz'
             with verify_package(args.archive, archive_sha) as package:
@@ -151,12 +151,12 @@ ConfigManager(layout,Killed(layout)).apply({'ini':{'max_rec':value}},settings_re
                 with tarfile.open(broken, 'w:gz') as tar:
                     for name in ['manifest.json', *manifest]: tar.add(package.path / name, arcname='release/' + name, recursive=False)
             script = """import sys,os,signal
-sys.path.insert(0,'/usr/local/lib/paopaogw')
+sys.path.insert(0,'/usr/local/lib/lovestgw')
 from manage_common import Layout,atomic_write
 from manage_deploy import Deployer
 from manage_runtime import System
 def interrupted(package):
- atomic_write(Layout(),'usr/local/lib/paopaogw/manage_deploy.py',(package.path/'lib/manage_deploy.py').read_bytes())
+ atomic_write(Layout(),'usr/local/lib/lovestgw/manage_deploy.py',(package.path/'lib/manage_deploy.py').read_bytes())
  os.kill(os.getpid(),signal.SIGKILL)
 Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.argv[1],sys.argv[2])
 """
@@ -164,7 +164,7 @@ Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.a
             child = subprocess.run(['python3', '-c', script, str(broken), sha], capture_output=True)
             assert child.returncode == -signal.SIGKILL
             assert b'INJECTED_MIXED_UPGRADE_MODULE' in module.read_bytes()
-            cli = subprocess.run(['ppgw-admin', 'recover', '--yes'], capture_output=True)
+            cli = subprocess.run(['lovestgw-admin', 'recover', '--yes'], capture_output=True)
             assert cli.returncode != 0, 'fixture must demonstrate installed entry cannot import'
             # A separately verified clean release carries an independent recovery implementation.
             clean = Path(temporary) / 'clean'
@@ -188,7 +188,7 @@ Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.a
     def backup_restore():
         identifier = create_backup(layout, system)['backup']; count = load_settings(layout)['ini']['max_rec']
         apply({'ini': {'max_rec': count+2}})
-        local = Path('/etc/paopaogw/files/ppsub.json'); local.write_text('{"fixture_new":true}')
+        local = Path('/etc/lovestgw/files/ppsub.json'); local.write_text('{"fixture_new":true}')
         restore_backup(layout, system, identifier)
         assert load_settings(layout)['ini']['max_rec'] == count
         assert not local.exists(), 'complete restore must remove newer local subscription source'
@@ -196,7 +196,7 @@ Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.a
     record('real_backup_and_restore', backup_restore)
     args.report.write_text(json.dumps({'complete': True, 'passed': results, 'archive_sha256': archive_sha,
         'core_build_commit': system.runtime()['build_commit'], 'host_network_modified': False,
-        'fixture': 'paopaogw-management-validation'}, indent=2) + '\n')
+        'fixture': 'lovestgw-management-validation'}, indent=2) + '\n')
     print('COMPLETE ' + str(len(results)) + ' acceptance scenarios', flush=True)
 
 

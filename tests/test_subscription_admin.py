@@ -14,7 +14,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_saved_group_icons_only_returns_named_choices(self):
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(Path(temp))
-            path = layout.path('etc/paopaogw/files/ppsub.json')
+            path = layout.path('etc/lovestgw/files/ppsub.json')
             path.parent.mkdir(parents=True)
             self.assertEqual(admin.saved_group_icons(layout), {})
             path.write_text(json.dumps({'subs': [{'url':'https://example.org/private'}],
@@ -66,7 +66,7 @@ class SubscriptionTests(unittest.TestCase):
         from manage_model import settings_revision
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(temp)
-            files = layout.path('etc/paopaogw/files'); files.mkdir(parents=True)
+            files = layout.path('etc/lovestgw/files'); files.mkdir(parents=True)
             config = files / 'ppgw.ini'; config.write_text('#paopao-gateway\nmode=suburl\nsubtime=manual\n')
             manager = admin.Admin(Layout(temp))
             body = {'kind': 'refresh_nodes', 'base_revision': admin.revision(config.read_bytes()),
@@ -100,7 +100,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_complete_clash_sources_show_status_and_lock_the_editor(self):
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(temp)
-            files = layout.path('etc/paopaogw/files')
+            files = layout.path('etc/lovestgw/files')
             files.mkdir(parents=True)
             config = files / 'ppgw.ini'
             manager = admin.Admin(layout)
@@ -134,7 +134,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_status_requires_a_ready_core_and_saved_native_source_without_subprocess(self):
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(temp)
-            files = layout.path('etc/paopaogw/files')
+            files = layout.path('etc/lovestgw/files')
             files.mkdir(parents=True)
             config = files / 'ppgw.ini'
             native_url = 'ppsub@https://example.com/config'
@@ -164,7 +164,7 @@ class SubscriptionTests(unittest.TestCase):
     def test_node_status_reuses_saved_config_in_status_and_config_responses(self):
         with tempfile.TemporaryDirectory() as temp:
             layout = Layout(temp)
-            files = layout.path('etc/paopaogw/files')
+            files = layout.path('etc/lovestgw/files')
             files.mkdir(parents=True)
             config = files / 'ppgw.ini'
             url = 'ppsub@http://127.0.0.1/ppsub.json'
@@ -282,7 +282,7 @@ class SubscriptionTests(unittest.TestCase):
         for upload in (None, ('custom.yaml', b'proxies: []'), ('ppsub.json', b'{"new":true}')):
             with self.subTest(upload=upload), tempfile.TemporaryDirectory() as temp:
                 layout = Layout(temp)
-                files = layout.path('etc/paopaogw/files')
+                files = layout.path('etc/lovestgw/files')
                 files.mkdir(parents=True)
                 config = files / 'ppgw.ini'
                 original = b'#paopao-gateway\nmode=free\n'
@@ -295,7 +295,7 @@ class SubscriptionTests(unittest.TestCase):
                     if path == config: raise OSError('INI write failed')
                     write(path, raw)
                 with patch.object(admin, 'CONFIG', config), patch.object(admin, 'FILES', files), \
-                        patch.object(admin, 'STATE', layout.path('var/lib/paopaogw/admin')), \
+                        patch.object(admin, 'STATE', layout.path('var/lib/lovestgw/admin')), \
                         patch.object(admin, 'atomic_write', side_effect=fail), patch('subscription_admin.subprocess.run') as run:
                     manager.worker(original, b'candidate', upload)
                 self.assertEqual(config.read_bytes(), original)

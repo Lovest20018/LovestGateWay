@@ -24,7 +24,7 @@ sudo apt-get update && sudo apt-get install -y curl ca-certificates
 curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/install.sh | sudo sh -s -- --interface ens18 --install-deps --yes
 ```
 
-无人值守安装和 `ppgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式。管理菜单 7 也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
+无人值守安装和 `lovestgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式。管理菜单 7 也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
 
 ## 升级
 
@@ -35,6 +35,14 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 Web 更新仅支持较新的 amd64 正式发行版，检查结果 30 分钟内有效。下载失败不会替换程序；安装或启动验收失败会走原有恢复流程，若提示恢复尚未确认，请在“诊断与维护”核对事务状态。
 
 网关程序升级与 Mihomo 核心更新相互独立。Mihomo 在“系统设置 → 维护与更新”管理；v1/v2/v3 表示 CPU 指令集型号，通常选择“自动”。已运行的网关会为官方下载提供出站路径，无需开启对外显式代理。
+
+### 旧服务名的一次性迁移
+
+旧版的更新器只认识旧包内文件名。第一次迁移请运行新版在线安装命令，或在解压后的新版安装包中运行 `sudo sh install.sh --yes`。不要传首次安装参数。检测到 `/etc/paopaogw` 下的 `files/ppgw.ini` 或 `instance-id` 时，安装程序会按升级处理。若同时存在新旧配置目录，安装程序会停止，请核对并备份两套配置后再处理冲突。
+
+默认逐项保留网关、订阅、设置服务及维护定时器的运行和开机启动状态。安装程序停用旧服务，复制配置、密码、运行数据和两代 Mihomo 核心，启动并检查新服务后清理旧程序与旧命令。迁移期间需预留一份数据副本及安装备份的空间。旧浏览器会话失效，请用原密码重新登录。
+
+原有备份移至 `/var/backups/lovestgw/legacy/`。旧索引包含旧程序和路径，仅供人工查阅。迁移成功后建议用 `sudo lovestgw-admin backup create` 创建新的完整备份。验收失败会恢复旧文件和服务。若中途断电或恢复未确认，请保留现场，在新版安装包目录运行 `sudo sh install.sh --recover --yes`，再检查服务状态。
 
 ## 离线安装或指定版本
 
@@ -51,12 +59,12 @@ sudo sh install.sh
 
 ## 安装后
 
-打开 Web，在“维护与更新”安装 Mihomo，再到“订阅与策略”添加配置。新安装默认直连，UDP、IPv6、统计和自动更新 均按需启用。管理密码保存在 `/etc/paopaogw/files/ppgw.ini` 的 `clash_web_password`，仅管理员可读；升级沿用原密码。
+打开 Web，在“维护与更新”安装 Mihomo，再到“订阅与策略”添加配置。新安装默认直连，UDP、IPv6、统计和自动更新 均按需启用。管理密码保存在 `/etc/lovestgw/files/ppgw.ini` 的 `clash_web_password`，仅管理员可读；升级沿用原密码。
 
 ```sh
-sudo ppgw-admin                 # 中文管理菜单
-sudo ppgw-admin status          # 服务与事务状态
-sudo journalctl -u paopaogw -n 80 --no-pager
+sudo lovestgw-admin                 # 中文管理菜单
+sudo lovestgw-admin status          # 服务与事务状态
+sudo journalctl -u lovestgw -n 80 --no-pager
 ```
 
 独立模式的直连、SOCKS5 和 OpenVPN 出站不启用 FakeIP DNS。使用订阅或本地 YAML 后由 Mihomo 监听 DNS。先配置国内直连和服务分流规则，再把测试终端的默认网关与 DNS 都指向网关，或使用 1080 显式代理。
@@ -66,7 +74,7 @@ sudo journalctl -u paopaogw -n 80 --no-pager
 ## 常见问题与恢复
 
 - **GitHub 访问失败**：已安装时先确认网关可正常出站；若连在线脚本本身也下载失败，可在上面的 curl 命令中增加 `--proxy socks5h://127.0.0.1:1079`。新机器需有可用的 GitHub 网络连接，或使用离线安装包。下载失败不会替换程序。
-- **安装被中断**：先运行 `sudo ppgw-admin status`；提示需要恢复时运行 `sudo ppgw-admin recover --yes`。
+- **安装被中断**：先运行 `sudo lovestgw-admin status`；提示需要恢复时运行 `sudo lovestgw-admin recover --yes`。
 - **只安装不启动**：在向导中选择，或传入 `--startup disabled`；其他启动方式见[命令行管理](debian-management.md)。
 - **卸载**：在解压后的安装包目录运行 `sudo sh uninstall.sh`，配置和数据保留。
 

@@ -16,7 +16,7 @@ class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
-        ini = self.layout.path('etc/paopaogw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
+        ini = self.layout.path('etc/lovestgw/files/ppgw.ini'); ini.parent.mkdir(parents=True)
         ini.write_text('#paopao-gateway\nmode=suburl\nsuburl=https://example.com/config\nclash_web_password=private-password-long\n')
         self.document = {
             'proxies': [{'name': 'N', 'type': 'socks5', 'server': '127.0.0.1', 'port': 9, 'password': 'node-secret'}],
@@ -30,12 +30,12 @@ class PolicyTests(unittest.TestCase):
         owner = self
         class System:
             def __init__(self): self.actions = []; self.fail = False; self.validations = []
-            def status(self): return {'paopaogw': {'active': True, 'enabled': True}}
+            def status(self): return {'lovestgw': {'active': True, 'enabled': True}}
             def preflight(self, settings): pass
             def validate_policy(self, document): self.validations.append(deepcopy(document))
             def apply(self, action, settings, changes, before):
                 self.actions.append(action)
-                path = owner.layout.path('etc/paopaogw/files/clash-policy.json')
+                path = owner.layout.path('etc/lovestgw/files/clash-policy.json')
                 policy = json.loads(path.read_bytes()) if path.exists() else None
                 owner.loaded = merge_policy(owner.document, policy, source_identity(load_settings(owner.layout)['ini'])) if policy else deepcopy(owner.document)
                 if self.fail: raise ManagementError('HEALTH_FAILED')
@@ -58,7 +58,7 @@ class PolicyTests(unittest.TestCase):
         request['policy']['groups'][0]['name'] = 'Renamed'
         preview = self.manager.preview(request)
         self.assertEqual(preview['action'], 'restart')
-        self.assertFalse(self.layout.path('etc/paopaogw/files/clash-policy.json').exists())
+        self.assertFalse(self.layout.path('etc/lovestgw/files/clash-policy.json').exists())
         self.assertEqual(self.system.actions, [])
 
     def test_native_group_and_provider_renames_preserve_full_source(self):
@@ -83,16 +83,16 @@ class PolicyTests(unittest.TestCase):
         self.loaded['rules'].append('DOMAIN,another.example,DIRECT')
         with self.assertRaisesRegex(ManagementError, 'STALE_POLICY_SNAPSHOT'): self.manager.preview(request)
         request = self.request()
-        ini = self.layout.path('etc/paopaogw/files/ppgw.ini'); ini.write_text(ini.read_text() + 'dns_port=5353\n')
+        ini = self.layout.path('etc/lovestgw/files/ppgw.ini'); ini.write_text(ini.read_text() + 'dns_port=5353\n')
         with self.assertRaisesRegex(ManagementError, 'CONFIG_REVISION_CONFLICT'): self.manager.apply(request)
 
     def test_failed_runtime_restores_policy_and_durable_journal(self):
         request = self.request(); request['policy']['rules'].insert(0, 'DOMAIN,test.example,DIRECT')
         self.system.fail = True
         with self.assertRaisesRegex(ManagementError, 'APPLY_FAILED_ROLLED_BACK'): self.manager.apply(request)
-        self.assertFalse(self.layout.path('etc/paopaogw/files/clash-policy.json').exists())
+        self.assertFalse(self.layout.path('etc/lovestgw/files/clash-policy.json').exists())
         self.assertEqual(self.loaded, self.document)
-        journal = json.loads(self.layout.path('var/lib/paopaogw/admin/transaction.json').read_bytes())
+        journal = json.loads(self.layout.path('var/lib/lovestgw/admin/transaction.json').read_bytes())
         self.assertEqual(journal['phase'], 'rolled_back')
 
     def test_reset_is_revision_checked_and_transactional(self):
@@ -101,7 +101,7 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ManagementError, 'CONFIG_REVISION_CONFLICT'):
             self.manager.reset({'base_revision': request['base_revision']})
         self.manager.reset({'base_revision': settings_revision(self.layout)})
-        self.assertFalse(self.layout.path('etc/paopaogw/files/clash-policy.json').exists())
+        self.assertFalse(self.layout.path('etc/lovestgw/files/clash-policy.json').exists())
         self.assertEqual(self.loaded, self.document)
 
     def test_duplicate_ids_and_arbitrary_fields_are_rejected(self):

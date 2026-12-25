@@ -103,7 +103,7 @@ def write_json(layout, relative, value):
 
 
 def require_idle(layout):
-    raw = read_bytes(layout, 'var/lib/paopaogw/admin/transaction.json')
+    raw = read_bytes(layout, 'var/lib/lovestgw/admin/transaction.json')
     if raw:
         try: phase = json.loads(raw)['phase']
         except (ValueError, KeyError): raise ManagementError('INVALID_TRANSACTION_JOURNAL') from None
@@ -115,7 +115,7 @@ _local = threading.local()
 
 def operation_lock_descriptor(layout):
     """Share the held POSIX flock with a writer subprocess for its entire lifetime."""
-    stream = getattr(_local, 'locks', {}).get(str(layout.root))
+    stream = getattr(_local, 'locks', {}).get(str(layout.path('var/lib/lovestgw/admin/management.lock')))
     if stream is None: raise ManagementError('MANAGEMENT_LOCK_REQUIRED')
     return stream.fileno()
 
@@ -124,12 +124,12 @@ def operation_lock_descriptor(layout):
 def operation_lock(layout=None, reentrant=True):
     layout = layout or Layout()
     layout.require_root()
-    key = str(layout.root)
+    path = layout.path('var/lib/lovestgw/admin/management.lock')
+    key = str(path)
     held = getattr(_local, 'locks', {})
     if reentrant and key in held:
         yield
         return
-    path = layout.path('var/lib/paopaogw/admin/management.lock')
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     layout.check(path)
     with path.open('a+b') as stream:
@@ -197,6 +197,10 @@ MESSAGES = {'ROOT_REQUIRED': '请使用 sudo 或 root 权限运行。',
  'UNSAFE_OPENVPN_CONFIG': 'OpenVPN 文件包含不支持的配置，请使用受限内联证书格式。',
  'ASSET_REQUIRED': '未找到配置资源，请先导入文件。',
  'INVALID_STARTUP': '启动方式无效，请选择 auto、manual、disabled 或 preserve。',
+ 'MIGRATION_CONFLICT': '同时存在 /etc/paopaogw 与 /etc/lovestgw，请核对并移走冲突目录后重试，未覆盖任何配置。',
+ 'MIGRATION_TARGET_BUSY': '旧部署迁移目标已有程序、数据或暂存文件，请先核对并移走冲突文件。',
+ 'MIGRATION_PENDING': '上次迁移未完成，请在新版安装包目录执行 sudo sh install.sh --recover --yes。',
+ 'MIGRATION_ROLLBACK_FAILED': '尚未确认旧部署恢复，请保留暂存文件并在新版安装包目录执行 sudo sh install.sh --recover --yes。',
  'FRESH_STARTUP_REQUIRED': '全新安装不能沿用服务状态，请选择 auto、manual 或 disabled。',
  'FRESH_OPTIONS_ON_UPGRADE': '升级保留已有网卡和监听配置，请在 Web 设置中修改这些参数。',
  'DEBIAN_REQUIRED': '安装仅支持 Debian 12 或更新版本。',
@@ -211,7 +215,7 @@ MESSAGES = {'ROOT_REQUIRED': '请使用 sudo 或 root 权限运行。',
  'INSTALLED_FILE_MISMATCH': '安装后文件摘要不一致，正在恢复原版本。',
  'DEPLOY_FAILED_ROLLED_BACK': '安装或启动验收失败，已恢复安装前状态。',
  'READINESS_TIMEOUT': '网关启动验收超时，请检查网卡、监听端口及服务日志。',
- 'RECOVERY_REQUIRED': '上次操作尚未完成，请先运行 sudo ppgw-admin recover --yes 恢复。',
+ 'RECOVERY_REQUIRED': '上次操作尚未完成，请先运行 sudo lovestgw-admin recover --yes 恢复。',
  'EXTERNAL_CONFIG_CONFLICT': '检测到外部配置修改，已保留这些修改，请检查 status 后处理恢复冲突。',
  'MANAGEMENT_BUSY': '另一项管理操作正在进行，请稍后重试。',
  'MANAGEMENT_LOCK_REQUIRED': '此操作需要管理锁，请从安装或管理入口执行。',

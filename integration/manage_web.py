@@ -20,7 +20,7 @@ from manage_policy import PolicyManager
 from manage_preview import effects, complete_preview, source_details, native_summary
 from manage_diagnostics import Diagnostics, public_code
 
-JOBS = 'var/lib/paopaogw/admin/web-jobs/'
+JOBS = 'var/lib/lovestgw/admin/web-jobs/'
 IDENTIFIER = re.compile(r'^[0-9a-f]{32}$')
 
 
@@ -51,7 +51,7 @@ def source_options(body):
 class SettingsAdmin:
     def __init__(self, layout=None, system=None, policy_reader=None, start_job=None):
         self.layout = layout or Layout()
-        self.system = system or System(self.layout, preserve_units={'paopaogw-settings'})
+        self.system = system or System(self.layout, preserve_units={'lovestgw-settings'})
         self.manager = ConfigManager(self.layout, self.system)
         self.policy = PolicyManager(self.layout, self.system, policy_reader)
         self.diagnostics = Diagnostics(self.layout, self.system)
@@ -87,7 +87,7 @@ class SettingsAdmin:
             except (ValueError, OSError): continue
 
     def authenticated(self, authorization):
-        try: expected = 'Bearer ' + self.layout.path('var/lib/paopaogw/core-token').read_text(encoding='ascii').strip()
+        try: expected = 'Bearer ' + self.layout.path('var/lib/lovestgw/core-token').read_text(encoding='ascii').strip()
         except (OSError, ValueError): return False
         return isinstance(authorization, str) and hmac.compare_digest(authorization.encode(), expected.encode())
 
@@ -96,15 +96,15 @@ class SettingsAdmin:
         value['schema'] = {ns: {key: {'type': spec[0], 'secret': key in SECRET_KEYS, 'constraints': spec[2:]}
                                for key, spec in fields.items()} for ns, fields in SCHEMA.items()}
         value['assets'] = []
-        directory = self.layout.path('etc/paopaogw/files')
+        directory = self.layout.path('etc/lovestgw/files')
         if directory.exists():
             for path in sorted(directory.iterdir()):
                 if path.suffix.lower() in {'.yaml', '.yml', '.ovpn', '.pem', '.crt', '.json'} and path.is_file() and not path.is_symlink():
                     value['assets'].append(path.name)
-        value['source'] = {'native_ppsub': self.layout.path('etc/paopaogw/files/ppsub.json').exists(),
-                           'local_policy': self.layout.path('etc/paopaogw/files/clash-policy.json').exists()}
+        value['source'] = {'native_ppsub': self.layout.path('etc/lovestgw/files/ppsub.json').exists(),
+                           'local_policy': self.layout.path('etc/lovestgw/files/clash-policy.json').exists()}
         value['source_details'] = source_details(self.layout)
-        value['mihomo_installed'] = self.layout.path('usr/local/lib/paopaogw/bin/clash').is_file()
+        value['mihomo_installed'] = self.layout.path('usr/local/lib/lovestgw/bin/clash').is_file()
         journal = self.manager.journal()
         value['recovery_required'] = bool(journal and journal.get('phase') not in {'complete', 'rolled_back'})
         value['latest_job'] = self.latest_job()
@@ -139,7 +139,7 @@ class SettingsAdmin:
             rows = history(self.layout)
             value['management'] = {'state': 'unknown', 'policy_state': 'saved_unconfirmed', 'recent': rows,
                                    'latest': rows[0] if rows else None, 'error': 'STATE_SAMPLE_UNAVAILABLE'}
-        value['source'] = {'local_policy': self.layout.path('etc/paopaogw/files/clash-policy.json').exists()}
+        value['source'] = {'local_policy': self.layout.path('etc/lovestgw/files/clash-policy.json').exists()}
         from manage_model import access_mode
         try:
             value['access_mode'] = access_mode(self.layout)
@@ -158,11 +158,11 @@ class SettingsAdmin:
         values = load_settings(self.layout)['ini']
         values.update(changes.get('ini', {}))
         overrides = {}
-        if updates.get('etc/paopaogw/files/clash-policy.json', False) is None: overrides['policy'] = None
-        if updates.get('etc/paopaogw/files/ppsub.json', False) is None: overrides['native'] = False
+        if updates.get('etc/lovestgw/files/clash-policy.json', False) is None: overrides['policy'] = None
+        if updates.get('etc/lovestgw/files/ppsub.json', False) is None: overrides['native'] = False
         summary = None
         if 'ppsub_update' in options:
-            previous = self.layout.path('etc/paopaogw/files/ppsub.json')
+            previous = self.layout.path('etc/lovestgw/files/ppsub.json')
             old = json.loads(previous.read_bytes()) if previous.is_file() else None
             summary = native_summary(old, json.loads(options['ppsub_update']))
             overrides['native'] = True
@@ -190,7 +190,7 @@ class SettingsAdmin:
 
     def request_key(self):
         """Restoring historical credentials must not break durable job retries."""
-        relative = 'var/lib/paopaogw/admin/job-request-key'
+        relative = 'var/lib/lovestgw/admin/job-request-key'
         key = read_bytes(self.layout, relative)
         # Established keys are immutable. Idempotent retries must keep working
         # while their original transaction holds the management lock.
@@ -198,7 +198,7 @@ class SettingsAdmin:
         with operation_lock(self.layout):
             key = read_bytes(self.layout, relative)
             if not key:
-                if not read_bytes(self.layout, 'etc/paopaogw/revision-key'): raise ManagementError('REVISION_KEY_REQUIRED')
+                if not read_bytes(self.layout, 'etc/lovestgw/revision-key'): raise ManagementError('REVISION_KEY_REQUIRED')
                 key = secrets.token_bytes(32)
                 # Incomplete first publication falls through the lock above;
                 # exclusive creation refuses to replace externally created keys.
@@ -226,7 +226,7 @@ class SettingsAdmin:
             previous = read_bytes(self.layout, relative)
             if previous:
                 value = json.loads(previous)
-                key = self.request_key() if value.get('request_key_version') == 1 else read_bytes(self.layout, 'etc/paopaogw/revision-key')
+                key = self.request_key() if value.get('request_key_version') == 1 else read_bytes(self.layout, 'etc/lovestgw/revision-key')
                 if not key: raise ManagementError('REVISION_KEY_REQUIRED')
                 digest = hmac.new(key, encoded, 'sha256').hexdigest()
                 if value.get('request_digest') != digest: raise ManagementError('JOB_ID_REUSED')
@@ -240,7 +240,7 @@ class SettingsAdmin:
             value = {'id': identifier, 'kind': body['kind'], 'status': 'queued',
                      'stage': 'queued', 'created_at': time.time(), 'request_digest': digest, 'request_key_version': 1}
             from manage_operations import execution
-            value['execution'] = execution('paopaogw-settings.service')
+            value['execution'] = execution('lovestgw-settings.service')
             write_json(self.layout, relative, value)
             from manage_operations import record
             record(self.layout, 'settings', value)

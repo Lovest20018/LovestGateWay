@@ -214,7 +214,7 @@ async function main() {
     assert.equal(await page.locator('.management-check-details').evaluate(node=>node.open),true,'stale verification details stay visible');
     await page.screenshot({path:path.join(root,'dist/historical-alert-20261105/current-state.png')});
     model.recovery_required=true;await page.locator('#reload').click();
-    await page.getByText('上一次事务需要恢复。请在宿主运行 sudo ppgw-admin recover --yes，再刷新页面。',{exact:true}).waitFor();
+    await page.getByText('上一次事务需要恢复。请在宿主运行 sudo lovestgw-admin recover --yes，再刷新页面。',{exact:true}).waitFor();
     model.recovery_required=false;const rechecked=page.waitForResponse(response=>new URL(response.url()).pathname==='/sniffbox/settings/config');await page.locator('#reload').click();await rechecked;
     assert.equal(await page.locator('#notice').isVisible(),false,'an actual recovery warning clears only after a new read confirms no recovery is required');
     assert.equal(await page.locator('.management-history-link').getAttribute('href'), '#/diagnostics?tab=recent');

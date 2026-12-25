@@ -77,8 +77,8 @@ class SelectionTests(unittest.TestCase):
         source = source[source.index('load_clash() {'):source.index('\nload_ovpn() {')]
         source = source.replace('/tmp/', './').replace('/etc/hosts', './hosts')
         source = source.replace('/etc/config/clash/', './')
-        source = source.replace('/usr/bin/python3 /usr/local/lib/paopaogw/clash_selection.py ./cache.db', 'saved_choice')
-        source = source.replace('/usr/bin/python3 /usr/local/lib/paopaogw/clash_selection.py --wait-restored ./clash.sock', 'wait_choice')
+        source = source.replace('/usr/bin/python3 /usr/local/lib/lovestgw/clash_selection.py ./cache.db', 'saved_choice')
+        source = source.replace('/usr/bin/python3 /usr/local/lib/lovestgw/clash_selection.py --wait-restored ./clash.sock', 'wait_choice')
         script = r'''
 set -e
 log() { :; }; ulimit() { echo 1048576; }; load_ini() { :; }; sync_ntp() { :; }

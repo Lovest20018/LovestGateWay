@@ -5,12 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -B /usr/local/lib/paopaogw/maintenance.py scheduled
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lovestgw/maintenance.py scheduled
 Environment=TZ=Asia/Shanghai
-EnvironmentFile=-/etc/paopaogw/service.env
+EnvironmentFile=-/etc/lovestgw/service.env
 UMask=0077
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/paopaogw /usr/local/lib/paopaogw/bin
+ReadWritePaths=/var/lib/lovestgw /usr/local/lib/lovestgw/bin
 TimeoutStartSec=240

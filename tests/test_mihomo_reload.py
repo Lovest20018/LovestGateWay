@@ -162,7 +162,7 @@ class ReloadTests(unittest.TestCase):
         for after, renames, include_map in scenarios:
             with self.subTest(renames=renames, include_map=include_map), tempfile.TemporaryDirectory() as directory:
                 layout = Layout(directory)
-                ini = layout.path('etc/paopaogw/files/ppgw.ini')
+                ini = layout.path('etc/lovestgw/files/ppgw.ini')
                 ini.parent.mkdir(parents=True)
                 ini.write_text('#paopao-gateway\nmode=yaml\nclash_web_password=long-fixture-password\n')
                 policy = ini.parent/'clash-policy.json'
@@ -179,14 +179,14 @@ class ReloadTests(unittest.TestCase):
                       patch.object(layout, 'require_root'),
                       patch.object(system, 'command', side_effect=AssertionError('unexpected system call')),
                       patch.object(system, 'preflight'), patch.object(system, 'prepare') as prepare,
-                      patch.object(system, 'status', return_value={'paopaogw': {'active': True, 'enabled': False}}),
+                      patch.object(system, 'status', return_value={'lovestgw': {'active': True, 'enabled': False}}),
                       patch.object(system, 'wait', return_value={**original, 'status': 'running'}),
                       patch('mihomo_reload.apply_policy', return_value={'method': 'mihomo_reload'}) as apply):
                     preview = manager.apply({}, settings_revision(layout), dry_run=True, **args)
                     self.assertEqual(preview['action'], 'mihomo_reload')
                     self.assertFalse(hasattr(system, '_mihomo_update'))
                     self.assertFalse(policy.exists()); self.assertIsNone(manager.journal())
-                    self.assertFalse(layout.path('var/lib/paopaogw/admin/management.lock').exists())
+                    self.assertFalse(layout.path('var/lib/lovestgw/admin/management.lock').exists())
                     prepare.assert_not_called(); apply.assert_not_called()
                     for invalid in ({'renames': None}, {'renames': []}, {'renames': {False: 'New'}},
                                     {'renames': {'MAIN': ''}}, {'renames': {'MAIN': 1}},
@@ -207,7 +207,7 @@ class ReloadTests(unittest.TestCase):
         from manage_config import ConfigManager
         from test_manage_config import FakeSystem
         with tempfile.TemporaryDirectory() as directory:
-            layout=Layout(directory);ini=layout.path('etc/paopaogw/files/ppgw.ini');ini.parent.mkdir(parents=True);ini.write_text('#paopao-gateway\nmode=yaml\nclash_web_password=long-fixture-password\n')
+            layout=Layout(directory);ini=layout.path('etc/lovestgw/files/ppgw.ini');ini.parent.mkdir(parents=True);ini.write_text('#paopao-gateway\nmode=yaml\nclash_web_password=long-fixture-password\n')
             policy=ini.parent/'clash-policy.json';policy.write_text('{"old":true}');original=policy.read_bytes();system=FakeSystem();manager=ConfigManager(layout,system);update={'before':deepcopy(BASE),'after':self.candidate()}
             preview=manager.apply({},settings_revision(layout),policy_update=b'{"new":true}',mihomo_update=update,dry_run=True)
             self.assertEqual(preview['action'],'mihomo_reload');self.assertEqual(policy.read_bytes(),original)

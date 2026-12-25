@@ -16,9 +16,9 @@ from manage_deploy import verify_package
 from manage_operations import ACTIVE, alive, execution, interrupted, lifecycle_lock, record, service_state
 from manage_release import RELEASES, download, identity, unpack
 
-BASE = 'var/lib/paopaogw/admin/gateway-update/'
-BUILD = 'usr/local/lib/paopaogw/build.json'
-JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
+BASE = 'var/lib/lovestgw/admin/gateway-update/'
+BUILD = 'usr/local/lib/lovestgw/build.json'
+JOURNAL = 'var/lib/lovestgw/admin/transaction.json'
 ID = re.compile(r'[0-9a-f]{32}')
 SHA256 = re.compile(r'[0-9a-f]{64}')
 TTL = 1800
@@ -68,7 +68,7 @@ class GatewayUpdate:
         return value
 
     @staticmethod
-    def unit(identifier): return 'paopaogw-gateway-update@' + identifier + '.service'
+    def unit(identifier): return 'lovestgw-gateway-update@' + identifier + '.service'
 
     def start_unit(self, identifier):
         if not self.layout.live: raise ManagementError('GATEWAY_UPDATE_REQUIRES_LIVE_SYSTEM')
@@ -279,7 +279,7 @@ from manage_common import Layout,operation_lock,read_bytes,ManagementError
 from manage_deploy import Deployer
 layout=Layout(sys.argv[5])
 with operation_lock(layout):
-    if json.loads(read_bytes(layout,'usr/local/lib/paopaogw/build.json',b'{}')).get('build_commit') != sys.argv[4]:
+    if json.loads(read_bytes(layout,'usr/local/lib/lovestgw/build.json',b'{}')).get('build_commit') != sys.argv[4]:
         raise ManagementError('GATEWAY_UPDATE_CHECK_REQUIRED')
     Deployer(layout).deploy(sys.argv[2],sys.argv[3],startup='preserve')
 '''

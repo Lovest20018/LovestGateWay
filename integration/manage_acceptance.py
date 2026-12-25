@@ -7,7 +7,7 @@ import time
 from manage_common import ManagementError, digest, read_bytes, require_idle, write_json
 from manage_model import load_settings, settings_revision
 
-CHECK = 'var/lib/paopaogw/admin/settings-check.json'
+CHECK = 'var/lib/lovestgw/admin/settings-check.json'
 
 
 def runtime_identity(runtime):

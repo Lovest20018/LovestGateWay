@@ -15,7 +15,7 @@ def main():
     parser.add_argument('--report',required=True,type=Path);args=parser.parse_args()
     if os.geteuid()!=0 or not Path('/run/management-validation-only').is_file():
         parser.error('requires a marked disposable root fixture')
-    sys.path.insert(0,'/usr/local/lib/paopaogw')
+    sys.path.insert(0,'/usr/local/lib/lovestgw')
     from manage_common import Layout,atomic_write
     from manage_model import render_updates,load_settings
     from manage_runtime import System
@@ -33,15 +33,15 @@ def main():
                 self.request.sendall(data)
     server=socketserver.ThreadingTCPServer(('127.0.0.1',0),Echo);server.daemon_threads=True
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    layout=Layout();system=System(layout,timeout=60,preserve_units={'paopaogw-subscription'})
-    config=Path('/etc/paopaogw');original={p:p.read_bytes() for p in config.rglob('*') if p.is_file()}
+    layout=Layout();system=System(layout,timeout=60,preserve_units={'lovestgw-subscription'})
+    config=Path('/etc/lovestgw');original={p:p.read_bytes() for p in config.rglob('*') if p.is_file()}
     report={'synthetic_only':True,'production_configuration_used':False,'checks':[]};keep=None
     def passed(name):
         report['checks'].append(name);args.report.write_text(json.dumps(report,indent=2)+'\n');print('PASS '+name,flush=True)
     def runtime():
         value=system.runtime();return value.get('data',value)
     def controller():
-        pid=system.command('systemctl','show','paopaogw','-p','MainPID','--value').stdout.strip()
+        pid=system.command('systemctl','show','lovestgw','-p','MainPID','--value').stdout.strip()
         return mihomo_reload.UnixController('/proc/'+pid+'/root/tmp/clash.sock')
     def receive(sock,count):
         result=b''
@@ -55,17 +55,17 @@ def main():
         reply=receive(sock,4);assert reply[1]==0;receive(sock,6);return sock
     def echo(sock,value):sock.sendall(value);assert receive(sock,len(value))==value
     try:
-        atomic_write(layout,'etc/paopaogw/files/reload-fixture.yaml',b'''proxies: []
+        atomic_write(layout,'etc/lovestgw/files/reload-fixture.yaml',b'''proxies: []
 proxy-groups:
   - {name: MAIN, type: select, proxies: [DIRECT, CHILD]}
   - {name: CHILD, type: select, proxies: [REJECT, DIRECT]}
   - {name: AUTO, type: url-test, proxies: [DIRECT, CHILD], url: "http://127.0.0.1:1/health", interval: 3600, lazy: true}
 rules: ["MATCH,MAIN"]
 ''')
-        layout.path('etc/paopaogw/files/clash-policy.json').unlink(missing_ok=True)
+        layout.path('etc/lovestgw/files/clash-policy.json').unlink(missing_ok=True)
         updates,_=render_updates(layout,{'ini':{'mode':'yaml','yamlfile':'reload-fixture.yaml','fast_node':'no','dns_burn':False}})
         for name,raw in updates.items():atomic_write(layout,name,raw)
-        system.command('systemctl','restart','paopaogw');system.wait(load_settings(layout))
+        system.command('systemctl','restart','lovestgw');system.wait(load_settings(layout))
         old=runtime();client=controller();_,peer=client.request('GET','/version')
         client.request('PUT','/proxies/MAIN',{'name':'DIRECT'});client.request('PATCH','/configs',{'mode':'global'})
         client.request('PUT','/proxies/GLOBAL',{'name':'DIRECT'})
@@ -88,7 +88,7 @@ rules: ["MATCH,MAIN"]
         assert manager.apply(body)['action']=='mihomo_reload'
         assert runtime()['boot_id']==old['boot_id'] and client.request('GET','/version')[1]==peer
         echo(keep,b'after-native');system.verify_current(load_settings(layout))
-        status=json.loads(layout.path('var/lib/paopaogw/admin/policy-status.json').read_bytes())
+        status=json.loads(layout.path('var/lib/lovestgw/admin/policy-status.json').read_bytes())
         assert status['apply_method']=='mihomo_reload' and 'rules' in status['local_sections']
         assert client.request('GET','/configs')[0]['mode']=='global'
         passed('policy_api_preview_and_apply_verify_native_persistence_without_restarting_core_or_mihomo')
@@ -108,7 +108,7 @@ rules: ["MATCH,MAIN"]
         assert current_peer==peer
         assert groups['MAIN-NEXT']['now']=='CHILD-NEXT' and groups['CHILD-NEXT']['now']=='DIRECT'
         assert groups['AUTO-NEXT']['fixed']=='CHILD-NEXT' and groups['GLOBAL']['now']=='MAIN-NEXT'
-        accepted=running_document();policy=layout.path('etc/paopaogw/files/clash-policy.json').read_bytes()
+        accepted=running_document();policy=layout.path('etc/lovestgw/files/clash-policy.json').read_bytes()
         passed('native_policy_api_preserves_tcp_and_restores_renamed_group_selections_and_lock')
         snapshot=manager.show();body={'snapshot_id':snapshot['snapshot_id'],'base_revision':snapshot['base_revision'],
               'policy':{key:snapshot[key] for key in ('groups','providers','rules')}}
@@ -123,7 +123,7 @@ rules: ["MATCH,MAIN"]
             try:manager.apply(body);raise AssertionError('uncertain application accepted')
             except source.ManagementError as error:assert str(error)=='APPLY_FAILED_ROLLED_BACK'
         assert injected and runtime()['boot_id']!=old['boot_id']
-        assert layout.path('etc/paopaogw/files/clash-policy.json').read_bytes()==policy
+        assert layout.path('etc/lovestgw/files/clash-policy.json').read_bytes()==policy
         assert running_document()['rules']==accepted['rules']
         assert ConfigManager(layout,system).journal()['phase']=='rolled_back'
         fresh=connection();echo(fresh,b'after-native-rollback');fresh.close();system.verify_current(load_settings(layout))
@@ -134,7 +134,7 @@ rules: ["MATCH,MAIN"]
         for path in config.rglob('*'):
             if path.is_file() and path not in original:path.unlink()
         for path,raw in original.items():atomic_write(layout,path.relative_to('/').as_posix(),raw)
-        system.command('systemctl','restart','paopaogw');system.wait(load_settings(layout))
+        system.command('systemctl','restart','lovestgw');system.wait(load_settings(layout))
         server.shutdown();server.server_close()
 
 

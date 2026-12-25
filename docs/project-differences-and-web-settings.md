@@ -16,8 +16,8 @@
 | 宿主网络 | 配套系统的网络、时钟和调优流程 | 不修改宿主 IP/默认路由，不全局清空防火墙，不接管 NTP；仅管理项目自己的 nft 表和策略路由 |
 | 运行隔离 | 配套系统内运行 | 私有挂载/临时目录，按服务 cgroup 识别进程，Web/DNS 支持指定监听地址 |
 | 日常 Web | 原面板和 PPsub 编辑器 | 11 个分栏均由本项目源码维护；服务端会话、配置预览、持久任务、实际加载核对和回退，支持手机与亮暗主题 |
-| 订阅模型 | PPsub 日常订阅与策略编辑模型 | 界面与文档统一命名为 **LovestSub**（底层保留 `/etc/paopaogw/files/ppsub.json`、`ppsub@` 与 API 兼容字段），支持 JSON 扩展字段、每提供商更新计划与按订阅隔离的多专属 DoH/DoT 策略。旧完整 Clash/Mihomo 来源仍可运行，页面提供状态与迁移入口 |
-| 脚本管理 | 原控制脚本 | 中文 ppgw-admin、类型校验、revision、备份、事务锁、升级和中断恢复；与 Web 复用后端 |
+| 订阅模型 | PPsub 日常订阅与策略编辑模型 | 界面与文档统一命名为 **LovestSub**（底层保留 `/etc/lovestgw/files/ppsub.json`、`ppsub@` 与 API 兼容字段），支持 JSON 扩展字段、每提供商更新计划与按订阅隔离的多专属 DoH/DoT 策略。旧完整 Clash/Mihomo 来源仍可运行，页面提供状态与迁移入口 |
+| 脚本管理 | 原控制脚本 | 中文 lovestgw-admin、类型校验、revision、备份、事务锁、升级和中断恢复；与 Web 复用后端 |
 | 安装默认值 | 配套环境的初始化流程 | 依赖/网卡/随机初始登录/启动；代理、UDP、统计、IPv6 及自动更新按需在 Web 开启，既有安装保留原值 |
 | Mihomo | 上游集成方式 | 官方稳定版独立安装、CPU 型号自动选择、摘要校验、更新和回退，维护开关控制服务/定时器 |
 | 功能取舍 | 包含 Cloudflared | Debian 运行、Web 和能力声明禁用 Cloudflared；free/socks5/ovpn/yaml/suburl 五模式保留 |

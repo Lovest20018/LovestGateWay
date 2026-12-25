@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-LEDGER = Path('/run/paopaogw/network-owned.json')
+LEDGER = Path('/run/lovestgw/network-owned.json')
 
 
 def command(*args, check=True):

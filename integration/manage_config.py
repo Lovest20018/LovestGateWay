@@ -5,7 +5,7 @@ from manage_model import load_settings, public_settings, render_updates, setting
 from manage_backup import BackupStore, current_services
 from manage_runtime import System, native_schedule_only
 
-JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
+JOURNAL = 'var/lib/lovestgw/admin/transaction.json'
 SAFE_RELOAD = {'max_rec', 'net_cleanday', 'admin_cidr', 'proxy_cidr',
                'splice_threshold', 'clash_web_password', 'openport_auth'}
 
@@ -29,8 +29,8 @@ class ConfigManager:
         if set(changes.get('ini', {})) & {'mode', 'suburl', 'yamlfile'}:
             target = load_settings(self.layout)['ini']; target.update(changes.get('ini', {}))
             names = ('clash-policy.json',) if target['mode'] == 'suburl' and target['suburl'].startswith('ppsub@') else ('ppsub.json', 'clash-policy.json')
-            conflicts = ['etc/paopaogw/files/' + name for name in names
-                         if self.layout.path('etc/paopaogw/files/' + name).exists()]
+            conflicts = ['etc/lovestgw/files/' + name for name in names
+                         if self.layout.path('etc/lovestgw/files/' + name).exists()]
             if conflicts and not reset_source: raise ManagementError('SOURCE_CONFLICT:use --reset-source to remove local LovestSub/policy')
             for path in conflicts: updates[path] = None
         action = 'none'
@@ -68,7 +68,7 @@ class ConfigManager:
             if policy_update is not None:
                 if policy_update is not False and not isinstance(policy_update, bytes):
                     raise ManagementError('INVALID_POLICY_UPDATE')
-                updates['etc/paopaogw/files/clash-policy.json'] = None if policy_update is False else policy_update
+                updates['etc/lovestgw/files/clash-policy.json'] = None if policy_update is False else policy_update
                 action = policy_action(changes)
             if ppsub_update is not None:
                 from mihomo_reload import NATIVE_SOURCE, NATIVE_RUNTIME, native_candidate
@@ -102,12 +102,12 @@ class ConfigManager:
             for namespace, fields in changes.items(): settings[namespace].update(fields)
             self.system.preflight(settings)
             before = self.system.status()
-            if action == 'mihomo_reload' and native_reload and not before.get('paopaogw', {}).get('active'):
+            if action == 'mihomo_reload' and native_reload and not before.get('lovestgw', {}).get('active'):
                 from mihomo_reload import NATIVE_RUNTIME
                 updates.pop(NATIVE_RUNTIME, None)
                 action = 'restart'
             if (ppsub_update is not None and action == 'restart' and self.layout.live
-                    and before.get('paopaogw', {}).get('active')):
+                    and before.get('lovestgw', {}).get('active')):
                 from manage_subscription import initial_nodes
                 updates.update(initial_nodes(self.layout, self.system, settings['ini'], ppsub_update))
                 if settings_revision(self.layout) != base_revision:
@@ -117,12 +117,12 @@ class ConfigManager:
             journal = {'kind': 'config', 'phase': 'prepared', 'backup': backup, 'services': before,
                        'expected': {path: [None if raw is None else digest(raw), None if original[path] is None else original[path]['sha256']] for path, raw in updates.items()}}
             if action == 'mihomo_reload' and native_reload:
-                journal['restore_services'] = {'paopaogw': before['paopaogw']}
+                journal['restore_services'] = {'lovestgw': before['lovestgw']}
                 journal['verify_native_restore'] = True
             if action == 'none' and set(changes) <= {'maintenance'}:
                 affected = set()
                 maintenance = changes.get('maintenance', {})
-                if 'auto_update' in maintenance: affected.add('paopaogw-maintenance.timer')
+                if 'auto_update' in maintenance: affected.add('lovestgw-maintenance.timer')
                 journal['restore_services'] = {unit: state for unit, state in before.items() if unit in affected}
             write_json(self.layout, JOURNAL, journal)
             try:
@@ -164,7 +164,7 @@ class ConfigManager:
             try:
                 self.system.verify_services(restore)
                 settings = load_settings(self.layout)
-                if restore.get('paopaogw', {}).get('active'):
+                if restore.get('lovestgw', {}).get('active'):
                     runtime = self.system.wait(settings)
                     if journal.get('verify_native_restore'):
                         self.system.verify_current(settings)
@@ -175,7 +175,10 @@ class ConfigManager:
                 raise ManagementError('ROLLBACK_UNCONFIRMED') from None
         journal['phase'] = 'rolled_back'; write_json(self.layout, JOURNAL, journal)
     def recover(self):
+        from manage_migration import Migration, MIGRATION
         with operation_lock(self.layout):
+            if self.layout.path(MIGRATION).exists():
+                return Migration(self.layout, self.system).recover()
             journal = self.journal()
             if not journal or journal['phase'] in {'complete', 'rolled_back'}: return {'status': 'nothing_to_recover'}
             if journal.get('kind') == 'subscription':

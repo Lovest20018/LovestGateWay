@@ -12,7 +12,7 @@ from manage_model import SCHEMA, SECRET_KEYS, load_settings, public_settings, se
 from manage_runtime import System
 from manage_config import ConfigManager, JOURNAL
 from manage_backup import BackupStore
-from manage_deploy import Deployer, choose_access_mode
+from manage_deploy import Deployer, choose_access_mode, install_source
 from manage_common import ChineseParser, error_text, choose_startup, STARTUP_LABELS
 from manage_assets import import_asset
 
@@ -48,7 +48,7 @@ def verify_service_restore(layout, system, desired):
         acceptance.update(core='staged')
         return acceptance
     settings = load_settings(layout)
-    if desired.get('paopaogw', {}).get('active'):
+    if desired.get('lovestgw', {}).get('active'):
         runtime = system.wait(settings)
         if isinstance(runtime, dict):
             from manage_operations import remember_loaded
@@ -170,7 +170,7 @@ def menu(layout, system):
                 if identifier and input('输入 yes 确认恢复并重启原活动服务: ') == 'yes': emit(restore_backup(layout, system, identifier))
             elif choice == '7':
                 archive = input('本地 tar.gz: ').strip(); sha = input('可信 SHA256: ').strip()
-                fresh = not any(layout.path('etc/paopaogw/' + name).exists() for name in ('instance-id', 'files/ppgw.ini'))
+                source, fresh = install_source(layout)
                 access = choose_access_mode() if fresh else None
                 interface = input('首次安装服务网卡: ').strip() if fresh else None
                 web = (input('Web 监听 [0.0.0.0:80]: ').strip() or '0.0.0.0:80') if fresh else None
@@ -192,7 +192,7 @@ def menu(layout, system):
 
 
 def status(layout, system):
-    value = {'installed': layout.path('usr/local/lib/paopaogw/build.json').exists(), 'services': system.status(),
+    value = {'installed': layout.path('usr/local/lib/lovestgw/build.json').exists(), 'services': system.status(),
              'configuration': ConfigManager(layout, system).show(), 'transaction': ConfigManager(layout, system).journal()}
     if layout.live:
         try: value['runtime'] = system.runtime()

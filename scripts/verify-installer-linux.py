@@ -10,8 +10,8 @@ import subprocess
 import sys
 import time
 
-PRIMARY = ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings')
-OPTIONAL = ('paopaogw-maintenance.timer',)
+PRIMARY = ('lovestgw', 'lovestgw-subscription', 'lovestgw-settings')
+OPTIONAL = ('lovestgw-maintenance.timer',)
 
 
 def run(*args, check=True, timeout=150):
@@ -33,7 +33,7 @@ def assert_states(active, enabled):
 
 
 def config_digest():
-    root = Path('/etc/paopaogw')
+    root = Path('/etc/lovestgw')
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
 
 
@@ -54,7 +54,7 @@ def main():
     save()
     try:
         if args.phase == 'fresh':
-            assert not Path('/etc/paopaogw').exists(), 'requires an empty installation root'
+            assert not Path('/etc/lovestgw').exists(), 'requires an empty installation root'
             help_text = run('sh', str(args.package / 'install.sh'), '--help').stdout
             assert '开机自启' in help_text and '用法:' in help_text
             with socket.socket() as occupied:
@@ -62,12 +62,12 @@ def main():
                 result = run('sh', str(args.package / 'install.sh'), '--interface', 'eth0', '--web-listen', '0.0.0.0:18081',
                              '--dns-listen', '0.0.0.0:1053', '--startup', 'auto', '--install-deps', '--yes', check=False)
                 assert result.returncode != 0 and 'LISTENER_UNAVAILABLE' in result.stderr and '监听地址' in result.stderr, result.stderr
-                assert not Path('/etc/paopaogw').exists()
+                assert not Path('/etc/lovestgw').exists()
             passed('dependency_installation_chinese_help_and_occupied_port_rejected_before_configuration_write')
             result = install('--interface', 'eth0', '--web-listen', '0.0.0.0:18081', '--dns-listen', '0.0.0.0:1053', '--startup', 'disabled', '--yes')
             assert '全新安装完成' in result.stdout and '网关尚未启动' in result.stdout
             assert_states(False, False)
-            sys.path.insert(0, '/usr/local/lib/paopaogw')
+            sys.path.insert(0, '/usr/local/lib/lovestgw')
             from manage_common import Layout
             from manage_model import load_settings
             settings = load_settings(Layout())
@@ -91,20 +91,20 @@ def main():
             assert config_digest() == report['configuration']
             passed('auto_starts_services_and_creates_boot_links_without_changing_configuration')
         else:
-            sys.path.insert(0, '/usr/local/lib/paopaogw')
+            sys.path.insert(0, '/usr/local/lib/lovestgw')
             from manage_common import Layout
             from manage_model import load_settings
             from manage_runtime import System
             system = System(Layout()); system.wait(load_settings(Layout()))
             assert_states(True, True)
             passed('auto_primary_services_start_and_pass_core_readiness')
-            run('systemctl', 'stop', 'paopaogw-settings')
+            run('systemctl', 'stop', 'lovestgw-settings')
             before = states()
             result = install('--yes')
             assert '保留原有运行及开机自启状态' in result.stdout
             assert states() == before and config_digest() == report['configuration']
             passed('default_upgrade_preserves_mixed_running_and_autostart_states_and_credentials')
-            run('systemctl', 'start', 'paopaogw-settings')
+            run('systemctl', 'start', 'lovestgw-settings')
             report['complete'] = True
         report.update(status='passed', services=states()); save()
     except BaseException as error:

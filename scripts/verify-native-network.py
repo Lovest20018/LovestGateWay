@@ -131,7 +131,7 @@ def main():
         parser.error('requires root and explicit --run')
     if args.fixture_only and not Path('/run/management-validation-only').is_file():
         parser.error('--fixture-only requires a marked disposable fixture')
-    sys.path.insert(0, '/usr/local/lib/paopaogw')
+    sys.path.insert(0, '/usr/local/lib/lovestgw')
     import yaml
     from manage_common import Layout, operation_lock
     from manage_model import load_settings
@@ -161,13 +161,13 @@ def main():
     with operation_lock(layout), tempfile.TemporaryDirectory(prefix='ppgw-native-') as temporary:
         system = System(layout)
         before = system.wait(settings)
-        pid = int(run('systemctl', 'show', 'paopaogw', '--property=MainPID', '--value').stdout)
+        pid = int(run('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout)
         private_tmp = Path(f'/proc/{pid}/root/tmp')
-        saved_config = {str(p): digest(p) for p in Path('/etc/paopaogw').rglob('*') if p.is_file()}
+        saved_config = {str(p): digest(p) for p in Path('/etc/lovestgw').rglob('*') if p.is_file()}
         foreign_rules = run('nft', '-j', 'list', 'table', 'inet', 'shellcrash', check=False).stdout
         host_files = {p: digest(p) for p in ('/etc/hosts', '/etc/resolv.conf')}
         main_routes = {family: run('ip', family, '-j', 'route', 'show', 'table', 'main').stdout for family in ('-4', '-6')}
-        client = CoreClient(Path('/var/lib/paopaogw/core-token'))
+        client = CoreClient(Path('/var/lib/lovestgw/core-token'))
         def mihomo(method, path, data=None):
             connection = UnixHTTP(private_tmp / 'clash.sock')
             try:

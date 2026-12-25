@@ -9,8 +9,8 @@ import time
 from contextlib import contextmanager
 from manage_common import read_bytes, write_json
 
-DIRECTORY = 'var/lib/paopaogw/admin/operations/'
-RECEIPT = 'var/lib/paopaogw/admin/loaded-settings.json'
+DIRECTORY = 'var/lib/lovestgw/admin/operations/'
+RECEIPT = 'var/lib/lovestgw/admin/loaded-settings.json'
 IDENTIFIER = re.compile(r'^[A-Za-z0-9_-]{1,80}$')
 FIELDS = {'id', 'kind', 'status', 'stage', 'created_at', 'started_at', 'finished_at',
           'error', 'backup', 'outcome', 'execution', 'phase', 'result', 'recovery'}
@@ -26,7 +26,7 @@ def lifecycle_lock(layout):
         if getattr(_held, 'root', None) == str(layout.root):
             yield
             return
-        path = layout.path('var/lib/paopaogw/admin/operations.lock')
+        path = layout.path('var/lib/lovestgw/admin/operations.lock')
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('a+b') as stream:
             if os.name != 'nt':
@@ -140,14 +140,14 @@ class Operation(dict):
         self.layout = layout
         super().__init__(value)
         self.setdefault('created_at', time.time())
-        self.setdefault('execution', execution('paopaogw-subscription.service'))
+        self.setdefault('execution', execution('lovestgw-subscription.service'))
         self.setdefault('stage', 'queued' if self.get('status') == 'applying' else 'complete')
         if persist: self.flush()
 
     def flush(self):
         # A separate current record retains the safe, user-facing message for recovery.
         self.update_contract()
-        write_json(self.layout, 'var/lib/paopaogw/admin/subscription-operation.json', dict(self))
+        write_json(self.layout, 'var/lib/lovestgw/admin/subscription-operation.json', dict(self))
         record(self.layout, 'subscription', self)
 
     def update_contract(self):
@@ -163,7 +163,7 @@ class Operation(dict):
 
 
 def restore_operation(layout):
-    raw = read_bytes(layout, 'var/lib/paopaogw/admin/subscription-operation.json')
+    raw = read_bytes(layout, 'var/lib/lovestgw/admin/subscription-operation.json')
     if not raw: return None
     value = json.loads(raw)
     was_interrupted = value.get('status') in ACTIVE
@@ -174,7 +174,7 @@ def restore_operation(layout):
     return Operation(layout, value, persist=was_interrupted)
 
 
-MIHOMO_UNITS = ('paopaogw-maintenance.service',) + tuple('paopaogw-core-action@' + action + '.service'
+MIHOMO_UNITS = ('lovestgw-maintenance.service',) + tuple('lovestgw-core-action@' + action + '.service'
                 for action in ('check', 'update', 'rollback', 'install-local'))
 
 
@@ -205,7 +205,7 @@ def mihomo_current(layout, state):
 def begin_mihomo(layout, state, action):
     from mihomo_update import atomic_json
     from manage_common import ManagementError
-    service = 'paopaogw-maintenance.service' if action == 'scheduled' else 'paopaogw-core-action@' + action + '.service'
+    service = 'lovestgw-maintenance.service' if action == 'scheduled' else 'lovestgw-core-action@' + action + '.service'
     owner = execution(service)
     with lifecycle_lock(layout):
         try: previous = json.loads((state / 'operation.json').read_bytes())
@@ -261,10 +261,10 @@ def summary(layout, revision, runtime, recovery=False):
         state = 'saved_pending'
     mihomo = actual.get('mihomo_configuration') or {}
     policy_state = 'none'
-    policy = read_bytes(layout, 'etc/paopaogw/files/clash-policy.json')
+    policy = read_bytes(layout, 'etc/lovestgw/files/clash-policy.json')
     if policy:
         policy_state = 'saved_unconfirmed'
-        key = read_bytes(layout, 'etc/paopaogw/revision-key')
+        key = read_bytes(layout, 'etc/lovestgw/revision-key')
         if key and mihomo.get('revision_scope') == 'mihomo_source_policy_effective':
             from clash_policy import protected_revision
             if protected_revision(json.loads(policy), key.strip()) == mihomo.get('policy_revision'):

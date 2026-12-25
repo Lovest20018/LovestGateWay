@@ -26,9 +26,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 
 API = 'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest'
-CODE = Path('/usr/local/lib/paopaogw')
-STATE = Path('/var/lib/paopaogw/maintenance')
-CONFIG = Path('/etc/paopaogw/maintenance.json')
+CODE = Path('/usr/local/lib/lovestgw')
+STATE = Path('/var/lib/lovestgw/maintenance')
+CONFIG = Path('/etc/lovestgw/maintenance.json')
 MAX_COMPRESSED = 64 * 1024 * 1024
 MAX_BINARY = 128 * 1024 * 1024
 CHECK_CACHE_SECONDS = 300
@@ -66,7 +66,7 @@ ERROR_MESSAGES = {
     'MIHOMO_ROLLBACK_UNAVAILABLE': '尚无可回退的 Mihomo 版本。',
     'MIHOMO_ROLLBACK_FAILED': '回退验收失败，已尝试恢复回退前的核心。',
     'MANAGEMENT_BUSY': '其他管理任务正在进行，请稍后重试。',
-    'RECOVERY_REQUIRED': '上次管理事务需要恢复，请先运行 sudo ppgw-admin recover --yes。',
+    'RECOVERY_REQUIRED': '上次管理事务需要恢复，请先运行 sudo lovestgw-admin recover --yes。',
     'CORE_PERMISSION_DENIED': '维护服务缺少文件访问权限，请检查安装和服务配置。',
     'CORE_DISK_FULL': '维护目录磁盘空间不足，请释放空间后重试。',
     'CORE_OPERATION_FAILED': '核心维护未完成，请检查维护服务状态。',
@@ -425,7 +425,7 @@ class Updater:
         return release
 
     def validate_config(self, binary):
-        result = subprocess.run(['systemctl', 'show', 'paopaogw', '--property=MainPID', '--value'],
+        result = subprocess.run(['systemctl', 'show', 'lovestgw', '--property=MainPID', '--value'],
                                 capture_output=True, text=True, check=True, timeout=5)
         pid = result.stdout.strip()
         if not pid.isdigit() or int(pid) <= 0:
@@ -439,11 +439,11 @@ class Updater:
 
     def restart_and_check(self, expected):
         from core_client import CoreClient
-        client = CoreClient(Path('/var/lib/paopaogw/core-token'))
-        active = subprocess.run(['systemctl', 'is-active', '--quiet', 'paopaogw']).returncode == 0
+        client = CoreClient(Path('/var/lib/lovestgw/core-token'))
+        active = subprocess.run(['systemctl', 'is-active', '--quiet', 'lovestgw']).returncode == 0
         if not active:
             return
-        subprocess.run(['systemctl', 'restart', 'paopaogw'], check=True, timeout=40,
+        subprocess.run(['systemctl', 'restart', 'lovestgw'], check=True, timeout=40,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:

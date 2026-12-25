@@ -83,7 +83,7 @@ class PublicSourceTests(unittest.TestCase):
         self.assert_private_copy_is_rejected('docs/validation')
 
     def test_staged_runtime_credential_is_rejected_before_commit(self):
-        path = self.root / 'etc/paopaogw/read-token'
+        path = self.root / 'etc/lovestgw/read-token'
         path.parent.mkdir(parents=True); path.write_text('synthetic-credential-only')
         self.git('add', 'etc')
         self.assertEqual(self.check().returncode, 1)
