@@ -20,7 +20,6 @@ from urllib.request import Request, build_opener, ProxyHandler
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--rollback-only', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0 or not Path('/run/management-validation-only').is_file():
         parser.error('requires root and a disposable fixture marker')
@@ -78,30 +77,13 @@ def main():
         preview = request('/sniffbox/settings/preview', payload)
         return preview, submit('config', payload)
 
-    system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
-    if args.rollback_only:
-        config_file = Path('/etc/paopaogw/api.json')
-        before = config_file.read_bytes()
-        worker = system.command('systemctl', 'show', 'paopaogw-settings', '--property=MainPID', '--value').stdout.strip()
-        with socket.socket() as occupied:
-            occupied.bind(('127.0.0.1', 0)); occupied.listen()
-            payload = {'base_revision': show()['revision'], 'patch': {'api': {'port': occupied.getsockname()[1]}}}
-            job = submit('config', payload, success=False)
-        assert job['error'] == 'APPLY_FAILED_ROLLED_BACK', job
-        assert config_file.read_bytes() == before
-        assert system.command('systemctl', 'show', 'paopaogw-settings', '--property=MainPID', '--value').stdout.strip() == worker
-        system.wait_api(load_settings(layout))
-        record('real_web_job_readiness_failure_rolls_back_without_restarting_worker')
-        args.report.write_text(json.dumps({'complete': True, 'passed': checks, 'fixture_only': True}, indent=2) + '\n')
-        print('COMPLETE real Web job rollback scenario', flush=True)
-        return
+    system.wait(load_settings(layout))
     for path in ('/sniffbox/settings/config', '/sniffbox/settings/policy'):
         request(path, token='invalid', expected=401)
-        request(path, token=Path('/etc/paopaogw/read-token').read_text().strip(), expected=401)
     request('/sniffbox/settings/config?url=http://example.com', expected=405)
     value = show()
     assert 'schema' in value and value['settings']['ini']['clash_web_password'] == '********'
-    record('real_core_bridge_admin_auth_and_observer_rejection')
+    record('real_core_bridge_admin_auth')
 
     preview, _ = config({'ini': {'net_rec': True, 'openport': True,
                                'openport_auth': 'fixture:private-fixture-password'}})
@@ -143,11 +125,6 @@ def main():
     finally:
         if stream is not None: stream.close()
         server.shutdown(); server.server_close()
-
-    boot = system.runtime()['boot_id']
-    config({'maintenance': {'history_enabled': True, 'history_retention_days': 7}})
-    assert system.runtime()['boot_id'] == boot and system.status()['paopaogw-observe']['active']
-    record('history_worker_change_does_not_restart_core')
 
     document = {'proxies': [{'name': 'retained-node', 'type': 'ss', 'server': '192.0.2.100',
                             'port': 1234, 'cipher': 'aes-128-gcm', 'password': 'hidden-fixture-node-secret'}],

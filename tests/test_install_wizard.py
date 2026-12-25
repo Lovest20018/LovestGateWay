@@ -65,9 +65,8 @@ class InstallWizardTests(unittest.TestCase):
         self.assertEqual(settings['service']['PPGW_DNS_LISTEN'], '192.0.2.1:53')
         self.assertEqual(settings['ini']['mode'], 'free')
         for key in ('openport', 'net_rec', 'udp_enable'): self.assertFalse(settings['ini'][key])
-        self.assertFalse(settings['maintenance']['history_enabled']); self.assertFalse(settings['maintenance']['auto_update'])
+        self.assertFalse(settings['maintenance']['auto_update'])
         self.assertFalse(settings['service']['PPGW_IPV6'])
-        self.assertFalse(settings['api']['enabled'])
         self.assertEqual(len(settings['ini']['clash_web_password']), 8)
         self.assertNotIn(settings['ini']['clash_web_password'], result.stdout + result.stderr)
 
@@ -84,11 +83,19 @@ class InstallWizardTests(unittest.TestCase):
         first = self.run_install('--interface', 'ens18', '--startup', 'disabled', '--yes')
         self.assertEqual(first.returncode, 0, first.stderr)
         config = self.root / 'etc/paopaogw'
-        before = {name: (config / name).read_bytes() for name in ('instance-id', 'read-token', 'files/ppgw.ini', 'service.env')}
+        before = {name: (config / name).read_bytes() for name in ('instance-id', 'files/ppgw.ini', 'service.env')}
         failed = self.run_install('--web-listen', '0.0.0.0:9999', '--yes')
         self.assertNotEqual(failed.returncode, 0); self.assertIn('升级保留', failed.stderr)
+        # The deployer must skip legacy config in both the staged baseline and snapshot.
+        (config / 'api.json').write_text('{"enabled":true}')
+        (config / 'read-token').write_text('old')
+        (config / 'maintenance.json').write_text('{"history_enabled":true,"auto_update":false}')
+        old_unit = self.root / 'etc/systemd/system/paopaogw-api.service'
+        old_unit.write_text('legacy')
         result = self.run_install('--yes')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old_unit.exists())
+        self.assertNotIn('api', load_settings(Layout(self.root)))
         self.assertIn('保留原有运行及开机自启状态', result.stdout)
         for name, raw in before.items(): self.assertEqual((config / name).read_bytes(), raw)
 
@@ -149,12 +156,12 @@ class StartupPlanTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
         self.layout = Layout(self.temp.name)
         self.original = {'paopaogw': {'active': False, 'enabled': True},
-                         'paopaogw-api': {'active': True, 'enabled': False}}
+                         'paopaogw-subscription': {'active': True, 'enabled': False}}
         self.states = []; self.waits = []
         self.system = SimpleNamespace(status=lambda: self.original, stop_all=lambda: None,
                         restore_services=lambda value: self.states.append(value),
-                        wait=lambda settings: self.waits.append('core'), wait_api=lambda settings: self.waits.append('api'))
-        self.candidates = {'etc/paopaogw/maintenance.json': b'{"history_enabled":false,"auto_update":false}',
+                        wait=lambda settings: self.waits.append('core'))
+        self.candidates = {'etc/paopaogw/maintenance.json': b'{"auto_update":false}',
                            'etc/systemd/system/paopaogw-settings.service': b'fixture'}
         def install(_):
             for path, raw in self.candidates.items(): atomic_write(self.layout, path, raw)
@@ -171,33 +178,15 @@ class StartupPlanTests(unittest.TestCase):
                 result = self.apply(mode)
                 for unit in ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings'):
                     self.assertEqual(result['services'][unit], {'active': active, 'enabled': enabled})
-                for unit in ('paopaogw-api', 'paopaogw-observe', 'paopaogw-maintenance.timer'):
-                    self.assertEqual(result['services'][unit], {'active': False, 'enabled': False})
+                self.assertEqual(result['services']['paopaogw-maintenance.timer'], {'active': False, 'enabled': False})
                 self.assertEqual(self.waits, ['core'] if active else [])
                 self.assertEqual(self.original['paopaogw'], {'active': False, 'enabled': True})
 
-    def test_upgrade_preserves_core_and_disables_legacy_api_without_opt_in(self):
+    def test_upgrade_preserves_core_and_initializes_settings(self):
         result = self.apply(fresh=False)
         self.assertEqual(result['startup'], 'preserve')
         self.assertEqual(result['services']['paopaogw'], self.original['paopaogw'])
-        self.assertEqual(result['services']['paopaogw-api'], {'active': False, 'enabled': False})
-        self.assertEqual(result['services']['paopaogw-observe'], {'active': False, 'enabled': False})
         self.assertEqual(result['services']['paopaogw-settings'], {'active': False, 'enabled': True})
-
-    def test_upgrade_preserves_explicitly_opted_in_api_state(self):
-        self.candidates['etc/paopaogw/api.json'] = b'{"enabled":true}'
-        result = self.apply(fresh=False)
-        self.assertEqual(result['services']['paopaogw-api'], self.original['paopaogw-api'])
-        self.assertEqual(self.waits, ['api'])
-
-    def test_fresh_optional_api_obeys_startup_plan_only_after_opt_in(self):
-        self.candidates['etc/paopaogw/api.json'] = b'{"enabled":true}'
-        self.candidates['etc/paopaogw/maintenance.json'] = b'{"history_enabled":true,"auto_update":false}'
-        for mode, active, enabled in [('auto', True, True), ('manual', True, False), ('disabled', False, False)]:
-            with self.subTest(mode=mode):
-                result = self.apply(mode)
-                for unit in ('paopaogw-api', 'paopaogw-observe'):
-                    self.assertEqual(result['services'][unit], {'active': active, 'enabled': enabled})
 
     def test_failed_startup_verification_restores_original_service_states(self):
         self.system.verify_services = lambda _: (_ for _ in ()).throw(ManagementError('SERVICE_STATE_MISMATCH'))

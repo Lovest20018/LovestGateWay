@@ -10,7 +10,7 @@ export const labels = {
   openport_auth: ['代理账号', '用户名明文显示；密码留空保留当前账号。'],
   admin_cidr: ['管理访问范围', '逗号分隔 CIDR；留空允许所有来源。请保留当前设备所在网段。'],
   proxy_cidr: ['代理访问范围', '逗号分隔 IPv4 / IPv6 CIDR，留空允许所有来源。1080 显式代理当前仅监听 IPv4，IPv6 范围用于透明 TCP 转发。'],
-  net_rec: ['核心流量统计', '记录核心流量与分布；与 API 历史采集分别控制。'],
+  net_rec: ['核心流量统计', '记录核心流量与分布。'],
   max_rec: ['流量记录上限', '核心流量统计开启后可以热更新。'],
   net_cleanday: ['每月清理日', '1–31；留空关闭定期清理。'],
   traffic_window_min: ['流量统计窗口（分钟）', '统计近期流量的时间范围；留空使用默认值。'],
@@ -22,15 +22,8 @@ export const labels = {
   PPGW_WEB_LISTEN: ['管理页面监听', '格式为 IP:端口；修改后需打开新地址。'],
   PPGW_DNS_LISTEN: ['FakeIP DNS 监听', '格式为 IP:端口；独立 DNS 已占用端口时请指定网关 LAN 地址。'],
   TZ: ['调度时区', '如 Asia/Shanghai；同步用于订阅与维护调度。'],
-  enabled: ['启用对外观测 API', '默认关闭，不监听端口。启用后允许持有专用 Token 的客户端读取状态和执行受限诊断。'],
-  history_enabled: ['API 历史采集', '仅在对外观测 API 开启时采集；关闭后已有历史保留。'],
-  history_retention_days: ['历史保留天数', '1–90 天；由历史采集服务执行。'],
   auto_update: ['Mihomo 自动更新', '启用官方稳定版检查与维护定时器。'],
   core_variant: ['Mihomo CPU 型号', '自动选择系统确认支持的 v3/v2/v1；检测不确定时使用 v1。先应用设置，再检查或安装核心；保存型号不会立即替换核心。'],
-  name: ['API 实例名称', '观测客户端中显示的设备名称。'],
-  listen: ['API 监听地址', '另一台设备连接时填写网关的局域网 IP；127.0.0.1 仅限本机。'],
-  port: ['API 端口', ''], probe_urls: ['允许探测的地址', '每行一个公共 HTTP(S) URL，最多 16 个。'],
-  read_token: ['更换 API Token', '留空保留当前 Token；应用后旧 Token 失效，请同步更新使用该 API 的客户端。'],
   subtime: ['订阅更新间隔', '如 30m、6h、1d。'],
   subcron: ['每天定时更新（小时）', '填写 0–23；留空则按间隔更新。'],
   ovpnfile: ['OpenVPN 文件', '只允许内联证书和受限路由配置。'],
@@ -46,19 +39,6 @@ export const labels = {
   pplog: ['流量上报地址', '可选 IP:端口；留空停用。'], pplog_uuid: ['流量上报 UUID', '可选。'],
 };
 export const helpTopics = {
-  enabled: [
-    ['默认状态', '全新安装和未明确启用 API 的旧配置均关闭此功能，不监听 API 端口。Web 管理、订阅和代理转发可以独立使用。'],
-    ['启停方式', '预览并应用后启停观测 API 及其开机自启。关闭时也停止 API 历史采集，已保存的数据和连接设置保留。'],
-  ],
-  listen: [
-    ['局域网连接', '客户端在另一台设备时，填写本机可被该设备访问的局域网 IPv4 地址；0.0.0.0 表示监听所有 IPv4 网卡。'],
-    ['客户端配置', '连接地址使用 http://网关局域网IP:端口，认证使用下面的专用 API Token。监听 0.0.0.0 时，连接地址仍需填写实际 IP。'],
-    ['生效方式', 'API 已开启时，预览并应用后仅重启观测 API；关闭时只保存连接设置。代理转发继续运行。'],
-  ],
-  read_token: [
-    ['作用', '观测客户端使用这个独立 Token 读取网关状态和执行允许的诊断，不能凭它修改网关配置。'],
-    ['更换方式', '填写 32–256 个无空格的 ASCII 字符，或点击“生成新 Token”。复制新值到客户端，预览并应用后生效。'],
-  ],
   dns_ip: [
     ['作用', '网关需要本地解析节点等域名时使用的基础 DNS，也会参与节点 DNS 预解析。“信任”表示期望返回真实 IP，程序不会自动验证结果是否无污染。'],
     ['LovestSub', 'Mihomo 查询节点域名时优先使用对应的订阅专属 DoH/DoT 策略，未配置专属策略的域名使用网关的 DNS 上游。'],
@@ -85,11 +65,6 @@ export const helpTopics = {
   ],
   net_rec: [
     ['作用', '记录转发核心中的域名、客户端与流量，供面板的流量记录和分布页面查看。核心重启后，这部分内存记录会清空。'],
-    ['与历史采集的关系', 'API 历史采集由独立服务保存历史数据，在“维护与 API”中单独控制；对外观测 API 关闭时不采集。'],
-  ],
-  history_enabled: [
-    ['作用', '由独立采集服务保存 API 历史数据，保留期限由“历史保留天数”控制；需同时开启对外观测 API。'],
-    ['关闭后', '停止后续采集，已有历史保留；面板的核心流量统计由另一个开关控制。'],
   ],
   fast_node: [
     ['可选值', 'yes：测速并自动选择节点；check：检查连通性，异常时更新配置但不主动测速选点；no：手动选择。'],
@@ -141,7 +116,7 @@ const errors = {
   SOURCE_CONFLICT: '更换来源与现有本地策略或 LovestSub 冲突。确认清除选项后重新预览。',
   MANAGEMENT_BUSY: '其他管理操作正在进行，请稍后重试。',
   RECOVERY_REQUIRED: '上一次事务需要恢复。请在宿主运行 sudo ppgw-admin recover --yes，再刷新页面。',
-  MIHOMO_REQUIRED: '请先在“维护与 API”中安装 Mihomo。',
+  MIHOMO_REQUIRED: '请先在“维护与更新”中安装 Mihomo。',
   PPSUB_TOO_LARGE: 'LovestSub 配置超过 1 MiB，请精简节点组或规则。',
   SUBSCRIPTION_NODES_UNAVAILABLE: '无法获取可用节点，请检查订阅链接。原配置未更改。',
   SUBSCRIPTION_REQUIRED: '请填写订阅链接，或在「订阅 → 配置来源」导入 LovestSub JSON。',
@@ -166,7 +141,6 @@ const errors = {
   POLICY_NOT_CONFIRMED: '本地覆盖策略与已加载版本不一致。',
   STATE_CHANGED_DURING_CHECK: '核对期间运行状态或配置发生变化，请重新核对。',
   STATE_SAMPLE_UNAVAILABLE: '暂时无法读取完整核对信息，请稍后重试。',
-  API_READINESS_TIMEOUT: '观测 API 尚未通过连接与身份核对。',
   OPERATION_FAILED: '操作未完成，请检查运行状态或使用管理脚本诊断。',
 };
 export function message(code) { return errors[code] || (code?.startsWith('INVALID_') ? '字段格式或范围不正确，请检查后重试。' : '操作未完成，请检查配置后重试。'); }

@@ -73,7 +73,7 @@ export function previewDescription(data, kind, schema) {
     action === 'restart' ? '将重启网关并验证新配置，现有连接可能中断。' :
     action === 'mihomo_reload' ? '将热加载静态规则或节点组，并核对规则、组和节点选择；新建连接可能短暂失败，热加载失败时恢复原配置并重启。' : action === 'reload' ? '将热更新转发核心，保留核心进程和现有 Mihomo 配置。' : action === 'auxiliary' ? (plan?.core_active === true ? '仅调整辅助服务，转发核心保持运行。' : plan?.core_active === false ? '仅调整辅助服务，转发核心当前未运行，此次不会启动。' : '仅调整辅助服务，不改变转发核心的运行状态。') : '无需重启转发核心。'}));
   const services = plan?.services || data.effects?.services;
-  if (services?.length) items.push(el('p', {class: 'subtext', text: '调整辅助服务：' + services.map(v => ({api: '对外观测 API', history: '历史采集', maintenance_timer: '自动维护', subscription: '订阅服务',settings:'设置服务'})[v] || v).join('、')}));
+  if (services?.length) items.push(el('p', {class: 'subtext', text: '调整辅助服务：' + services.map(v => ({maintenance_timer: '自动维护', subscription: '订阅服务',settings:'设置服务'})[v] || v).join('、')}));
   if (plan?.services_uncertain) items.push(el('p', {class:'subtext',text:'辅助服务的运行状态尚未确认，具体调整范围以执行时状态为准。'}));
   if (plan?.reload_fallback_possible) items.push(el('p', {class:'subtext',text:'若热更新条件不满足，后台会改用重启并验证；届时现有连接可能中断。'}));
   items.push(...structuredChanges(data.change_summary));

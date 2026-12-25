@@ -4,7 +4,7 @@
 
 浏览器不再把管理密码的 SHA256 作为长期 Bearer 凭据持久保存。服务端验证一次登录证明后，签发随机、可撤销、有期限的会话。既有 `PaoPaoGateWay` 存储结构及非认证偏好保留，旧认证字段清空；升级后重新登录。旧 HTML 入口跳转到当前界面。
 
-长期管理 Bearer 仅用于本机回环的内部服务，且有 Origin 或 Sec-Fetch-Site 的浏览器请求不能使用它。远端命令行管理客户端必须迁移到会话登录；只读观察 API 的独立 Token 不受影响。Rust 网关验证会话后，向回环 Python worker 转发内部凭据，不向浏览器泄漏该凭据。不得为迁移保留远端永久 Bearer 旁路。
+长期管理 Bearer 仅用于本机回环的内部服务，且有 Origin 或 Sec-Fetch-Site 的浏览器请求不能使用它。远端命令行管理客户端必须迁移到会话登录。Rust 网关验证会话后，向回环 Python worker 转发内部凭据，不向浏览器泄漏该凭据。不得为迁移保留远端永久 Bearer 旁路。
 
 ## 协议与存储
 
@@ -23,7 +23,7 @@
 | `POST /sniffbox/auth/logout`，同源 JSON `{}` | 200，`{"authenticated":false}`，Set-Cookie 清除；无会话也可重复调用 | 403 来源/方法不允许；网络失败时客户端显示退出未确认 |
 | 现有受保护管理路径 | 通过 Cookie 认证后沿用原响应 | 会话缺失、过期、已撤销或远端永久管理 Bearer 返回 401；写请求缺少匹配的 Origin 也拒绝 |
 
-认证端点响应均使用 `Cache-Control: no-store`。请求体上限 1024 字节、读取超时 10 秒，超出或格式传输不完整返回 400 并断开连接。会话 ID 只在 Set-Cookie/Cookie 传递，`context` 是公开的缓存隔离标识，不能用于认证。远端脚本应保留登录的 Cookie，并为登录、注销和管理写请求发送与目标 Host 匹配的 Origin。`docs/openapi-v1.json` 仅描述独立观察 API，继续使用 read-token，不与浏览器会话混用。
+认证端点响应均使用 `Cache-Control: no-store`。请求体上限 1024 字节、读取超时 10 秒，超出或格式传输不完整返回 400 并断开连接。会话 ID 只在 Set-Cookie/Cookie 传递，`context` 是公开的缓存隔离标识，不能用于认证。远端脚本应保留登录的 Cookie，并为登录、注销和管理写请求发送与目标 Host 匹配的 Origin。
 
 ## 生命周期与限制
 

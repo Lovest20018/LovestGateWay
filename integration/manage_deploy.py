@@ -11,19 +11,19 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 from manage_common import ManagementError, operation_lock, operation_lock_descriptor, read_bytes, write_json, digest
-from manage_backup import BackupStore, UNITS
+from manage_backup import BackupStore, UNITS, RETIRED_MODULES, retired, current_services
 from manage_model import load_settings
 from manage_runtime import System
 from manage_config import JOURNAL
 
-LIB = {'runtime.sh', 'network.py', 'launch.py', 'test_profile.py', 'ppg.sh', 'nft.sh', 'gateway_api.py',
-       'staged_probe.py', 'subscription_admin.py', 'unified_editor.py', 'clash_ppsub.py', 'clash_policy.py', 'clash_selection.py', 'mihomo_update.py', 'mihomo_reload.py',
-       'maintenance.py', 'mihomo_upload.py', 'history_store.py', 'observe.py', 'base.yaml', 'build.json', 'bin/sniffbox',
+LIB = {'runtime.sh', 'network.py', 'launch.py', 'test_profile.py', 'ppg.sh', 'nft.sh', 'core_client.py',
+       'subscription_admin.py', 'unified_editor.py', 'clash_ppsub.py', 'clash_policy.py', 'clash_selection.py', 'mihomo_update.py', 'mihomo_reload.py',
+       'maintenance.py', 'mihomo_upload.py', 'base.yaml', 'build.json', 'bin/sniffbox',
        'manage.py', 'manage_common.py', 'manage_model.py', 'manage_runtime.py', 'manage_config.py', 'manage_preview.py', 'manage_diagnostics.py',
        'manage_backup.py', 'manage_deploy.py', 'manage_assets.py', 'manage_web.py', 'manage_policy.py', 'manage_subscription.py', 'manage_subscription_schedule.py', 'manage_operations.py', 'manage_acceptance.py', 'manage_gateway_update.py', 'manage_release.py', 'ppgw-admin'}
 TOP = {'install.py', 'uninstall.sh', 'install.sh', 'deploy.py', 'LICENSE'}
 DOCS = {'debian-deployment.md', 'debian-management.md', 'debian-web-settings.md', 'browser-sessions.md',
-        'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md', 'integration-api-v1.md', 'openapi-v1.json'}
+        'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md'}
 
 
 def allowed(name):
@@ -100,6 +100,7 @@ class Deployer:
                     self.layout.check(source)
                     if source.is_file():
                         relative = source.relative_to(self.layout.root).as_posix()
+                        if retired(relative): continue
                         raw = source.read_bytes()
                         baseline[relative] = digest(raw)
                         atomic_write(stage, relative, raw)
@@ -152,7 +153,7 @@ class Deployer:
 
     def _apply(self, package, candidates, fresh, startup=None, baseline=None):
             from manage_common import atomic_write
-            before = self.system.status()
+            before = current_services(self.system.status())
             had_settings_service = self.layout.path('etc/systemd/system/paopaogw-settings.service').exists()
             # All new files are included as absent records so rollback removes a partial install.
             paths = set(self.store.paths()) | set(candidates)
@@ -171,9 +172,13 @@ class Deployer:
                         record = original.get(path)
                         if (record and record['sha256']) != baseline.get(path):
                             raise ManagementError('EXTERNAL_CONFIG_CONFLICT')
-                # Runtime logs/SQLite are expected to change when services resume; snapshots restore them.
+                # Runtime logs and counters are expected to change when services resume; snapshots restore them.
                 # External-edit protection applies to persistent configuration and installed program files.
                 expected = {path: [None if record is None else record['sha256']] for path,record in original.items() if not path.startswith('var/lib/')}
+                # The installer removes old modules. A failed upgrade must still
+                # be able to restore them for the previous management scripts.
+                for path in RETIRED_MODULES:
+                    if path in expected: expected[path].append(None)
                 for path, raw in candidates.items():
                     if path in expected: expected[path].append(digest(raw))
                 journal.update(phase='installing', backup=backup, expected=expected); write_json(self.layout, JOURNAL, journal)
@@ -182,7 +187,7 @@ class Deployer:
                     if path.startswith('etc/paopaogw/') or path == 'var/lib/paopaogw/hosts':
                         old = read_bytes(self.layout, path)
                         if path in expected and (None if old is None else digest(old)) not in expected[path]: raise ManagementError('EXTERNAL_CONFIG_CONFLICT')
-                        mode = 0o640 if path.rsplit('/', 1)[-1] in {'api.json', 'instance-id', 'read-token', 'service.env', 'network', 'maintenance.json', 'hosts'} else 0o600
+                        mode = 0o640 if path.rsplit('/', 1)[-1] in {'instance-id', 'service.env', 'network', 'maintenance.json', 'hosts'} else 0o600
                         if raw != old: atomic_write(self.layout, path, raw, mode)
                 self.installer(package)
                 for path, raw in candidates.items():
@@ -196,22 +201,13 @@ class Deployer:
                     active, enabled = startup != 'disabled', startup == 'auto'
                     for unit in primary: desired[unit] = {'active': active, 'enabled': enabled}
                     maintenance = settings['maintenance']
-                    for unit, selected in (('paopaogw-api', settings['api']['enabled']),
-                                           ('paopaogw-observe', settings['api']['enabled'] and maintenance['history_enabled']),
-                                           ('paopaogw-maintenance.timer', maintenance['auto_update'])):
-                        desired[unit] = {'active': active and selected, 'enabled': enabled and selected}
+                    selected = maintenance['auto_update']
+                    desired['paopaogw-maintenance.timer'] = {'active': active and selected, 'enabled': enabled and selected}
                 elif not had_settings_service:
                     core = before.get('paopaogw', {})
                     desired['paopaogw-settings'] = {'active': core.get('active', False), 'enabled': core.get('enabled', False)}
-                # Old installations did not have an explicit API opt-in. Keep the
-                # optional listener and its collector stopped until enabled in settings.
-                if not settings['api']['enabled']:
-                    desired['paopaogw-api'] = {'active': False, 'enabled': False}
-                if not settings['api']['enabled'] or not settings['maintenance']['history_enabled']:
-                    desired['paopaogw-observe'] = {'active': False, 'enabled': False}
                 self.system.restore_services(desired)
                 if desired.get('paopaogw', {}).get('active'): self.system.wait(load_settings(self.layout))
-                if desired.get('paopaogw-api', {}).get('active') and hasattr(self.system, 'wait_api'): self.system.wait_api(load_settings(self.layout))
                 if hasattr(self.system, 'verify_services'): self.system.verify_services(desired)
                 journal['phase'] = 'complete'; write_json(self.layout, JOURNAL, journal)
                 return {'status': 'installed' if fresh else 'upgraded', 'backup': backup, 'version': package.build['version'],
@@ -230,6 +226,7 @@ class Deployer:
                 except ManagementError:
                     journal['phase'] = 'conflict'; write_json(self.layout, JOURNAL, journal)
                     raise ManagementError('EXTERNAL_CONFIG_CONFLICT') from None
+            journal['services'] = current_services(journal['services'])
             self.system.restore_services(journal['services'])
             if self.layout.live:
                 journal['phase'] = 'rollback_verifying'; write_json(self.layout, JOURNAL, journal)
@@ -238,12 +235,6 @@ class Deployer:
                     settings = load_settings(self.layout)
                     if journal['services'].get('paopaogw', {}).get('active'):
                         self.system.wait(settings)
-                    if journal['services'].get('paopaogw-api', {}).get('active'):
-                        # Historical programs can serve the API without the new
-                        # opt-in field. Verify the restored service's endpoint;
-                        # this in-memory probe never changes persisted opt-in.
-                        settings['api']['enabled'] = True
-                        self.system.wait_api(settings)
                 except Exception:
                     journal['phase'] = 'rollback_unconfirmed'; write_json(self.layout, JOURNAL, journal)
                     raise ManagementError('ROLLBACK_UNCONFIRMED') from None

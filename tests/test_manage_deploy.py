@@ -43,7 +43,7 @@ class DeployTests(unittest.TestCase):
 
     def test_debian_python_service_commands_disable_bytecode(self):
         units = Path(__file__).resolve().parents[1] / 'deploy/debian'
-        required = {'paopaogw.service', 'paopaogw-api.service', 'paopaogw-observe.service',
+        required = {'paopaogw.service',
                     'paopaogw-settings.service', 'paopaogw-subscription.service', 'paopaogw-maintenance.service',
                     'paopaogw-core-action@.service', 'paopaogw-gateway-update@.service'}
         python_units = set()
@@ -70,13 +70,17 @@ class DeployTests(unittest.TestCase):
         system.stop_all = lambda: system.calls.append('stop')
         system.wait = lambda *args: None
         config = layout.path('etc/paopaogw/instance-id'); config.parent.mkdir(parents=True); config.write_text('old-id')
+        old_module = 'usr/local/lib/paopaogw/gateway_api.py'
+        atomic_write(layout, old_module, b'legacy')
         path, sha = self.package()
         def install(package):
-            new = layout.path('usr/local/lib/paopaogw/build.json'); new.parent.mkdir(parents=True); new.write_bytes((package.path / 'lib/build.json').read_bytes())
+            layout.path(old_module).unlink()
+            new = layout.path('usr/local/lib/paopaogw/build.json'); new.parent.mkdir(parents=True, exist_ok=True); new.write_bytes((package.path / 'lib/build.json').read_bytes())
             raise ManagementError('INJECTED')
         deployer = Deployer(layout, system, installer=install)
         with self.assertRaises(ManagementError): deployer.deploy(path, sha)
         self.assertEqual(config.read_text(), 'old-id')
+        self.assertEqual(layout.path(old_module).read_bytes(), b'legacy')
         self.assertFalse(layout.path('usr/local/lib/paopaogw/build.json').exists())
         self.assertIn('restore', system.calls)
 
@@ -107,8 +111,7 @@ class DeployTests(unittest.TestCase):
 
     def test_upgrade_starts_new_settings_worker_and_keeps_existing_service_choices(self):
         layout = Layout(self.base / 'root'); system = FakeSystem()
-        system.states.update({'paopaogw-observe': {'active': False, 'enabled': False},
-                              'paopaogw-maintenance.timer': {'active': True, 'enabled': True}})
+        system.states.update({'paopaogw-maintenance.timer': {'active': True, 'enabled': True}})
         system.stop_all = lambda: None; system.wait = lambda *args: None
         restored = []
         system.restore_services = lambda states: restored.append(states)
@@ -120,7 +123,6 @@ class DeployTests(unittest.TestCase):
         with operation_lock(layout):
             self.assertEqual(deployer._apply(SimpleNamespace(build={'version': 'fixture'}), candidates, False)['status'], 'upgraded')
         self.assertEqual(restored[-1]['paopaogw-settings'], {'active': True, 'enabled': False})
-        self.assertEqual(restored[-1]['paopaogw-observe'], system.states['paopaogw-observe'])
         self.assertEqual(restored[-1]['paopaogw-maintenance.timer'], system.states['paopaogw-maintenance.timer'])
 
     def test_interrupted_live_recovery_requires_readiness_and_remains_retryable(self):
@@ -129,7 +131,6 @@ class DeployTests(unittest.TestCase):
         layout = Layout(self.base / 'root'); system = FakeSystem()
         system.stop_all = Mock(); system.verify_services = Mock()
         system.wait = Mock(side_effect=ManagementError('READINESS_TIMEOUT'))
-        system.wait_api = Mock()
         write_json(layout, JOURNAL, {'kind':'deploy','phase':'installing','backup':None,'services':system.states})
         deployer = Deployer(layout, system)
         with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), patch.object(Layout, 'require_root'):
@@ -140,49 +141,6 @@ class DeployTests(unittest.TestCase):
             self.assertEqual(deployer.recover()['status'], 'rolled_back')
         self.assertEqual(json.loads(layout.path(JOURNAL).read_bytes())['phase'], 'rolled_back')
         self.assertEqual(system.wait.call_count, 2)
-        system.wait_api.assert_not_called()
-
-    def test_recovery_preserves_inactive_core_and_verifies_enabled_api(self):
-        from manage_config import JOURNAL
-        from manage_common import write_json
-        layout = Layout(self.base / 'root'); system = FakeSystem()
-        system.states = {'paopaogw':{'active':False,'enabled':False}, 'paopaogw-api':{'active':True,'enabled':True}}
-        system.stop_all = Mock(); system.verify_services = Mock(); system.wait = Mock()
-        system.wait_api = Mock(side_effect=ManagementError('API_READINESS_TIMEOUT'))
-        write_json(layout, 'etc/paopaogw/api.json', {'enabled':True})
-        write_json(layout, JOURNAL, {'kind':'deploy','phase':'installing','backup':None,'services':system.states})
-        with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), patch.object(Layout, 'require_root'):
-            with self.assertRaisesRegex(ManagementError, '^ROLLBACK_UNCONFIRMED$'):
-                Deployer(layout, system).recover()
-        system.verify_services.assert_called_once_with(system.states)
-        system.wait.assert_not_called(); system.wait_api.assert_called_once()
-        self.assertEqual(json.loads(layout.path(JOURNAL).read_bytes())['phase'], 'rollback_unconfirmed')
-
-    def test_legacy_active_api_recovery_requires_readiness_and_keeps_opt_in_bytes(self):
-        from manage_config import JOURNAL
-        from manage_common import write_json
-        from manage_model import load_settings
-        layout = Layout(self.base / 'root'); system = FakeSystem()
-        system.states = {'paopaogw': {'active': False, 'enabled': False},
-                         'paopaogw-api': {'active': True, 'enabled': True}}
-        original = b'{"name":"Legacy fixture"}\n'
-        atomic_write(layout, 'etc/paopaogw/api.json', original)
-        system.stop_all = Mock(); system.verify_services = Mock(); system.wait = Mock()
-        system.wait_api = Mock(side_effect=ManagementError('API_READINESS_TIMEOUT'))
-        write_json(layout, JOURNAL, {'kind': 'deploy', 'phase': 'installing',
-                                    'backup': None, 'services': system.states})
-        with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), patch.object(Layout, 'require_root'):
-            with self.assertRaisesRegex(ManagementError, '^ROLLBACK_UNCONFIRMED$'):
-                Deployer(layout, system).recover()
-            self.assertEqual(json.loads(layout.path(JOURNAL).read_bytes())['phase'], 'rollback_unconfirmed')
-            system.wait_api.side_effect = None
-            self.assertEqual(Deployer(layout, system).recover()['status'], 'rolled_back')
-        system.wait.assert_not_called()
-        self.assertEqual(system.wait_api.call_count, 2)
-        self.assertTrue(system.wait_api.call_args.args[0]['api']['enabled'])
-        self.assertFalse(load_settings(layout)['api']['enabled'])
-        self.assertEqual(layout.path('etc/paopaogw/api.json').read_bytes(), original)
-        self.assertEqual(json.loads(layout.path(JOURNAL).read_bytes())['phase'], 'rolled_back')
 
     @unittest.skipUnless(os.name == 'posix', 'Debian installer FD inheritance requires POSIX')
     def test_orphan_installer_blocks_recovery_until_its_last_write(self):

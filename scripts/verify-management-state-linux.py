@@ -55,7 +55,7 @@ def main():
         args.report.write_text(json.dumps(report, indent=2) + '\n')
         print('PASS ' + name, flush=True)
 
-    from gateway_api import ApiError
+    from core_client import ApiError
 
     def request(path, body=None, timeout=10):
         # Use the installed service client for local management requests.
@@ -171,7 +171,7 @@ def main():
         provider_data = request('/sniffbox/subscription/providers')
         assert provider_data['subscriptions']
         for endpoint in ('/sniffbox/settings/status', '/sniffbox/subscription/providers'):
-            for authorization in (None, 'Bearer synthetic-observer-token'):
+            for authorization in (None, 'Bearer synthetic-invalid-token'):
                 headers = {} if authorization is None else {'Authorization':authorization}
                 try:
                     opener.open(Request(system.client().base_url + endpoint,headers=headers),timeout=5)

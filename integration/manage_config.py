@@ -2,7 +2,7 @@
 import json
 from manage_common import ManagementError, operation_lock, atomic_write, read_bytes, write_json, digest, PPSUB_MAX_BYTES
 from manage_model import load_settings, public_settings, render_updates, settings_revision
-from manage_backup import BackupStore
+from manage_backup import BackupStore, current_services
 from manage_runtime import System, native_schedule_only
 
 JOURNAL = 'var/lib/paopaogw/admin/transaction.json'
@@ -119,12 +119,9 @@ class ConfigManager:
             if action == 'mihomo_reload' and native_reload:
                 journal['restore_services'] = {'paopaogw': before['paopaogw']}
                 journal['verify_native_restore'] = True
-            if action == 'none' and set(changes) <= {'api', 'maintenance'}:
+            if action == 'none' and set(changes) <= {'maintenance'}:
                 affected = set()
-                if changes.get('api'): affected.add('paopaogw-api')
                 maintenance = changes.get('maintenance', {})
-                if 'enabled' in changes.get('api', {}) or set(maintenance) & {'history_enabled', 'history_retention_days'}:
-                    affected.add('paopaogw-observe')
                 if 'auto_update' in maintenance: affected.add('paopaogw-maintenance.timer')
                 journal['restore_services'] = {unit: state for unit, state in before.items() if unit in affected}
             write_json(self.layout, JOURNAL, journal)
@@ -160,7 +157,7 @@ class ConfigManager:
         except ManagementError:
             journal['phase'] = 'conflict'; write_json(self.layout, JOURNAL, journal)
             raise ManagementError('EXTERNAL_CONFIG_CONFLICT') from None
-        restore = journal.get('restore_services', journal['services'])
+        restore = current_services(journal.get('restore_services', journal['services']))
         self.system.restore_services(restore)
         if self.layout.live:
             journal['phase'] = 'rollback_verifying'; write_json(self.layout, JOURNAL, journal)
@@ -173,11 +170,6 @@ class ConfigManager:
                         self.system.verify_current(settings)
                     from manage_operations import remember_loaded
                     remember_loaded(self.layout, settings_revision(self.layout), runtime)
-                if restore.get('paopaogw-api', {}).get('active'):
-                    # A historical snapshot may predate explicit API opt-in.
-                    # The recorded active service still requires real readiness.
-                    settings['api']['enabled'] = True
-                    self.system.wait_api(settings)
             except Exception:
                 journal['phase'] = 'rollback_unconfirmed'; write_json(self.layout, JOURNAL, journal)
                 raise ManagementError('ROLLBACK_UNCONFIRMED') from None

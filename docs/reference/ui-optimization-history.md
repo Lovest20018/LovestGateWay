@@ -84,7 +84,6 @@
 - **方案**：
   - **后端**：`causes` 只保留当前状态原因，即采样失败、`RECOVERY_REQUIRED`、`INVALID_TRANSACTION_JOURNAL`，以及 `recent` 中满足以下任一条件的记录的 `error`：`recovery_required == True`，或 `status` 属于 `{'queued','running','applying'}`。历史失败仍保留在 `recent[].error` 中，不新增字段，保持接口兼容。
   - **前端**：`frontend/src/diagnostics.js:120-122` 不改数据结构。在“最近操作”中显示历史错误时，对 `MANAGEMENT_BUSY` 使用历史语义文案“该次操作因其他管理任务占用未执行”，与 `integration/gateway.js:600` 保持一致。
-  - 若 `docs/openapi-v1.json` 描述了该字段语义，同步更新说明，并运行契约脚本。
 - **验收**：
   - 只有历史失败时，显示“本次诊断未发现已记录的故障。”。
   - 存在 running 任务或待恢复事务时，仍然显示对应原因。
@@ -421,10 +420,9 @@ node --check integration/gateway.js
 node --check integration/ppsub_panel.js
 node frontend/build.mjs
 python3 scripts/check-public-source.py
-python3 scripts/export-api-contract.py && python3 scripts/check-api-contract.py   # 涉及 API 时
 (cd sniffbox && cargo test --workspace --locked)                                  # 涉及 Rust 时
 python3 scripts/prepare_dashboard.py --output dist/test-ui
-for s in settings dashboard overview proxies rules monitors diagnostics observer-api; do node scripts/verify-$s-fixture.cjs dist/test-ui; done
+for s in settings dashboard overview proxies rules monitors diagnostics; do node scripts/verify-$s-fixture.cjs dist/test-ui; done
 node scripts/verify-runtime-navigation.cjs dist/test-ui
 node scripts/verify-unified-runtime.cjs dist/test-ui
 node scripts/verify-subscription-flow.cjs dist/test-ui
@@ -513,7 +511,7 @@ node scripts/verify-complex-editor.cjs dist/test-ui
 
 ### 验证与部署边界
 
-本轮使用合成 API、本机 HTTP/SSE fixture 和测试服务器独立 Docker 目录进行验证。最终回归通过：前端 31 项；Python 共 306 项（302 通过、4 跳过）；API 契约 23 个样本及摘要；15 组浏览器 fixture；Rust 全工作区 1,048 项通过、5 项按原设置忽略。截图证据及产物摘要见工作区 `dist/ui-optimization-20261106/acceptance.json`。公开源码检查在每项本地提交前执行。
+本轮使用合成 API、本机 HTTP/SSE fixture 和测试服务器独立 Docker 目录进行验证。最终回归通过：前端 31 项；Python 共 306 项（302 通过、4 跳过）；15 组浏览器 fixture；Rust 全工作区 1,048 项通过、5 项按原设置忽略。截图证据及产物摘要见工作区 `dist/ui-optimization-20261106/acceptance.json`。公开源码检查在每项本地提交前执行。
 
 仅提交到本地主线，不推送 GitHub。本轮尚未更新测试服务器生产服务；隔离验证通过不等同于生产部署验收。原第 9 节只读复验清单在实际部署后执行。
 
@@ -522,12 +520,12 @@ node scripts/verify-complex-editor.cjs dist/test-ui
 | 条目 | 状态 | 执行结果 |
 | --- | --- | --- |
 | P5 | 已实施 | 不再复制或压缩已退役的上游 JS bundle；旧 HTML 入口继续跳转。重复构建时清理旧 manifest 登记的 bundle，保留调用方其他文件。共享字体、图标和源码主题继续使用。 |
-| S4 | 已实施 | 服务端随机 HttpOnly 会话、12 小时绝对期限、30 分钟无请求期限、注销与改密撤销、登录限速、同源写入校验；前端不再持久保存密码校验值，清理各旧配置的认证字段并保留偏好。远端永久管理 Bearer 拒绝，仅保留本机内部服务例外；独立观察 API 不变。 |
+| S4 | 已实施 | 服务端随机 HttpOnly 会话、12 小时绝对期限、30 分钟无请求期限、注销与改密撤销、登录限速、同源写入校验；前端不再持久保存密码校验值，清理各旧配置的认证字段并保留偏好。远端永久管理 Bearer 拒绝，仅保留本机内部服务例外。 |
 | R1 | 已实施 | 托管功能选项不变时按物化文档比较，只放开静态规则变化。功能、节点凭据、监听、provider、动态成员或不确定的物化快照继续重启。 |
 | R2 | 已完成测量与执行判断 | 覆盖 rule/global、三种默认项及额外 50ms 压力组；未复现成功连接误走默认出口，既有长连接保留，但新连接仍会 EOF/重置。保留选择恢复与回读，预览明确提示新连接可能短暂失败，不宣称零中断。 |
 
 S4 的协议、升级兼容、远端脚本迁移及 HTTP/TLS 边界见[浏览器管理会话](../browser-sessions.md)。R1 见[受限热加载说明](../mihomo-reload-assessment.md)，R2 的样本数、耗时口径和复现方法见[新连接测量](../mihomo-selection-window.md)。
 
-后续最终回归：Python 307 项（303 通过、4 跳过），前端 32 项通过，16 组浏览器 fixture 通过，独立观察 API 23 个实际 HTTP 样例及摘要一致，Rust 全工作区 1,054 项通过、5 项按原设置忽略。真实 Rust HTTP/SSE 测试核对会话撤销和期限；真实 Mihomo 的隔离 TCP 测试核对托管功能不变时的规则生效、进程/长连接/选择保留及失败回退。源码包先统一为 Git 的 LF 格式，避免旧源码文本断言受 Windows 换行影响；最终全量回归没有跳过这些用例。
+后续最终回归：Python 307 项（303 通过、4 跳过），前端 32 项通过，16 组浏览器 fixture 通过，Rust 全工作区 1,054 项通过、5 项按原设置忽略。真实 Rust HTTP/SSE 测试核对会话撤销和期限；真实 Mihomo 的隔离 TCP 测试核对托管功能不变时的规则生效、进程/长连接/选择保留及失败回退。源码包先统一为 Git 的 LF 格式，避免旧源码文本断言受 Windows 换行影响；最终全量回归没有跳过这些用例。
 
 验收索引及原始日志保留在工作区 `dist/deferred-followup-20261106/acceptance.json`。以上是代码与隔离验证完成；本轮仅本地提交，未 push、未部署生产。测试服务器仍按现有原生 Linux/systemd 运行，Docker 仅用于隔离构建与实验。实际部署后的第 9 节只读复验尚需执行。

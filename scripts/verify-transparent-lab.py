@@ -33,18 +33,21 @@ sys.exit(r.returncode)
     samples = []
     try:
         for _ in range(10):
-            query = '''import json;from pathlib import Path;import urllib.request
-t=Path('/etc/paopaogw/read-token').read_text().strip()
-r=urllib.request.Request('http://127.0.0.1:8788/api/v1/connections?domain=example.com',headers={'Authorization':'Bearer '+t})
-print(urllib.request.urlopen(r,timeout=5).read().decode())'''
+            query = '''import json,sys
+from pathlib import Path
+sys.path.insert(0, '/usr/local/lib/paopaogw')
+from core_client import CoreClient
+rows=CoreClient(Path('/var/lib/paopaogw/core-token')).request('/connections').get('connections') or []
+print(json.dumps([{'metadata': {k: row['metadata'].get(k) for k in ('type','host','destinationIP','destinationPort')}} for row in rows
+                  if row.get('metadata',{}).get('type')=='TProxy' and row['metadata'].get('host')=='example.com']))'''
             value = json.loads(docker('exec', GATEWAY, 'python3', '-c', query))
             samples.append(value)
-            if any(item['metadata'].get('type') == 'TProxy' for item in value['data']['items']):
+            if any(item['metadata'].get('type') == 'TProxy' for item in value):
                 break
             time.sleep(0.5)
         exit_code = int(docker('wait', CLIENT))
         logs = [json.loads(line) for line in docker('logs', CLIENT).splitlines() if line.startswith('{')]
-        observed = [item for sample in samples for item in sample['data']['items']
+        observed = [item for sample in samples for item in sample
                     if item['metadata'].get('type') == 'TProxy']
         result = {'kind': 'isolated_transparent_ingress', 'sampled_at': time.time(), 'started_at': started,
             'source': 'independent_docker_client', 'gateway_ip': gateway_ip,

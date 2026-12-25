@@ -14,7 +14,7 @@ import re
 import stat
 import time
 
-from manage_backup import BackupStore, generated, managed
+from manage_backup import BackupStore, generated, managed, retired, current_services
 from manage_common import ManagementError, digest, operation_lock, read_bytes, require_idle, write_json
 from manage_config import ConfigManager, JOURNAL
 from manage_runtime import SERVICES
@@ -37,7 +37,7 @@ CODES = {'GATEWAY_RELEASE_CHECK_FAILED', 'GATEWAY_DOWNLOAD_FAILED', 'GATEWAY_REL
          'GATEWAY_DISK_FULL', 'GATEWAY_UPLOAD_OFFSET', 'GATEWAY_UPLOAD_INCOMPLETE',
          'OPERATION_FAILED', 'APPLY_FAILED_ROLLED_BACK', 'ROLLBACK_UNCONFIRMED',
          'EXTERNAL_CONFIG_CONFLICT', 'RECOVERY_REQUIRED', 'INTERRUPTED_CHECK_RECOVERY',
-         'READINESS_TIMEOUT', 'API_READINESS_TIMEOUT', 'SERVICE_STATE_MISMATCH',
+         'READINESS_TIMEOUT', 'SERVICE_STATE_MISMATCH',
          'CONFIG_REVISION_CONFLICT', 'MANAGEMENT_BUSY', 'BACKUP_CHECKSUM_MISMATCH',
          'INVALID_BACKUP', 'INVALID_TRANSACTION_JOURNAL', 'STATE_SAMPLE_UNAVAILABLE',
          'RESTORE_FAILED_PREVIOUS_STATE_RESTORED', 'BACKUP_FAILED_SERVICES_RESTORED',
@@ -64,6 +64,7 @@ def timestamp(value):
 
 def service_states(value):
     """Reject unexpected unit names rather than passing them to systemctl."""
+    if isinstance(value, dict): value = current_services(value)
     if not isinstance(value, dict) or set(value) - set(SERVICES):
         raise ManagementError('INVALID_BACKUP')
     for state in value.values():
@@ -87,7 +88,7 @@ def volatile_runtime(path):
     Persisted provider payloads, dashboard programs, tokens, hosts and unknown
     managed files remain bound even when stored under var/lib.
     """
-    return (path.startswith(('var/lib/paopaogw/history/', 'var/lib/paopaogw/logs/'))
+    return (path.startswith('var/lib/paopaogw/logs/')
             or path in {'var/lib/paopaogw/subscriptions/status.json',
                         'var/lib/paopaogw/subscriptions/schedule.json',
                         'var/lib/paopaogw/clash/cache.db',
@@ -114,9 +115,9 @@ class Diagnostics:
     def _seal(self, domain, value):
         return hmac.new(self._key(), domain.encode('ascii') + b'\0' + canonical(value), 'sha256').hexdigest()
 
-    def _index(self, identifier):
+    def _index(self, identifier, *, restore=False):
         try:
-            value = self.store.index(identifier)
+            value = self.store.restore_index(identifier) if restore else self.store.index(identifier)
             if type(value.get('full', False)) is not bool or not isinstance(value.get('metadata', {}), dict):
                 raise ValueError()
             for record in value['files'].values():
@@ -249,6 +250,7 @@ class Diagnostics:
         if expected is None: return
         if not isinstance(expected, dict): raise ManagementError('INVALID_TRANSACTION_JOURNAL')
         for name, allowed in expected.items():
+            if retired(name): continue
             if (not isinstance(name, str) or not managed(name) or not isinstance(allowed, list) or not allowed
                     or any(item is not None and (not isinstance(item, str) or not HEX.fullmatch(item)) for item in allowed)):
                 raise ManagementError('INVALID_TRANSACTION_JOURNAL')
@@ -285,8 +287,8 @@ class Diagnostics:
         journal = self._journal()
         if action == 'restore':
             require_idle(self.layout)
-            index = self._index(identifier)
-            full = index.get('full', False)
+            index = self._index(identifier, restore=True)
+            full = index.get('full', False) and not index.get('preserve_program', False)
             desired = service_states(self.store.service_plan(identifier, index, services))
         else:
             if not journal or journal['phase'] in {'complete', 'rolled_back'}:
@@ -332,7 +334,7 @@ class Diagnostics:
                            'settings_worker_state_preserved': worker_state_preserved,
                            'preserved_services': sorted(preserved), 'runtime_data_in_revision': True,
                            'volatile_runtime_excluded': True,
-                           'acceptance': ['service_states', 'core_readiness_if_active', 'api_readiness_if_active']}}, claims
+                           'acceptance': ['service_states', 'core_readiness_if_active']}}, claims
 
     def preview_restore(self, body):
         if (not isinstance(body, dict) or set(body) != {'backup'} or not isinstance(body['backup'], str)

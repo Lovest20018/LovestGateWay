@@ -23,7 +23,7 @@ class InstallerTests(unittest.TestCase):
             archive_path = work / 'lovestgateway-test-debian-amd64.tar.gz'
             import hashlib
             with verify_package(archive_path, hashlib.sha256(archive_path.read_bytes()).hexdigest()) as verified:
-                for name in ('lib/manage_web.py', 'lib/manage_policy.py', 'lib/manage_subscription.py', 'lib/manage_subscription_schedule.py', 'lib/clash_selection.py', 'units/paopaogw-settings.service',
+                for name in ('lib/core_client.py', 'lib/manage_web.py', 'lib/manage_policy.py', 'lib/manage_subscription.py', 'lib/manage_subscription_schedule.py', 'lib/clash_selection.py', 'units/paopaogw-settings.service',
                              'ui/gateway.html', 'ui/ui-build.json', 'docs/debian-web-settings.md',
                              'lib/mihomo_reload.py', 'docs/browser-sessions.md',
                              'docs/mihomo-reload-assessment.md', 'docs/mihomo-selection-window.md'):
@@ -48,7 +48,10 @@ class InstallerTests(unittest.TestCase):
             args = [sys.executable, str(package / 'install.py'), '--root', str(stage)]
             subprocess.run(args, check=True, capture_output=True)
             identity = (stage / 'etc/paopaogw/instance-id').read_text()
-            token = (stage / 'etc/paopaogw/read-token').read_text()
+            self.assertNotIn('Group=paopaogw-api', (stage / 'etc/systemd/system/paopaogw.service').read_text())
+            for path in ('etc/paopaogw/api.json', 'etc/paopaogw/read-token', 'var/lib/paopaogw/history',
+                         'etc/systemd/system/paopaogw-api.service', 'etc/systemd/system/paopaogw-observe.service'):
+                self.assertFalse((stage / path).exists(), path)
             config = stage / 'etc/paopaogw/files/ppgw.ini'
             defaults = config.read_text()
             for key in ('openport', 'udp_enable', 'net_rec'):
@@ -58,20 +61,30 @@ class InstallerTests(unittest.TestCase):
             self.assertNotIn('openport_auth="ppgw:', defaults)
             self.assertIn('PPGW_IPV6=no', (stage / 'etc/paopaogw/service.env').read_text())
             maintenance = __import__('json').loads((stage / 'etc/paopaogw/maintenance.json').read_text())
-            self.assertFalse(__import__('json').loads((stage / 'etc/paopaogw/api.json').read_text())['enabled'])
-            self.assertFalse(maintenance['auto_update']); self.assertFalse(maintenance['history_enabled'])
+            self.assertFalse(maintenance['auto_update'])
+            self.assertFalse({'history_enabled', 'history_retention_days'} & maintenance.keys())
             self.assertEqual(maintenance['core_variant'], 'auto')
             metadata = __import__('json').loads((stage / 'var/lib/paopaogw/clash/clash-dashboard/ui/ui-build.json').read_text())
             self.assertEqual(metadata['source_commit'], 'a' * 40)
             self.assertEqual(metadata['kind'], 'complete-release')
-            maintenance['core_variant'] = 'v2'
+            legacy_units = [stage / ('etc/systemd/system/' + name + '.service')
+                            for name in ('paopaogw-api', 'paopaogw-observe')]
+            for unit in legacy_units: unit.write_text('[Service]\nExecStart=/bin/true\n')
+            (stage / 'etc/paopaogw/api.json').write_text('{"enabled": true}')
+            maintenance.update(core_variant='v2', history_enabled=True, history_retention_days='legacy')
             (stage / 'etc/paopaogw/maintenance.json').write_text(__import__('json').dumps(maintenance))
             config.write_text(config.read_text() + 'net_cleanday=15\n')
             state = stage / 'var/lib/paopaogw/clash/retained.json'
             state.write_text('{"keep":true}')
             subprocess.run(args, check=True, capture_output=True)
             self.assertEqual((stage / 'etc/paopaogw/instance-id').read_text(), identity)
-            self.assertEqual((stage / 'etc/paopaogw/read-token').read_text(), token)
+            self.assertFalse(any(unit.exists() for unit in legacy_units))
+            from manage_common import Layout
+            from manage_model import load_settings
+            settings = load_settings(Layout(stage))
+            self.assertNotIn('api', settings)
+            self.assertNotIn('history_enabled', settings['maintenance'])
+            self.assertNotIn('history_retention_days', settings['maintenance'])
             self.assertIn('net_cleanday=15', config.read_text())
             self.assertEqual(state.read_text(), '{"keep":true}')
             self.assertEqual(__import__('json').loads((stage / 'etc/paopaogw/maintenance.json').read_text())['core_variant'], 'v2')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a locally built Linux ELF core, scripts, dashboard and API contract."""
+"""Package a locally built Linux ELF core, scripts and dashboard."""
 import argparse
 import hashlib
 import json
@@ -51,8 +51,7 @@ def main():
             copy(source, 'lib/' + source.name)
         for filename in ('ppg.sh', 'nft.sh'):
             copy(ROOT / 'FILES/usr/bin' / filename, 'lib/' + filename, True)
-        copy(ROOT / 'integration/gateway_api.py', 'lib/gateway_api.py')
-        copy(ROOT / 'integration/staged_probe.py', 'lib/staged_probe.py')
+        copy(ROOT / 'integration/core_client.py', 'lib/core_client.py')
         copy(ROOT / 'integration/subscription_admin.py', 'lib/subscription_admin.py')
         copy(ROOT / 'integration/unified_editor.py', 'lib/unified_editor.py')
         copy(ROOT / 'integration/clash_ppsub.py', 'lib/clash_ppsub.py')
@@ -62,8 +61,6 @@ def main():
         copy(ROOT / 'integration/mihomo_update.py', 'lib/mihomo_update.py', True)
         copy(ROOT / 'integration/maintenance.py', 'lib/maintenance.py', True)
         copy(ROOT / 'integration/mihomo_upload.py', 'lib/mihomo_upload.py')
-        copy(ROOT / 'integration/history_store.py', 'lib/history_store.py')
-        copy(ROOT / 'integration/observe.py', 'lib/observe.py')
         copy(ROOT / 'FILES/etc/config/clash/base.yaml', 'lib/base.yaml')
         for source in (ROOT / 'deploy/debian').iterdir():
             if source.suffix in {'.service', '.timer'}:
@@ -74,8 +71,7 @@ def main():
         for filename in ('LICENSE',):
             copy(ROOT / filename, filename)
         for filename in ('debian-deployment.md', 'debian-management.md', 'debian-web-settings.md',
-                         'browser-sessions.md', 'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md',
-                         'integration-api-v1.md', 'openapi-v1.json'):
+                         'browser-sessions.md', 'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md'):
             copy(ROOT / 'docs' / filename, 'docs/' + filename)
         (stage / 'lib/build.json').write_text(json.dumps({'version': args.version,
             'build_commit': args.commit, 'source_sha256': args.source_sha256,

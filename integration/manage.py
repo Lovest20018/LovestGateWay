@@ -43,9 +43,9 @@ def verify_service_restore(layout, system, desired):
     """A successful start command alone is not a running-state acceptance."""
     if hasattr(system, 'verify_services'): system.verify_services(desired)
     acceptance = {'services': 'verified' if layout.live else 'staged',
-                  'core': 'inactive', 'api': 'inactive'}
+                  'core': 'inactive'}
     if not layout.live:
-        acceptance.update(core='staged', api='staged')
+        acceptance.update(core='staged')
         return acceptance
     settings = load_settings(layout)
     if desired.get('paopaogw', {}).get('active'):
@@ -54,12 +54,6 @@ def verify_service_restore(layout, system, desired):
             from manage_operations import remember_loaded
             remember_loaded(layout, settings_revision(layout), runtime)
         acceptance['core'] = 'verified'
-    if desired.get('paopaogw-api', {}).get('active'):
-        # Probe the recorded active endpoint even when a restored historical
-        # program/configuration predates explicit opt-in. Do not persist it.
-        settings['api']['enabled'] = True
-        system.wait_api(settings)
-        acceptance['api'] = 'verified'
     return acceptance
 
 
@@ -68,7 +62,7 @@ def restore_backup(layout, system, identifier, progress=None):
     with operation_lock(layout):
         require_idle(layout)
         store = BackupStore(layout)
-        target = store.index(identifier)  # validate before stopping
+        target = store.restore_index(identifier)  # validate before stopping
         before = system.status()
         desired = store.service_plan(identifier, target, before)
         journal = {'kind': 'restore', 'phase': 'stopping', 'services': before, 'backup': None}
@@ -77,17 +71,17 @@ def restore_backup(layout, system, identifier, progress=None):
             progress('stopping')
             system.stop_all()
             # Include paths absent in the target snapshot in a rescue snapshot.
-            rescue = store.create(set(store.paths()) | set(store.index(identifier)['files']), {'services': before, 'kind': 'restore-rescue'})
+            rescue = store.create(set(store.paths()) | set(target['files']), {'services': before, 'kind': 'restore-rescue'})
             original = store.index(rescue)['files']
             expected = {path: [None if record is None else record['sha256']] for path,record in original.items() if not path.startswith('var/lib/')}
             for path, record in target['files'].items():
                 if path in expected: expected[path].append(None if record is None else record['sha256'])
-            if target.get('full'):
+            if target.get('full') and not target.get('preserve_program'):
                 for path in set(expected) - set(target['files']): expected[path].append(None)
             journal.update(phase='restoring', backup=rescue, expected=expected)
             write_json(layout, JOURNAL, journal)
             progress('restoring')
-            if target.get('full'):
+            if target.get('full') and not target.get('preserve_program'):
                 for path in store.paths():
                     if path not in target['files']:
                         layout.path(path).unlink(missing_ok=True)
@@ -142,7 +136,7 @@ def menu(layout, system):
             if choice == '1': emit(status(layout, system))
             elif choice == '2': emit(manager.show())
             elif choice == '3':
-                print('配置分组: ini 网关/模式/DNS/认证；service 网卡/IPv6/监听；api 可选观测 API；maintenance 历史/自动更新')
+                print('配置分组: ini 网关/模式/DNS/认证；service 网卡/IPv6/监听；maintenance 维护与更新')
                 namespace = input('分组: ').strip()
                 if namespace not in SCHEMA: raise ManagementError('UNKNOWN_NAMESPACE')
                 print('可设置字段: ' + ', '.join(SCHEMA[namespace]))
@@ -152,7 +146,7 @@ def menu(layout, system):
                 if key in SECRET_KEYS: value = getpass.getpass('新值（隐藏输入；空值清除可选字段）: ')
                 else:
                     raw = input('新值（布尔 true/false，数值，字符串；null 清除可选字段）: ')
-                    if spec[0] in {'bool', 'int', 'optional_int', 'probe_urls'} or raw == 'null': value = json.loads(raw)
+                    if spec[0] in {'bool', 'int', 'optional_int'} or raw == 'null': value = json.loads(raw)
                     else: value = raw
                 revision = settings_revision(layout); patch = {namespace: {key: value}}
                 reset = False

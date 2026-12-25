@@ -92,6 +92,7 @@ else:
     await sessions.install(page);
     await measure('load',async()=>{await page.goto(origin+'/ui/#/subscriptions');await ready();assert.equal(await groups.count(),nodeCount);assert.equal(await policies.count(),policyCount);});
     assert.equal(await page.locator('.subs > .item').count(),counts.providers);
+    await page.getByRole('button',{name:'原始文本',exact:true}).click();
     assert.equal(await page.locator('.rules > .item').count(),counts.rules);
     assert.equal(await page.locator('.source-editor img').count(),0,'long names must remain text');
     assert.equal(await page.locator('.editor-section > .item[open]').count(),4,'only the first row of each section starts expanded');
@@ -99,22 +100,29 @@ else:
     const save=page.locator('[data-ppsub-apply]');assert.equal(await save.isDisabled(),true);
     for(const index of [1,2]){
       const card=page.locator(`[data-group-index="${index}"]`),name=card.locator('[data-field=name]');
-      if(!await card.evaluate(node=>node.open))await card.locator('summary strong').click();
-      await name.fill('');await card.locator('summary strong').click();await save.click();
+      // Inline renames reject empty names. Import a malformed document to exercise server-side error mapping.
+      const invalid=structuredClone(initial);
+      invalid['node-groups'][index].name='';
+      await page.locator('.source-editor input[type=file]').setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(invalid))});
+      await page.waitForFunction(()=>!document.querySelector('[data-ppsub-apply]').disabled);
+      if(await card.evaluate(node=>node.open))await card.locator(':scope > summary strong').first().click();
+      await save.click();
       await card.locator('[data-field=name][aria-invalid=true]').waitFor();
       assert.equal(await name.evaluate(node=>document.activeElement===node),true);
       assert.equal(await card.locator('[data-editor-issue]').count(),1);
-      await name.fill(groupNames[index]);assert.equal(await save.isDisabled(),true);
+      await name.fill(groupNames[index]);await name.blur();assert.equal(await save.isDisabled(),true);
     }
     await policies.nth(1).getByRole('button',{name:'上移',exact:true}).click();
     assert.equal(await policies.first().locator('[data-field=name]').inputValue(),groupNames[5]);
     assert.equal(await page.locator('[data-group-index="2"] [data-field=name]').inputValue(),groupNames[2]);
     await policies.first().getByRole('button',{name:'下移',exact:true}).click();assert.equal(await save.isDisabled(),true);
     await policies.first().getByRole('button',{name:'复制',exact:true}).click();
-    const policyCopy=policies.last(),copyJson=policyCopy.locator(':scope > .editor-advanced');
+    const policyCopy=policies.last(),copyJson=policyCopy.locator(':scope > .editor-item-content > .editor-advanced');
     assert.equal(await policyCopy.getAttribute('data-group-index'),String(counts.groups));assert.equal(await policyCopy.evaluate(node=>node.open),true);
     await copyJson.locator('summary').click();await page.waitForFunction(()=>document.querySelector('.policy-groups .item:last-of-type .editor-advanced textarea')?.value);
-    assert.deepEqual(JSON.parse(await copyJson.locator('textarea').inputValue()),{...initial['node-groups'][1],name:groupNames[1]+' 副本'});
+    const expectedCopy={...initial['node-groups'][1],name:groupNames[1]+' 副本'};
+    delete expectedCopy._clash_id; // A copy must not reuse the original group's identity.
+    assert.deepEqual(JSON.parse(await copyJson.locator('textarea').inputValue()),expectedCopy);
     const copyIncludes=policyCopy.getByRole('group',{name:'包含的组 / 策略',exact:true});
     await copyIncludes.locator(':scope > .btn').click();
     const choices=await copyIncludes.locator('datalist option').evaluateAll(options=>options.map(option=>option.value));
@@ -132,8 +140,9 @@ else:
     await groups.last().getByRole('button',{name:'上移',exact:true}).click();assert.equal(await save.isEnabled(),true,'moving a clean row enables saving');await groups.nth(nodeCount-2).getByRole('button',{name:'下移',exact:true}).click();assert.equal(await save.isDisabled(),true,'moving the row back restores the clean document');
     await noOverflow();
     const target=groups.last(), editedName=`Edited ${kind} ${width} ${suffix}`;
-    await target.locator(':scope > summary').click();
+    await target.locator(':scope > summary > strong').click();
     await measure('editLastGroup',()=>target.locator('[data-field=name]').fill(editedName));
+    await target.locator('[data-field=name]').blur();
     const pollBefore=providerPolls;
     await page.waitForFunction(()=>document.querySelectorAll('[data-provider-status]').length===12);
     // Observe a real timer refresh with the draft still present.
@@ -161,7 +170,7 @@ else:
     await page.getByRole('tab',{name:'策略编辑',exact:true}).click();
     assert.equal(await groups.last().locator('[data-field=name]').inputValue(),editedName);
     const provider=page.locator('.subs > .item').nth(7);
-    await provider.locator(':scope > summary').click();
+    await provider.locator(':scope > summary > strong').click();
     await provider.getByRole('button',{name:'修改地址',exact:true}).click();await provider.locator('[data-field=url]').fill('https://example.com/edited-provider');
     await provider.locator('[data-provider-mode]').selectOption('auto');
     await provider.locator('[data-provider-interval]').fill('7h');

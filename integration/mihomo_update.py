@@ -438,7 +438,7 @@ class Updater:
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def restart_and_check(self, expected):
-        from gateway_api import CoreClient
+        from core_client import CoreClient
         client = CoreClient(Path('/var/lib/paopaogw/core-token'))
         active = subprocess.run(['systemctl', 'is-active', '--quiet', 'paopaogw']).returncode == 0
         if not active:

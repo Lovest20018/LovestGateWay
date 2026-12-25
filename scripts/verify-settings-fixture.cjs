@@ -230,7 +230,7 @@ async function main() {
     await page.locator('#preview').click();
     assert.match(await page.locator('#notice').innerText(),/填写代理用户名和密码/);
     await proxyUser.fill('fixture-user');
-    await page.getByRole('tab',{name:'维护与 API',exact:true}).click();
+    await page.getByRole('tab',{name:'维护与更新',exact:true}).click();
     await page.locator('#preview').click();
     assert.equal(await page.getByRole('tab',{name:'访问与统计',exact:true}).getAttribute('aria-selected'),'true');
     assert.equal(await proxyUser.inputValue(),'fixture-user','partial credentials survive tab changes');
@@ -326,7 +326,7 @@ async function main() {
     const navigation = page.locator('#shell-nav');
     assert.equal(await navigation.count(), 1);
     assert.equal(await navigation.locator('a[href="#/settings"].active').count(), 1);
-    await page.getByRole('tab', {name: '维护与 API', exact: true}).click();
+    await page.getByRole('tab', {name: '维护与更新', exact: true}).click();
     const variant = page.getByLabel('Mihomo CPU 型号',{exact:true});
     assert.equal(await variant.inputValue(),'auto');
     await variant.selectOption('v1');
@@ -338,7 +338,7 @@ async function main() {
     await page.locator('#apply').click();await saved();
     assert.equal(submitted.at(-1).payload.patch.maintenance.core_variant,'v1');
     submitted.length=0;
-    await page.getByRole('tab', {name: '维护与 API', exact: true}).click();
+    await page.getByRole('tab', {name: '维护与更新', exact: true}).click();
     assert.equal(await page.getByLabel('Mihomo CPU 型号',{exact:true}).inputValue(),'v1');
     await page.getByRole('button', {name: '检查稳定版', exact: true}).click();
     await page.waitForFunction(() => document.querySelector('#notice')?.textContent.includes('RELEASE_NETWORK_TIMEOUT'));
@@ -357,11 +357,12 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('#maintenance-state')?.textContent.includes('v1.2.3'));
     assert.equal(await page.locator('#notice').innerText(), '核心维护已完成。');
     assert.match(await page.locator('#maintenance-state').innerText(),/指定目标 amd64-v1.*可手动切换同版本 CPU 型号/);
-    await page.getByText('本地文件更新（手动）', {exact:true}).click();
+    const localCore = page.locator('details.core-local').filter({has:page.getByLabel('Mihomo 官方 .gz 文件',{exact:true})});
+    await localCore.locator('summary').click();
     const localArchive=Buffer.alloc(1024*1024+17,123), localSha=crypto.createHash('sha256').update(localArchive).digest('hex');
     await page.getByLabel('Mihomo 官方 .gz 文件',{exact:true}).setInputFiles({name:'mihomo-linux-amd64-compatible-v1.2.4.gz',mimeType:'application/gzip',buffer:localArchive});
     assert.equal(await page.getByLabel('核心版本',{exact:true}).inputValue(),'v1.2.4');
-    await page.getByLabel('官方 SHA256',{exact:true}).fill(localSha);
+    await localCore.getByLabel('官方 SHA256',{exact:true}).fill(localSha);
     await page.getByRole('button',{name:'上传并安装 Mihomo',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('#maintenance-state')?.textContent.includes('当前 Mihomo v1.2.4'));
     assert.deepEqual(localOperations,['begin',...Array(Math.ceil(localArchive.length/16384)).fill('chunk'),'commit']);
@@ -386,7 +387,7 @@ async function main() {
     shell=await page.locator('#shell-nav').elementHandle();
     assert.equal(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-core-job')),null);
     assert.equal(coreMutations,mutationsBefore+1);
-    await page.getByRole('tab',{name:'维护与 API',exact:true}).click();
+    await page.getByRole('tab',{name:'维护与更新',exact:true}).click();
     // Authentication can expire during reconnect. Relogin/read recovery never resubmits.
     coreReads=0;coreGate=true;coreSuperseded=false;coreExpireOnSubmit=true;
     await page.getByRole('button',{name:'回退上一版本',exact:true}).click();
@@ -452,8 +453,8 @@ async function main() {
     await page.locator('#preview').click(); await page.getByText('配置已被其他操作修改。请刷新配置后重新编辑。', {exact: true}).waitFor();
     assert.equal(await page.locator('#preview-dialog').isVisible(), false);
     stale = false; await page.locator('#discard').click();
-    await page.getByRole('tab', {name: '维护与 API', exact: true}).click();
-    await page.getByLabel('API 实例名称', {exact: true}).waitFor();
+    await page.getByRole('tab', {name: '维护与更新', exact: true}).click();
+    assert.equal(await page.locator('[id^=setting-api-]').count(), 0);
     for (const label of ['检查稳定版', '安装 / 更新 Mihomo', '回退上一版本']) {
       assert.equal(await page.getByRole('button', {name: label, exact: true}).isVisible(), true);
     }
@@ -593,7 +594,7 @@ async function main() {
     console.log(JSON.stringify({syntheticOnly: true, nativeSettings: true, policyReset: true,
       nativePpsubSourceSwitch:true, openVpnUploadThenPreview:true, retryAndRelogin: true, desktopMobile: true, staleAndRollback: true, listenerReconnect: true,
       sharedShell: true, draftAcrossRoutes: true, backNavigationGuard: true, nativeModalFocusAndEscape: true, appearanceSelection: true, mobileMenu: true,
-      unmountDuringFetch: true, observerApiSettings: true, recheckPreservesDraft:true, staleCheckDistinguished:true, coreNetworkFailureAndRetry: true, coreRestartReconnect:true, coreTaskSurvivesReload:true, coreSupersededTaskIsolation:true, coreAuthenticationReconnect:true, coreMutationNeverReplayed:true, rateLimitRetryTime: true, manualCoreChunkUpload: true, passwordConfirmation: true, eightCharacterPassword: true, sevenCharacterPasswordRejected: true, proxySeparateCredentials:true, proxyFixedPortInfo:true, proxyCredentialValidation:true, proxySavedCredentialRetention:true, proxyExplicitCredentialClear:true, proxyDraftProtection:true, proxyUsernameVisibleAfterSave:true, proxyPasswordOnlyChange:true, pageErrors: errors}));
+      unmountDuringFetch: true, recheckPreservesDraft:true, staleCheckDistinguished:true, coreNetworkFailureAndRetry: true, coreRestartReconnect:true, coreTaskSurvivesReload:true, coreSupersededTaskIsolation:true, coreAuthenticationReconnect:true, coreMutationNeverReplayed:true, rateLimitRetryTime: true, manualCoreChunkUpload: true, passwordConfirmation: true, eightCharacterPassword: true, sevenCharacterPasswordRejected: true, proxySeparateCredentials:true, proxyFixedPortInfo:true, proxyCredentialValidation:true, proxySavedCredentialRetention:true, proxyExplicitCredentialClear:true, proxyDraftProtection:true, proxyUsernameVisibleAfterSave:true, proxyPasswordOnlyChange:true, pageErrors: errors}));
   } finally { for(const context of browser.contexts())for(const tab of context.pages())await tab.unrouteAll({behavior:'ignoreErrors'});await browser.close(); }
 }
 main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

@@ -60,8 +60,6 @@ class SettingsAdmin:
         self.lock = threading.Lock()
         self.active = None
         self.revision_sample = RevisionSample()
-        from history_store import HistorySummary
-        self.history_summary = HistorySummary(self.layout)
         from manage_acceptance import Acceptance
         self.acceptance = Acceptance(self.layout, self.system)
         self.start_job = start_job or self.schedule
@@ -92,12 +90,6 @@ class SettingsAdmin:
         try: expected = 'Bearer ' + self.layout.path('var/lib/paopaogw/core-token').read_text(encoding='ascii').strip()
         except (OSError, ValueError): return False
         return isinstance(authorization, str) and hmac.compare_digest(authorization.encode(), expected.encode())
-
-    def observer_token(self, body):
-        if body != {}: raise ManagementError('INVALID_CONFIG_REQUEST')
-        token = load_settings(self.layout)['api']['read_token']
-        if not token: raise ManagementError('OBSERVER_TOKEN_UNAVAILABLE')
-        return {'token': token}
 
     def show(self):
         value = self.manager.show(include_proxy_username=True)
@@ -153,7 +145,6 @@ class SettingsAdmin:
             value['access_mode'] = access_mode(self.layout)
         except (ManagementError, OSError, ValueError):
             value['access_mode'] = None
-        value['history'] = self.history_summary.read()
         return value
 
     def preview(self, body):
@@ -304,7 +295,6 @@ class SettingsAdmin:
             record(self.layout, 'settings', value)
             self.manager.progress = lambda stage: None
             self.diagnostics.progress = lambda stage: None
-            self.history_summary.invalidate()
             with self.lock: self.active = None
 
 
@@ -354,7 +344,6 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/api/preview': value = self.server.admin.preview(body)
             elif self.path == '/api/policy/preview': value = self.server.admin.policy.preview(body)
             elif self.path == '/api/apply': return self.respond(202, self.server.admin.submit(body))
-            elif self.path == '/api/observer-token': value = self.server.admin.observer_token(body)
             elif self.path == '/api/recheck':
                 if body != {}: raise ManagementError('INVALID_CONFIG_REQUEST')
                 value = self.server.admin.acceptance.check()

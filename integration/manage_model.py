@@ -12,8 +12,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from manage_common import ManagementError, read_bytes, digest
 
 PATHS = {'ini': 'etc/paopaogw/files/ppgw.ini', 'service': 'etc/paopaogw/service.env',
-         'api': 'etc/paopaogw/api.json', 'maintenance': 'etc/paopaogw/maintenance.json'}
-EXTRA_PATHS = ('etc/paopaogw/network', 'etc/paopaogw/read-token',
+         'maintenance': 'etc/paopaogw/maintenance.json'}
+EXTRA_PATHS = ('etc/paopaogw/network',
                'etc/paopaogw/files/ppsub.json', 'etc/paopaogw/files/clash-policy.json')
 # type, default, optional minimum/maximum or choices
 SCHEMA = {
@@ -37,13 +37,10 @@ SCHEMA = {
              'PPGW_ACCESS_MODE': ('choice', 'legacy', ('legacy', 'standalone', 'fakeip')),
              'TZ': ('timezone', 'Asia/Shanghai'), 'PPGW_WEB_LISTEN': ('endpoint', '0.0.0.0:80'),
              'PPGW_DNS_LISTEN': ('endpoint', '0.0.0.0:53')},
- 'api': {'enabled': ('bool', False), 'listen': ('ipv4', '127.0.0.1'), 'port': ('int', 8788, 1, 65535),
-         'name': ('name', 'LovestGateWay'), 'probe_urls': ('probe_urls', []), 'read_token': ('observer_token', '')},
- 'maintenance': {'history_enabled': ('bool', True), 'history_retention_days': ('int', 30, 1, 90),
-                 'auto_update': ('bool', True), 'timezone': ('timezone', 'Asia/Shanghai'),
+ 'maintenance': {'auto_update': ('bool', True), 'timezone': ('timezone', 'Asia/Shanghai'),
                  'core_variant': ('choice', 'auto', ('auto', 'v1', 'v2', 'v3'))},
 }
-SECRET_KEYS = {'clash_web_password', 'openport_auth', 'socks5_password', 'ovpn_password', 'suburl', 'read_token'}
+SECRET_KEYS = {'clash_web_password', 'openport_auth', 'socks5_password', 'ovpn_password', 'suburl'}
 BOX = {'route.block_bittorrent': 'bool', 'route.block_quic': 'bool', 'route.block_unknown': 'bool'}
 
 
@@ -97,18 +94,11 @@ def validate(namespace, key, value, stored=False):
         elif kind in {'int', 'optional_int'}:
             if kind == 'optional_int' and value == '': return value
             if type(value) is not int or not spec[2] <= value <= spec[3]: raise ValueError()
-        elif kind == 'probe_urls':
-            from gateway_api import valid_probe_url
-            if not isinstance(value, list) or len(value) > 16 or not all(valid_probe_url(x) for x in value): raise ValueError()
         else:
             if not isinstance(value, str) or len(value) > 8192 or any(ord(c) < 32 or ord(c) == 127 for c in value): raise ValueError()
             if not stored and value == '********': raise ValueError()
             if kind == 'choice' and value not in spec[2]: raise ValueError()
             if kind in {'ip', 'optional_ip'} and (value or kind == 'ip'): ipaddress.ip_address(value)
-            if kind == 'ipv4': ipaddress.IPv4Address(value)
-            if kind == 'name' and not 1 <= len(value) <= 100: raise ValueError()
-            if kind == 'observer_token' and not (stored and value == ''):
-                if not 32 <= len(value) <= 256 or any(not 33 <= ord(c) <= 126 for c in value): raise ValueError()
             if kind == 'optional_uuid' and value: uuid.UUID(value)
             if kind == 'auth' and value:
                 user, sep, password = value.partition(':')
@@ -168,8 +158,6 @@ def load_settings(layout):
         try:
             values = parse_assignments(raw) if namespace in {'ini', 'service'} else (json.loads(raw) if raw else {})
             if not isinstance(values, dict): raise ValueError()
-            if namespace == 'api':
-                values['read_token'] = read_bytes(layout, 'etc/paopaogw/read-token', b'').decode('ascii').strip()
             result[namespace] = {}
             for key, spec in SCHEMA[namespace].items():
                 value = values.get(key, spec[1])
@@ -278,7 +266,6 @@ def render_updates(layout, patch):
     for namespace, fields in patch.items():
         if not isinstance(fields, dict) or set(fields) - set(SCHEMA[namespace]): raise ManagementError('UNKNOWN_SETTING:' + namespace)
         for key, value in fields.items():
-            if namespace == 'api' and key == 'read_token' and value == '': continue
             value = validate(namespace, key, value)
             if value != current[namespace][key]: changes.setdefault(namespace, {})[key] = value
     requested_ipv6 = patch.get('service', {}).get('PPGW_IPV6')
@@ -286,10 +273,6 @@ def render_updates(layout, patch):
         network = read_bytes(layout, 'etc/paopaogw/network', b'')
         if (b'eth06' in network) != requested_ipv6: changes.setdefault('service', {})['PPGW_IPV6'] = requested_ipv6
     for namespace, fields in changes.items():
-        fields = dict(fields)
-        if namespace == 'api' and 'read_token' in fields:
-            updates['etc/paopaogw/read-token'] = (fields.pop('read_token') + '\n').encode('ascii')
-            if not fields: continue
         path = PATHS[namespace]; raw = read_bytes(layout, path, b'')
         if namespace in {'ini', 'service'}: updates[path] = render_assignments(raw, fields, namespace)
         else:

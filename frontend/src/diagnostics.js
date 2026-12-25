@@ -3,7 +3,7 @@ import {storageKey,pendingRecoveryJob} from './recovery-job.js';
 import {showDialog} from './dialog.js';
 import {showToast} from './feedback.js';
 export {pendingRecoveryJob} from './recovery-job.js';
-const services={'paopaogw':'转发核心','paopaogw-settings':'管理任务服务','paopaogw-subscription':'订阅任务服务','paopaogw-api':'观测 API','paopaogw-observe':'历史采集','paopaogw-maintenance':'核心维护','paopaogw-maintenance.timer':'维护计划'};
+const services={'paopaogw':'转发核心','paopaogw-settings':'管理任务服务','paopaogw-subscription':'订阅任务服务','paopaogw-maintenance':'核心维护','paopaogw-maintenance.timer':'维护计划'};
 const kinds={manual:'手动完整备份',config:'配置变更',deploy:'安装升级',restore:'恢复备份',recover:'中断事务恢复','restore-rescue':'恢复前救援备份',asset:'资源导入',policy:'策略变更','policy-reset':'策略重置',policy_reset:'策略重置',backup:'创建完整备份',gateway_check:'检查网关更新',gateway_update:'升级网关',gateway_update_local:'本地上传升级网关',check:'检查 Mihomo 版本',update:'更新 Mihomo',rollback:'回退 Mihomo','install-local':'本地安装 Mihomo',scheduled:'自动维护 Mihomo',apply:'应用策略',refresh_nodes:'订阅更新'};
 const sections={configuration:'配置与凭据',assets:'订阅与资源',program:'管理程序与页面',services:'服务定义',runtime_data:'运行数据'};
 const phases={queued:'等待处理',prepared:'准备恢复',validating:'校验',stopping:'停止受影响服务',saving:'保存备份',restoring:'恢复文件',applying:'应用',verifying:'验证运行状态',rolling_back:'回退',rollback_verifying:'验证回退结果',rollback_unconfirmed:'回退待核实',interrupted:'任务中断',complete:'完成',rolled_back:'已回退'};
@@ -19,7 +19,6 @@ const errors={
   NOTHING_TO_RECOVER:'没有待恢复的中断事务。',
   INVALID_TRANSACTION_JOURNAL:'事务记录无法校验，请使用管理脚本核对，勿重复应用。',
   READINESS_TIMEOUT:'转发核心未通过运行验收，请检查服务与端口占用。',
-  API_READINESS_TIMEOUT:'观测 API 未通过运行验收，请检查 API 服务与监听端口。',
   SERVICE_STATE_MISMATCH:'实际服务状态与恢复目标不同，请检查服务。',
   INTERRUPTED_CHECK_RECOVERY:'任务已中断，请核对事务恢复状态。',
   ROLLBACK_UNCONFIRMED:'回退后运行状态尚未确认，请预览中断事务恢复。',
@@ -176,12 +175,12 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
       if(impact.version_may_change)notes.push('程序与页面版本可能回到备份时的版本。');
       if(impact.settings_worker_restart_required)notes.push('当前管理任务服务会保留运行；完成后需要重启管理任务服务，以加载恢复后的程序。');
       if(impact.settings_worker_state_preserved)notes.push('管理任务服务的运行与开机启用状态保留当前值，作为本次恢复的明确例外；不会自动恢复为备份记录的状态。');
-      notes.push('将恢复并核对服务状态；目标核心与 API 启用时，还会验证其实际响应。');
+      notes.push('将恢复并核对服务状态；转发核心启用时，还会验证其实际响应。');
       if(impact.service_restart?.length)notes.push('需要恢复运行的服务：'+impact.service_restart.map(name=>services[name]||'管理服务').join('、')+'。');
       detail.append(el('ul',{},notes.map(text=>el('li',{text}))));apply.textContent=action==='restore'?'确认恢复此备份':'确认恢复中断事务';showDialog(dialog,trigger);
     }catch(error){if(!stopped)notice(error.message,'error');}finally{loading=false;controls();}
   }
-  function confirmBackup(){if(loading||pending)return;preview={action:'backup'};detail.replaceChildren(el('p',{text:'将短暂停止受影响服务，创建完整文件快照后恢复原服务状态，并验证转发核心与已启用 API。活动连接可能中断。'}),el('p',{text:'备份包含程序、配置、资源和运行数据，保存在本机受限目录中。'}));apply.textContent='确认创建完整备份';showDialog(dialog,backup);}
+  function confirmBackup(){if(loading||pending)return;preview={action:'backup'};detail.replaceChildren(el('p',{text:'将短暂停止受影响服务，创建完整文件快照后恢复原服务状态，并验证已启用的转发核心。活动连接可能中断。'}),el('p',{text:'备份包含程序、配置、资源和运行数据，保存在本机受限目录中。'}));apply.textContent='确认创建完整备份';showDialog(dialog,backup);}
   async function submitPreview(){
     if(!preview||pending||loading)return;const selected=preview;preview=null;dialog.close();
     const id=[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,'0')).join('');
@@ -200,7 +199,7 @@ export function mountDiagnostics(root,{initialTab='overview',hideTabs=false,onUn
         const kind=pending.kind;pending=null;persist();task.hidden=true;controls();
         if(value.status==='succeeded'){
           const acceptance=value.result?.acceptance||{},labels={verified:'验收通过',inactive:'目标未启用',staged:'暂存，未执行真实验收'};
-          const checks=[['services','服务状态'],['core','转发核心'],['api','观测 API']].map(([key,label])=>label+'：'+(labels[acceptance[key]]||'结果待核对')).join('；');
+          const checks=[['services','服务状态'],['core','转发核心']].map(([key,label])=>label+'：'+(labels[acceptance[key]]||'结果待核对')).join('；');
           notice((kinds[kind]||'管理操作')+'已完成。'+checks+'。','success');
           if(value.result?.settings_worker_restart_required)status.append(el('p',{text:'确认任务已完成后，在网关终端执行以下命令，以加载恢复后的管理程序，然后刷新页面：'}),el('code',{text:'sudo systemctl restart paopaogw-settings'}));
           if(value.result?.settings_worker_state_preserved)status.append(el('p',{text:'管理任务服务的运行与开机启用状态已保留当前值，未恢复为备份记录的状态；重启服务只会重新加载程序，不改变开机启用状态。'}));

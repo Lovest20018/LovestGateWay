@@ -54,7 +54,7 @@ class SubscriptionTests(unittest.TestCase):
                      patch.object(manager,'node_cache',return_value={'subscriptions':[]}) as node_cache, \
                      patch.object(manager,'current_config',side_effect=AssertionError('full config')), \
                      patch.object(manager.core,'request',side_effect=AssertionError('duplicate core request')):
-                    for authorization,expected in [(None,401),('Bearer observer-token',401),('Bearer '+'a'*64,200)]:
+                    for authorization,expected in [(None,401),('Bearer invalid-token',401),('Bearer '+'a'*64,200)]:
                         connection=HTTPConnection('127.0.0.1',server.server_port,timeout=3)
                         connection.request('GET','/api/providers',headers={} if authorization is None else {'Authorization':authorization})
                         response=connection.getresponse();self.assertEqual(response.status,expected);response.read();connection.close()
@@ -94,7 +94,7 @@ class SubscriptionTests(unittest.TestCase):
                 self.assertTrue(manager.authenticated('Bearer ' + digest))
                 self.assertFalse(manager.authenticated(None))
                 self.assertFalse(manager.authenticated('Bearer panel-password'))
-                self.assertFalse(manager.authenticated('Bearer observer-token'))
+                self.assertFalse(manager.authenticated('Bearer invalid-token'))
                 self.assertFalse(manager.authenticated('Bearer 非法字符'))
 
     def test_complete_clash_sources_show_status_and_lock_the_editor(self):

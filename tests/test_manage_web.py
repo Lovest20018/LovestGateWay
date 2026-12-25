@@ -137,9 +137,9 @@ class WebSettingsTests(unittest.TestCase):
             self.assertEqual(value['management']['state'],'unknown')
 
     def test_auxiliary_services_and_source_reset_are_in_preview(self):
-        value = self.admin.preview(self.request({'maintenance': {'auto_update': False}, 'api': {'name': 'Fixture'}}))
+        value = self.admin.preview(self.request({'maintenance': {'auto_update': False}}))
         self.assertEqual(value['effects']['core'], 'none')
-        self.assertEqual(value['effects']['services'], ['api', 'maintenance_timer'])
+        self.assertEqual(value['effects']['services'], ['maintenance_timer'])
         self.layout.path('etc/paopaogw/files/clash-policy.json').write_text('{}')
         request = self.request({'ini': {'mode': 'suburl', 'suburl': 'https://example.net/config'}})
         with self.assertRaisesRegex(ManagementError, 'SOURCE_CONFLICT'): self.admin.preview(request)

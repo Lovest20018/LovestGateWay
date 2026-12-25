@@ -16,7 +16,7 @@ import logging
 from manage_common import Layout, ManagementError, require_idle, MANAGEMENT_BODY_BYTES, operation_lock as management_lock
 from manage_model import parse_assignments, settings_revision
 from urllib.parse import urlsplit
-from gateway_api import CoreClient, ApiError
+from core_client import CoreClient, ApiError
 
 CONFIG = Path('/etc/paopaogw/files/ppgw.ini')
 FILES = CONFIG.parent

@@ -48,7 +48,7 @@ const diagnosticsTabs=[
   ['backups','备份与恢复'],
   ['recent','操作记录'],
 ];
-const settingsTabNames={access:'访问与统计',network:'网络与出站',advanced:'高级选项',maintenance:'维护与 API'};
+const settingsTabNames={access:'访问与统计',network:'网络与出站',advanced:'高级选项',maintenance:'维护与更新'};
 const subscriptionTabNames={editor:'策略编辑',source:'配置来源'};
 const modeSummary=data=>data?.ppsub?'LovestSub':({free:'直连',socks5:'SOCKS5',ovpn:'OpenVPN',yaml:'本地 YAML',suburl:'订阅'})[data?.mode]||data?.mode||'等待连接';
 

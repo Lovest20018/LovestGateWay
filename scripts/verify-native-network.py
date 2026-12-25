@@ -136,7 +136,7 @@ def main():
     from manage_common import Layout, operation_lock
     from manage_model import load_settings
     from manage_runtime import System
-    from gateway_api import CoreClient
+    from core_client import CoreClient
     layout = Layout()
     settings = load_settings(layout)
     allowed_modes = {'suburl', 'yaml'} if args.fixture_only else {'suburl'}

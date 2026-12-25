@@ -47,7 +47,7 @@ def main():
     token = Path('/var/lib/paopaogw/core-token')
     pending = token.with_suffix('.new')
     pending.write_text(hashlib.sha256(password.encode()).hexdigest())
-    os.chmod(pending, 0o640)
+    os.chmod(pending, 0o600)
     pending.replace(token)
     os.environ['PPGW_REVISION_KEY'] = Path('/etc/paopaogw/revision-key').read_text().strip()
     Path('/var/lib/paopaogw/logs').mkdir(mode=0o750, exist_ok=True)

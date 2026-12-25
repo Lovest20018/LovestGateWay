@@ -59,7 +59,7 @@ async function main() {
     await sessions.install(page);
     const open = async () => {
       await page.goto(origin+'/ui/#/settings');
-      await page.getByRole('tab',{name:'维护与 API',exact:true}).click();
+      await page.getByRole('tab',{name:'维护与更新',exact:true}).click();
       await page.locator('#gateway-release-check').waitFor();
     };
     await open();
@@ -81,7 +81,7 @@ async function main() {
     pause=false;
     await page.waitForFunction(()=>document.querySelector('#notice')?.textContent.includes('升级完成'),null,{timeout:20000});
     assert.equal(posts.length,2,'refresh and lost response must never repeat POST');
-    await page.getByRole('tab',{name:'维护与 API',exact:true}).click();
+    await page.getByRole('tab',{name:'维护与更新',exact:true}).click();
     await page.getByText('升级成功；请刷新页面加载新版界面。',{exact:true}).waitFor();
     assert.equal(await page.locator('#gateway-release-install').isDisabled(),true);
     await page.screenshot({path:path.join(output,'gateway-update-desktop.png')});

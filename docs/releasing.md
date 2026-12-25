@@ -10,7 +10,7 @@
 4. 安装包、对应源码包、两份 SHA256 文件、在线入口 `install.sh` 及 `release-manifest.json` 必须齐全。清单记录版本、提交、架构、上游已审查基线、源码内容摘要和附件哈希。上传后验证服务器返回的大小与 SHA256，之后才公开。
 5. 发布不升级任何服务器。部署前按 [Debian 部署](debian-deployment.md) 核对包摘要、备份与适用架构，部署后验收配置、服务和流量。
 
-工作流复用 [Debian CI](../.github/workflows/debian.yml)，执行公开源码路径检查、Python/前端/Rust 测试、API 契约检查、Linux 构建和打包。正式版本编入核心与包元数据；普通 CI 使用 `dev-提交号`。目前正式包仅支持 amd64，不发布 ISO，也不推送 Docker Hub。
+工作流复用 [Debian CI](../.github/workflows/debian.yml)，执行公开源码路径检查、Python/前端/Rust 测试、Linux 构建和打包。正式版本编入核心与包元数据；普通 CI 使用 `dev-提交号`。目前正式包仅支持 amd64，不发布 ISO，也不推送 Docker Hub。
 
 ## 一致性检查和失败处理
 

@@ -13,14 +13,32 @@ def generated(path):
     return '__pycache__' in path.split('/') or path.endswith(('.pyc', '.pyo'))
 
 ROOTS = ('etc/paopaogw', 'usr/local/lib/paopaogw', 'var/lib/paopaogw')
-UNITS = ('paopaogw.service', 'paopaogw-api.service', 'paopaogw-subscription.service',
+UNITS = ('paopaogw.service', 'paopaogw-subscription.service',
          'paopaogw-settings.service',
-         'paopaogw-observe.service', 'paopaogw-maintenance.service', 'paopaogw-maintenance.timer',
+         'paopaogw-maintenance.service', 'paopaogw-maintenance.timer',
          'paopaogw-core-action@.service', 'paopaogw-gateway-update@.service')
 EXACT = {'usr/local/bin/ppgw-admin', *(f'etc/systemd/system/{name}' for name in UNITS)}
 
 
+# Older snapshots may reference the retired units with or without the suffix.
+RETIRED_UNITS = ('paopaogw-api.service', 'paopaogw-observe.service')
+RETIRED_MODULES = tuple(f'usr/local/lib/paopaogw/{name}.py'
+                        for name in ('gateway_api', 'staged_probe', 'observe', 'history_store'))
+RETIRED_FILES = {'etc/paopaogw/api.json', 'etc/paopaogw/read-token',
+                 *(f'etc/systemd/system/{name}' for name in RETIRED_UNITS)}
+
+
+def retired(path):
+    return path in RETIRED_FILES or path.startswith('var/lib/paopaogw/history/')
+
+
+def current_services(states):
+    return {name: state for name, state in states.items()
+            if name.removesuffix('.service') + '.service' not in RETIRED_UNITS}
+
+
 def managed(path):
+    if retired(path): return False
     return (path in EXACT or any(path == root or path.startswith(root + '/') for root in ROOTS)) and not (
         path.startswith('var/lib/paopaogw/admin/') or path in {'usr/local/lib/paopaogw/bin/clash',
         'usr/local/lib/paopaogw/bin/clash.previous'})
@@ -93,61 +111,65 @@ class BackupStore:
         try: value = json.loads(read_bytes(self.layout, f'{self.base}/{identifier}/index.json', limit=8*1024*1024))
         except (OSError, ValueError): raise ManagementError('INVALID_BACKUP') from None
         if not isinstance(value, dict) or not isinstance(value.get('files'), dict): raise ManagementError('INVALID_BACKUP')
-        for path, record in value['files'].items():
+        for path, record in list(value['files'].items()):
+            if retired(path):
+                self.layout.path(path)
+                del value['files'][path]
+                continue
             if not managed(path): raise ManagementError('UNMANAGED_BACKUP_PATH')
             self.layout.path(path)
             if record is not None:
                 if not re.fullmatch(r'\d{6}', record.get('data', '')): raise ManagementError('INVALID_BACKUP')
                 raw = read_bytes(self.layout, f'{self.base}/{identifier}/data/{record["data"]}', limit=512 * 1024 * 1024)
                 if raw is None or digest(raw) != record.get('sha256'): raise ManagementError('BACKUP_CHECKSUM_MISMATCH')
+        metadata = value.get('metadata', {})
+        if isinstance(metadata, dict) and isinstance(metadata.get('services'), dict):
+            metadata['services'] = current_services(metadata['services'])
         return value
+
+    def restore_index(self, identifier):
+        # Old Python programs import the removed facade and the old core unit
+        # requires its group. Restore data without downgrading this installation.
+        target = self.index(identifier)
+        if any(target['files'].get(path) for path in RETIRED_MODULES):
+            target['files'] = {p: r for p, r in target['files'].items()
+                               if p not in EXACT and not p.startswith((
+                                   'usr/local/lib/paopaogw/', 'var/lib/paopaogw/clash/clash-dashboard/ui/'))}
+            target['preserve_program'] = True
+        return target
+
     def service_plan(self, identifier, target, before):
         """Derive the same service choices for preview and execution before stopping."""
         if target.get('full'):
-            return target.get('metadata', {}).get('services', before)
+            return current_services(target.get('metadata', {}).get('services', before))
         from manage_model import PATHS, SCHEMA, validate
         desired = {unit: dict(state) for unit, state in before.items()}
         files = target['files']
-        api, maintenance = PATHS['api'], PATHS['maintenance']
-        if api not in files and maintenance not in files: return desired
+        path = PATHS['maintenance']
+        if path not in files: return desired
 
-        def switches(namespace, *keys):
-            path = PATHS[namespace]
-            def decode(raw):
-                data = json.loads(raw) if raw else {}
-                if not isinstance(data, dict): raise ManagementError('INVALID_BACKUP')
-                return {key: validate(namespace, key, data.get(key, SCHEMA[namespace][key][1]), stored=True)
-                        for key in keys}
+        def auto_update(raw):
+            data = json.loads(raw) if raw else {}
+            if not isinstance(data, dict): raise ManagementError('INVALID_BACKUP')
+            default = SCHEMA['maintenance']['auto_update'][1]
+            return validate('maintenance', 'auto_update', data.get('auto_update', default), stored=True)
 
-            if path not in files:
-                return decode(read_bytes(self.layout, path)), set()
-            record = files[path]
-            raw = read_bytes(self.layout, f'{self.base}/{identifier}/data/{record["data"]}') if record else None
-            restored = decode(raw)
-            try: current = decode(read_bytes(self.layout, path))
-            except ValueError: current = {}  # a backup can repair invalid settings
-            return restored, {key for key in keys if current.get(key) != restored[key]}
-
-        def select(unit, enabled):
-            desired[unit] = {'active': enabled, 'enabled': enabled}
-
-        options, changed = switches('api', 'enabled')
-        tasks, task_changes = switches('maintenance', 'history_enabled', 'auto_update')
-        if 'enabled' in changed:
-            select('paopaogw-api', options['enabled'])
-        if 'enabled' in changed or 'history_enabled' in task_changes:
-            select('paopaogw-observe', options['enabled'] and tasks['history_enabled'])
-        if 'auto_update' in task_changes:
-            select('paopaogw-maintenance.timer', tasks['auto_update'])
+        record = files[path]
+        saved = read_bytes(self.layout, f'{self.base}/{identifier}/data/{record["data"]}') if record else None
+        enabled = auto_update(saved)
+        try: current = auto_update(read_bytes(self.layout, path))
+        except ValueError: current = None
+        if current != enabled:
+            desired['paopaogw-maintenance.timer'] = {'active': enabled, 'enabled': enabled}
         return desired
 
     def restore(self, identifier, expected=None):
         with operation_lock(self.layout):
-            value = self.index(identifier)
+            value = self.restore_index(identifier) if expected is None else self.index(identifier)
             # Validate every target before restoring the first file.
             if expected is not None:
                 for path, allowed in expected.items():
-                    if generated(path): continue  # compatibility with early snapshots containing bytecode
+                    if generated(path) or retired(path): continue  # compatibility with early snapshots containing bytecode
                     raw = read_bytes(self.layout, path, limit=512 * 1024 * 1024)
                     actual = None if raw is None else digest(raw)
                     if actual not in allowed: raise ManagementError('EXTERNAL_CONFIG_CONFLICT')

@@ -77,7 +77,7 @@ class NativeReloadTests(unittest.TestCase):
         system.preflight = Mock()
         active = ('paopaogw', 'paopaogw-settings', 'paopaogw-subscription', 'paopaogw-maintenance.timer')
         system.status = lambda: {unit: {'active': unit in active, 'enabled': unit in active}
-                                 for unit in (*active, 'paopaogw-api', 'paopaogw-observe')}
+                                 for unit in active}
         self.admin = SimpleNamespace(core=system.client())
         proc_path = lambda path: self.proc if str(path) == '/proc' else Path(path)
         admin_state = layout.path('var/lib/paopaogw/admin')

@@ -148,7 +148,7 @@ def safe_changes(changes):
     for namespace, fields in result.items():
         for key in fields:
             kind = SCHEMA.get(namespace, {}).get(key, ('',))[0]
-            if key in SECRET_KEYS or 'url' in kind or kind in {'secret', 'auth', 'observer_token'} or any(
+            if key in SECRET_KEYS or 'url' in kind or kind in {'secret', 'auth'} or any(
                     part in key.lower() for part in ('password', 'username', 'token', 'uuid')):
                 fields[key] = '已修改'
     return result
@@ -157,11 +157,9 @@ def safe_changes(changes):
 def effects(preview):
     changes = preview.get('changes', {})
     services = []
-    if changes.get('api'): services.append('api')
     maintenance = changes.get('maintenance', {})
-    if 'enabled' in changes.get('api', {}) or set(maintenance) & {'history_enabled', 'history_retention_days'}: services.append('history')
     if 'auto_update' in maintenance: services.append('maintenance_timer')
-    if 'TZ' in changes.get('service', {}): services.extend(['subscription', 'history'])
+    if 'TZ' in changes.get('service', {}): services.append('subscription')
     return {'core': preview['action'], 'services': list(dict.fromkeys(services)),
             'web_listen': changes.get('service', {}).get('PPGW_WEB_LISTEN'),
             'access_changed': bool(set(changes.get('ini', {})) & {'admin_cidr', 'clash_web_password'}),
@@ -188,17 +186,10 @@ def application(preview, system, layout):
     # settings while a disabled/inactive auxiliary service remains stopped.
     if layout.live:
         changes = preview.get('changes', {})
-        target = load_settings(layout)
-        for namespace, fields in changes.items(): target[namespace].update(fields)
-        api, maintenance = changes.get('api', {}), changes.get('maintenance', {})
-        if api: affects('api', None if 'enabled' in api else 'paopaogw-api')
+        maintenance = changes.get('maintenance', {})
         if 'TZ' in changes.get('service', {}):
             affects('subscription', 'paopaogw-subscription')
-            affects('history', 'paopaogw-observe')
-        if 'enabled' in api or 'history_enabled' in maintenance: affects('history')
         if 'auto_update' in maintenance: affects('maintenance_timer')
-        if ('history_retention_days' in maintenance and target['api']['enabled']
-                and target['maintenance']['history_enabled']): affects('history', 'paopaogw-observe')
     services = list(dict.fromkeys(services))
     possible = [name for name in dict.fromkeys(possible) if name not in services]
     return {'action': action if action != 'none' else 'auxiliary' if services else 'none',

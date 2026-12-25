@@ -11,7 +11,7 @@ import sys
 import time
 
 PRIMARY = ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings')
-OPTIONAL = ('paopaogw-api', 'paopaogw-observe', 'paopaogw-maintenance.timer')
+OPTIONAL = ('paopaogw-maintenance.timer',)
 
 
 def run(*args, check=True, timeout=150):
@@ -73,8 +73,7 @@ def main():
             settings = load_settings(Layout())
             for key in ('openport', 'udp_enable', 'net_rec'): assert not settings['ini'][key]
             assert not settings['service']['PPGW_IPV6']
-            assert not settings['maintenance']['history_enabled'] and not settings['maintenance']['auto_update']
-            assert not settings['api']['enabled'] and settings['api']['listen'] == '127.0.0.1'
+            assert not settings['maintenance']['auto_update']
             assert len(settings['ini']['clash_web_password']) == 8
             assert settings['ini']['clash_web_password'] not in result.stdout + result.stderr
             passed('fresh_disabled_installs_minimal_defaults_without_starting_or_enabling_services')
@@ -83,7 +82,7 @@ def main():
             assert '升级完成' in result.stdout and 'http://' in result.stdout
             assert_states(True, False)
             assert config_digest() == report['configuration']
-            passed('manual_starts_three_primary_services_without_boot_links_optional_api_off')
+            passed('manual_starts_three_primary_services_without_boot_links')
         elif args.phase == 'manual-boot':
             assert_states(False, False)
             passed('manual_services_stay_stopped_after_systemd_container_restart')
@@ -96,9 +95,9 @@ def main():
             from manage_common import Layout
             from manage_model import load_settings
             from manage_runtime import System
-            system = System(Layout()); system.wait(load_settings(Layout())); system.wait_api(load_settings(Layout()))
+            system = System(Layout()); system.wait(load_settings(Layout()))
             assert_states(True, True)
-            passed('auto_primary_services_start_and_pass_core_readiness_optional_api_off')
+            passed('auto_primary_services_start_and_pass_core_readiness')
             run('systemctl', 'stop', 'paopaogw-settings')
             before = states()
             result = install('--yes')

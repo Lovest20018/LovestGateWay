@@ -158,7 +158,7 @@ const defaults=JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"
     // Keep the local submission lock before a Mihomo task ID has returned, including rejected writes.
     await page.locator('#shell-nav [data-route=settings]').click();
     const maintenanceReady=page.waitForResponse(response=>response.url().endsWith('/subscription/maintenance')&&response.status()===200);
-    await page.getByRole('tab',{name:'维护与 API',exact:true}).click();await maintenanceReady;
+    await page.getByRole('tab',{name:'维护与更新',exact:true}).click();await maintenanceReady;
     const rollback=page.getByRole('button',{name:'回退上一版本',exact:true}),check=page.getByRole('button',{name:'检查稳定版',exact:true});
     const coreWritesBefore=writes.filter(row=>row.target.includes('/core/')).length;
     for(const reject of [false,true]){

@@ -65,8 +65,9 @@ else:
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
     const policies=page.locator('.policy-groups[data-group-section=policy]');
     assert.deepEqual(await page.locator('[data-editor-section]').evaluateAll(sections=>sections.map(section=>section.dataset.editorSection)),['subs','policy-groups','node-groups','rules']);
-    assert.equal(await policies.getByText('暂无策略组。',{exact:true}).isVisible(),true);
+    assert.equal(await policies.getByText(/^暂无策略组。/).isVisible(),true);
     assert.equal(await policies.locator('.item[open]').count(),0);
+    await page.getByRole('button',{name:'原始文本',exact:true}).click();
     assert.equal(await page.locator('.editor-section > .item[open]').count(),3);
     for(const width of [320,375]){
       await page.setViewportSize({width,height:700});
@@ -87,6 +88,7 @@ else:
       await groupName.fill('Typed after file chosen');await release('delayed-import-edit.json');
       assert.equal(await groupName.inputValue(),'Typed after file chosen','late file read must not overwrite newer form input');
       assert.match(await page.locator('[data-import-status]').textContent(),/已取消迟到的导入/);
+      await groupName.blur();
       await chooseDelayed('delayed-import-reload.json','Late import must not replace reloaded document',true);
       await page.getByRole('button',{name:'重新读取',exact:true}).click();await confirmation('重新读取配置','放弃并重新读取').click();await ready();await release('delayed-import-reload.json');
       assert.equal(await groupName.inputValue(),'Main','late import must not overwrite a newer server reload');
@@ -118,7 +120,7 @@ else:
       await advanced.locator('textarea').fill(JSON.stringify(value));await advanced.getByRole('button',{name:'应用 JSON 修改',exact:true}).click();
       await page.locator('#shell-nav [data-route="overview"]').click();await confirmation('离开当前页面','取消').click();assert.equal(new URL(page.url()).hash,'#/subscriptions','JSON edits participate in draft navigation protection');
     }
-    const fill=async(scope,key,value)=>{if(await scope.evaluate(node=>node.tagName==='DETAILS'&&!node.open))await scope.locator(':scope > summary').click();const control=scope.locator('[data-field="'+key+'"]');if(key==='url'&&await control.getAttribute('readonly')!==null&&await scope.getByRole('button',{name:'修改地址',exact:true}).count())await scope.getByRole('button',{name:'修改地址',exact:true}).click();await control.fill(value);};
+    const fill=async(scope,key,value)=>{if(await scope.evaluate(node=>node.tagName==='DETAILS'&&!node.open))await scope.locator(':scope > summary > strong').click();const control=scope.locator('[data-field="'+key+'"]');if(key==='url'&&await control.getAttribute('readonly')!==null&&await scope.getByRole('button',{name:'修改地址',exact:true}).count())await scope.getByRole('button',{name:'修改地址',exact:true}).click();await control.fill(value);if(key==='name'||key==='fixrule')await control.blur();};
     const provider=page.locator('.subs .item').first(),group=page.locator('.groups .item').first();
     await fill(provider,'url','https://example.com/edited-provider');
     await fill(provider,'name','Edited airport');await provider.locator('[data-field="isforced"]').check();await page.getByLabel('Edited airport 更新方式',{exact:true}).selectOption('auto');await page.getByLabel('Edited airport 自动更新间隔',{exact:true}).fill('7h');
@@ -213,10 +215,9 @@ else:
     await include.locator(':scope > .btn').click();
     assert.deepEqual(await include.locator('datalist option').evaluateAll(options=>options.map(option=>option.value)),['Edited Main','Automated backup','DIRECT','REJECT','N1']);
     await include.locator('[data-field=include]').fill('Edited Main');await include.locator('[data-field=include]').press('Enter');
-    await fill(routed,'name','');await routed.locator(':scope > summary > strong').click();assert.equal(await routed.evaluate(node=>node.open),false);
-    await save.click();await routed.locator('[data-field=name][aria-invalid=true]').waitFor();
-    assert.equal(await routed.locator('[data-field=name]').evaluate(node=>document.activeElement===node),true);
-    assert.match(await routed.locator('[data-editor-issue]').textContent(),/^策略组第 1 项/);
+    await fill(routed,'name','');await routed.locator('[data-field=name][aria-invalid=true]').waitFor();
+    await page.getByText('组名称不能为空，已保留原名称。',{exact:true}).first().waitFor();
+    await save.click();assert.equal(await preview.isVisible(),false);
     await fill(routed,'name','Route policy');
     await routed.getByRole('button',{name:'复制',exact:true}).click();
     const policyCopy=policies.locator('.item').last();
@@ -236,6 +237,7 @@ else:
       }
     }
     await page.setViewportSize({width:1440,height:950});
+    await page.getByRole('button',{name:'原始文本',exact:true}).click();
     await page.getByRole('button',{name:'添加规则',exact:true}).click();
     const newRule=page.locator('.rules .item').last();
     await newRule.getByLabel('规则类型',{exact:true}).selectOption('rule-set');
@@ -246,8 +248,8 @@ else:
     await fill(newRule,'name','Rules');
     await fill(newRule,'url','https://example.com/new-rule-set');
     await page.getByRole('button',{name:'保存并应用',exact:true}).click();
-    const issue=await page.locator('[data-editor-issue]').textContent();
-    assert.match(issue,/规则集名称重复/);
+    const issue=await page.getByText(/已存在名为「Rules」的规则集/).first().textContent();
+    assert.match(issue,/请改用其他名称/);
     assert.doesNotMatch(issue,/DUPLICATE_RULE_PROVIDER/);
     assert.equal(await newRule.locator('[data-field=name]').getAttribute('aria-invalid'),'true');
     assert.equal(await page.locator('#preview-dialog').isVisible(),false);
@@ -262,7 +264,7 @@ else:
     assert.equal(await page.locator('.source-editor select').evaluateAll(controls=>controls.filter(control=>control.selectedIndex===-1).length),0);
     await fill(page.locator('.monitor fieldset').nth(1),'password','fixture-password-123456');await page.locator('.monitor fieldset').nth(1).locator('[data-field="cipher"]').selectOption('aes-128-gcm');await fill(page.locator('.monitor fieldset').nth(2),'hour','5');
     await page.getByRole('button',{name:'保存并应用',exact:true}).click();await page.locator('#preview-dialog').waitFor({state:'visible'});
-    await page.locator('.groups .item').first().locator('[data-field="name"]').evaluate(node=>{node.value='Edited after preview';node.dispatchEvent(new Event('input',{bubbles:true}));});await page.locator('#apply').click();
+    await page.locator('.groups .item').first().locator('[data-field="name"]').evaluate(node=>{node.value='Edited after preview';node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));});await page.locator('#apply').click();
     await page.getByText('编辑内容已变化，请重新预览后再确认应用。',{exact:true}).waitFor();assert.equal(operation,null,'a stale modal preview cannot apply an older editor document');
     await fill(page.locator('.groups .item').first(),'name','Edited Main');
     await page.getByRole('button',{name:'保存并应用',exact:true}).click();await page.locator('#preview-dialog').waitFor({state:'visible'});await page.locator('#apply').click();await page.getByText('Synthetic editor saved',{exact:true}).waitFor();await ready();

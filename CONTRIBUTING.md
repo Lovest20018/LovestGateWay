@@ -8,10 +8,10 @@ LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常�
 | --- | --- |
 | `sniffbox/` | Rust 工作区：转发核心、DNS、运行接口及 LovestSub CLI |
 | `frontend/` | 全部面板源码（含主题、网关设置和订阅面板）、构建器及前端单元测试 |
-| `integration/` | Python 管理、配置事务、订阅、观测 API、历史采集及 API 契约夹具 |
+| `integration/` | Python 管理、配置事务、订阅及本机核心通信 |
 | `deploy/debian/` | Debian 安装、升级、卸载和 systemd 服务 |
 | `FILES/` | 保留的运行时控制脚本、基础配置与共享字体/图标资源（`ppg.sh`、`nft.sh`、`base.yaml` 等） |
-| `scripts/`、`tests/` | 打包、契约、合成浏览器/CLI 验证及 Python 测试 |
+| `scripts/`、`tests/` | 打包、合成浏览器/CLI 验证及 Python 测试 |
 | `docs/` | 使用、开发、专项参考与各版本发布说明 |
 | `.github/` | Debian CI、正式发布、按需上游只读对照及历史基线台账 |
 | `dist/` | 本地生成的包、截图和测试证据，已忽略 |
@@ -20,21 +20,18 @@ LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常�
 
 ## 开发环境与检查
 
-完整验证使用 Linux、Rust（以工作区与 CI 配置为准）、Node.js 24 和 Python 3。YAML / API 契约检查需要 PyYAML、jsonschema；浏览器验证另需 Playwright 和 Chrome。Node.js 只用于构建与测试，不是生产服务依赖。
+完整验证使用 Linux、Rust（以工作区与 CI 配置为准）、Node.js 24 和 Python 3。YAML 检查需要 PyYAML；浏览器验证另需 Playwright 和 Chrome。Node.js 只用于构建与测试，不是生产服务依赖。
 
 建议在 Python 虚拟环境中安装开发依赖：
 
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install PyYAML jsonschema
+python -m pip install PyYAML
 python -m unittest discover -s tests -v
 node --test frontend/tests/*.test.mjs
 node frontend/build.mjs --output dist/dev-ui
 python scripts/check-public-source.py
-python scripts/export-api-contract.py
-python scripts/check-api-contract.py
-git diff --exit-code -- docs/openapi-v1.json integration/fixtures
 ```
 
 ```sh

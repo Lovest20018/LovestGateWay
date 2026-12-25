@@ -8,7 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'integration'))
 from manage_common import Layout, ManagementError, operation_lock
 from manage_assets import import_asset
-from gateway_api import core_base_url
+from core_client import core_base_url
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,7 +42,7 @@ class CliTests(unittest.TestCase):
         env.write_text('PPGW_WEB_LISTEN="127.0.0.1:80@evil"\n')
         with self.assertRaises(ManagementError): core_base_url(env)
 
-    def test_api_name_matches_runtime_contract_and_ipv6_readiness_url_shape(self):
+    def test_retired_namespace_is_not_writable(self):
         payload = {'api': {'name': 'x' * 101}}
         from manage_model import render_updates
         with self.assertRaises(ManagementError): render_updates(self.layout, payload)

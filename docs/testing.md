@@ -4,26 +4,23 @@
 
 ## 本地检查
 
-在 Debian 上运行本节 Python 检查前，安装 `python3-yaml` 和 `python3-jsonschema`。
+在 Debian 上运行本节 Python 检查前，安装 `python3-yaml`。
 
 ```sh
 python3 -m unittest discover -s tests -v
 node --test frontend/tests/*.test.mjs
 python3 scripts/check-public-source.py
-python3 scripts/export-api-contract.py
-python3 scripts/check-api-contract.py
-git diff --exit-code -- docs/openapi-v1.json integration/fixtures
 node --check frontend/src/gateway.js
 node --check frontend/src/ppsub-panel.js
 ```
 
 浏览器会话使用真实 Rust HTTP 测试核对登录、限速、同源边界、远端永久 Bearer 拒绝和 Cookie 撤销；实际 SSE socket 覆盖注销、改密和到期后断开。`node scripts/verify-browser-sessions.cjs dist/test-ui` 额外核对刷新恢复、HttpOnly、旧凭据清理、偏好保留和注销失败重试。其合成 API 不替代服务端认证测试，接口约定见[浏览器管理会话](browser-sessions.md)。
 
-`check-api-contract.py` 需要 `PyYAML` 和 `jsonschema`。开发与完整测试使用 Node.js 24，与 CI 和 frontend/package.json 保持一致；单独运行面板构建脚本仍兼容 Node.js 18+；不需要安装 npm 依赖，Node 不属于生产运行依赖。`PPGW_NODE` 可指定构建解释器。确定性样例来自合成核心与实际 HTTP handler，不代表外部网络或真实部署已经通过验收。
+开发与完整测试使用 Node.js 24，与 CI 和 frontend/package.json 保持一致；单独运行面板构建脚本仍兼容 Node.js 18+；不需要安装 npm 依赖，Node 不属于生产运行依赖。`PPGW_NODE` 可指定构建解释器。确定性样例来自合成核心与实际 HTTP handler，不代表外部网络或真实部署已经通过验收。
 
 受限 Mihomo 热加载的真实连接与完整 Debian 服务验收分别使用 `scripts/verify-mihomo-reload.py` 和 `scripts/verify-mihomo-policy-linux.py`，运行条件与覆盖边界见[热加载说明](mihomo-reload-assessment.md)。只在一次性隔离环境运行失败注入，不对现用配置执行此类实验。
 
-`python3 scripts/verify-failover-fixture.py --binary /path/to/sniffbox` 在 Linux 的临时 Unix socket 上运行真实 LovestSub CLI，使用合成控制器验证健康节点不切换、当前节点失败时只切指定组、全部失败时保留选择。不会连接真实 Mihomo、发起出口探测或关闭真实连接。历史指标测试覆盖分页游标、重复结果去重、跨进程计数器增量、归零/缺口、过期与连接容量；概览浏览器回归覆盖历史指标和时间范围切换、鉴权、取消及手机布局。
+`python3 scripts/verify-failover-fixture.py --binary /path/to/sniffbox` 在 Linux 的临时 Unix socket 上运行真实 LovestSub CLI，使用合成控制器验证健康节点不切换、当前节点失败时只切指定组、全部失败时保留选择。不会连接真实 Mihomo、发起出口探测或关闭真实连接。
 
 ```sh
 node frontend/build.mjs
@@ -59,7 +56,6 @@ node scripts/verify-subscription-drafts.cjs dist/test-ui
 node scripts/verify-source-editor.cjs dist/test-ui
 node scripts/verify-complex-editor.cjs dist/test-ui
 node scripts/verify-diagnostics-fixture.cjs dist/test-ui
-node scripts/verify-observer-api-fixture.cjs dist/test-ui
 ```
 
 `PPGW_PLAYWRIGHT_MODULE` 和 `PPGW_PYTHON` 可指定本地工具位置。生成资源、截图和日志保存在被忽略的 `dist/` 中。
@@ -87,8 +83,6 @@ node scripts/verify-observer-api-fixture.cjs dist/test-ui
 ## 隔离运行验证
 
 安装包可用暂存根目录检查文件布局、摘要及升级保留行为。真实 systemd、服务权限和透明转发验证需要独立 Debian 环境及可丢弃客户端；不能以本机 API 或显式代理成功代替完整转发路径验证。
-
-`scripts/verify-observer-api-linux.py` 只接受带标记的一次性 systemd 容器，覆盖 API 默认关闭、管理员启用、Token 轮换、停用后释放端口、关闭采集和启用失败回退。其他使用 API 的隔离网络脚本需要先在测试配置中明确开启 API。
 
 `scripts/verify-native-network.py --run --fixture-only --report /evidence/network.json` 可在安装了正式发行包的一次性网关中验证 FakeIP DNS、IPv4/IPv6 透明 HTTP、普通 UDP、UDP/443 回显和透明入口连接记录。需要 root、`/run/management-validation-only` 标记以及启用 UDP、IPv6 和连接采集的合成配置。该模式允许本地 YAML，跳过公网 HTTPS，并在报告中标记 `synthetic_only`；不会把隔离结果当作现用代理出口或真实客户端业务验收。缺少 `--run` 或标记时拒绝执行。UDP/443 回显不能证明 QUIC 协议兼容；公网 IPv6 需另行具备出口并测试。
 

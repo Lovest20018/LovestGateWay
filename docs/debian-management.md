@@ -24,11 +24,11 @@ sudo sh install.sh --interface eth0 --install-deps --yes
 | `--startup disabled` | 否，只安装 | 否 |
 | `--startup preserve` | 沿用原状态，仅升级 | 沿用原状态，仅升级 |
 
-启动计划应用于网关核心、订阅管理及设置服务。可选观测 API 受 `api.enabled` 控制，默认关闭；API 历史采集还受独立开关控制，关闭 API 时一并停止。旧配置未明确设置 `api.enabled=true` 时，升级会停止 API 及其采集并取消自启。自动更新也按配置开启。安装会核对实际运行和自启状态；验收失败时恢复安装前文件与服务状态。只安装模式未做运行验收，成功提示会明确说明。
+启动计划应用于网关核心、订阅管理及设置服务。自动更新按配置开启。升级时安装程序会停用并移除旧版的两个可选服务，保留旧配置和数据文件。安装会核对当前服务的运行和自启状态。只安装模式不做运行验收。
 
-全新安装可传入 `--web-listen 0.0.0.0:8080 --dns-listen 192.0.2.10:53`；将文档示例地址替换为实际 LAN 地址。未指定时默认使用 `0.0.0.0:80` 和 `0.0.0.0:53`，启动前检查监听占用及网关保留网络资源。API 默认 `127.0.0.1:8788`，内部订阅/设置服务为 `127.0.0.1:8789/8790`。升级保留已有网卡和监听配置，不能借安装选项修改它们，日常修改请使用 Web 或配置管理命令。
+全新安装可传入 `--web-listen 0.0.0.0:8080 --dns-listen 192.0.2.10:53`；将文档示例地址替换为实际 LAN 地址。未指定时默认使用 `0.0.0.0:80` 和 `0.0.0.0:53`，启动前检查监听占用及网关保留网络资源。内部订阅/设置服务为 `127.0.0.1:8789/8790`。升级保留已有网卡和监听配置，不能借安装选项修改它们，日常修改请使用 Web 或配置管理命令。
 
-新安装使用直连模式，显式代理、UDP、核心统计、IPv6、历史采集和自动更新关闭；随机管理密码和私网/回环访问范围保留。初始密码位于仅管理员可读的 `/etc/paopaogw/files/ppgw.ini`。安装成功后显示实际 Web 访问地址、密码位置及下一步操作。既有安装保留 UUID、Token、密码、订阅、策略、历史和原有服务状态，旧初始化标记缺失也不会重置配置。升级首次引入设置服务时，其运行和自启状态跟随原核心，即使核心暂时停止但已设置自启，也会保留该计划。
+新安装使用直连模式，显式代理、UDP、核心统计、IPv6 和自动更新关闭；随机管理密码和私网/回环访问范围保留。初始密码位于仅管理员可读的 `/etc/paopaogw/files/ppgw.ini`。安装成功后显示实际 Web 访问地址、密码位置及下一步操作。既有安装保留 UUID、密码、订阅、策略和现有服务状态，旧初始化标记缺失也不会重置配置。升级首次引入设置服务时，其运行和自启状态跟随原核心，即使核心暂时停止但已设置自启，也会保留该计划。
 
 只安装示例：
 
@@ -42,7 +42,7 @@ sudo systemctl enable --now paopaogw paopaogw-subscription paopaogw-settings
 
 安装确认、帮助、完成提示、管理菜单与错误说明均使用中文；错误后保留稳定诊断码，批量管理 JSON 的字段名和状态值保持不变。apt/systemd 的系统原生输出由 Debian 的语言设置决定。
 
-日常管理使用[Web 网关设置与订阅策略](debian-web-settings.md)，脚本继续负责批量配置、安装升级、备份恢复和救援。Mihomo 在 Web 的“维护与 API”中单独安装、更新和回退，使用它不要求开启观测 API。
+日常管理使用[Web 网关设置与订阅策略](debian-web-settings.md)，脚本继续负责批量配置、安装升级、备份恢复和救援。Mihomo 在 Web 的“维护与更新”中单独安装、更新和回退。
 
 已安装系统可直接升级，无需手动停止服务：
 
@@ -71,7 +71,7 @@ sudo ppgw-admin status
   "patch": {
     "ini": {"max_rec": 6000, "udp_enable": true},
     "service": {"PPGW_INTERFACE": "eth0", "PPGW_IPV6": true},
-    "maintenance": {"history_enabled": false, "auto_update": false}
+    "maintenance": {"auto_update": false}
   }
 }
 ```
@@ -90,12 +90,11 @@ sudo ppgw-admin config apply --file patch.json --yes
 | --- | --- |
 | ini | free/socks5/ovpn/yaml/suburl 五模式；DNS/FakeIP；UDP 配额；代理/管理 CIDR 与认证；上游/VPN/订阅；调度；统计；受限 box 设置 |
 | service | PPGW_INTERFACE、PPGW_IPV6、TZ、PPGW_WEB_LISTEN、PPGW_DNS_LISTEN；IPv6 同步兼容 network 标记 |
-| api | enabled（默认 false）、listen、port、name、probe_urls（最多16个公共HTTP(S)地址）、read_token（专用观测凭据） |
-| maintenance | 历史采集/保留天数、官方 Mihomo 自动更新、时区 |
+| maintenance | Mihomo 核心型号、自动更新、时区 |
 
 准确类型、范围和 `box` 白名单以 schema/校验结果为准。不支持 Cloudflared 或 Debian 禁用的 NIC/RPS 调优。更换模式/订阅源时，现存本地 LovestSub/策略会触发冲突；确实要清除旧源时先备份，增加 `--reset-source`，其删除也参与失败回退。
 
-安全字段（访问 CIDR、管理密码、代理认证、转发阈值）走 `/sniffbox/reload/core`，仅更新核心，保留已加载的 Mihomo 配置；记录上限和清理日在统计开启时也走此路径。验收检查 boot_id 不变且 revision 改变；其他核心/监听/模式修改重启，QUIC 等阻断项同时涉及防火墙，仍需重启。真实长连接保持需单独验收。冷启动最长等90秒，YAML/订阅还检查代理及 LovestSub readiness。修改监听后内部客户端跟随 service.env，不使用 HTTP_PROXY。修改历史/自动更新开关会实际 enable/disable 相应服务/timer；停用采集保留已有历史。
+安全字段（访问 CIDR、管理密码、代理认证、转发阈值）走 `/sniffbox/reload/core`，仅更新核心，保留已加载的 Mihomo 配置；记录上限和清理日在统计开启时也走此路径。验收检查 boot_id 不变且 revision 改变；其他核心/监听/模式修改重启，QUIC 等阻断项同时涉及防火墙，仍需重启。真实长连接保持需单独验收。冷启动最长等90秒，YAML/订阅还检查代理及 LovestSub readiness。修改监听后内部客户端跟随 service.env，不使用 HTTP_PROXY。修改自动更新开关会启停维护定时器。
 
 ## 本地资源
 
@@ -122,7 +121,7 @@ sudo ppgw-admin recover --yes
 
 事务日志在 `/var/lib/paopaogw/admin/transaction.json`。失败自动回退；进程被杀后用 `recover`。若配置被外部修改，条件回退拒绝覆盖，事务保留 conflict 状态，应先比较本机文件与对应备份、明确处理外部修改再恢复。CLI、LovestSub Web worker 与 Mihomo 更新使用同一把非阻塞进程锁；忙时稍后重试。不要手动删除锁文件来绕过运行中的管理操作。
 
-备份、恢复和中断回退均核对目标服务的 active/enabled；目标核心或 API 原本运行时，还需验证其实际响应。历史备份可能早于 API 的显式启用字段，恢复时仍按备份记录的活动服务验收实际接口，不凭 systemd 的 active 单独认定成功，也不会为了探测修改持久开关。验收失败保留 `rollback_unconfirmed`，修正故障后显式重试恢复。
+备份、恢复和中断回退会核对当前服务的 active/enabled 状态，并验证处于运行状态的转发核心能否响应。恢复早期备份时会跳过退役的服务记录、配置、令牌和历史库。含旧版观测程序的备份仅恢复配置和数据，保留当前程序、面板和服务定义。验收失败保留 `rollback_unconfirmed`，修正故障后可重试恢复。
 
 Web 的“诊断与维护”提供脱敏报告、分页备份校验与带短时签名的恢复影响预览，沿用同一事务执行器。Web 恢复保留当前管理任务服务以记录最终结果；与备份记录不同的管理服务运行/开机状态会明确标记为保留项，需要完整恢复这些状态时使用服务器上的 CLI。若恢复了程序文件或该服务单元，应在任务完成后运行 `sudo systemctl restart paopaogw-settings` 并刷新页面，使运行中的管理代码和启动设置与恢复后的文件一致。
 

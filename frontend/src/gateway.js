@@ -197,8 +197,7 @@ export function mountGateway(root, options) {
     } else if (spec.type === 'asset') {
       const names = [...new Set([saved, ...model.assets.filter(v => key === 'ovpnfile' ? v.endsWith('.ovpn') : /\.ya?ml$/.test(v))])];
       input = el('select', {id}, names.map(value => el('option', {value, text: value, selected: saved === value})));
-    } else if (spec.type === 'probe_urls') input = el('textarea', {id, value: saved.join('\n'), rows: 3});
-    else input = el('input', {id, type: spec.secret ? 'password' : ['int', 'optional_int'].includes(spec.type) ? 'number' : 'text',
+    } else input = el('input', {id, type: spec.secret ? 'password' : ['int', 'optional_int'].includes(spec.type) ? 'number' : 'text',
       value: spec.secret ? (dirty.has(namespace + '.' + key) ? String(dirty.get(namespace + '.' + key) ?? '') : '') : saved,
       autocomplete: spec.secret ? 'new-password' : 'off',
       placeholder: spec.secret ? saved ? '已保存，留空保留' : '尚未设置' : ''});
@@ -206,11 +205,9 @@ export function mountGateway(root, options) {
       input.min = spec.constraints[0]; input.max = spec.constraints[1]; input.step = 1;
       input.required = spec.type === 'int';
     }
-    if (spec.type === 'observer_token') { input.minLength = 32; input.maxLength = 256; input.value = dirty.get(namespace + '.' + key) || ''; }
     input.addEventListener('change', () => {
       let value = input.value;
       if (spec.secret && value === '') { dirty.delete(namespace + '.' + key); updateDirty(); return; }
-      if (spec.type === 'probe_urls') value = value.split('\n').map(v => v.trim()).filter(Boolean);
       else if (['int', 'optional_int'].includes(spec.type) && value !== '') value = Number(value);
       setValue(namespace, key, value);
     });
@@ -221,7 +218,7 @@ export function mountGateway(root, options) {
       const update = () => { warning.hidden = Boolean(input.value.trim()); };
       input.addEventListener('input', update); update(); wrap.append(warning);
     }
-    if (spec.secret && saved && !['secret', 'observer_token'].includes(spec.type)) {
+    if (spec.secret && saved && spec.type !== 'secret') {
       wrap.append(el('button', {class: 'btn btn-ghost secret-clear', type: 'button', text: '清空已保存的值', onclick: () => { input.value = ''; setValue(namespace, key, ''); }}));
     }
     return wrap;
@@ -339,58 +336,6 @@ export function mountGateway(root, options) {
     try { if (!document.execCommand('copy')) throw Error('复制失败，请手动选择并复制。'); }
     finally { input.remove(); if (focused?.isConnected) focused.focus(); }
   }
-  function observerApiCard() {
-    const section = card('对外观测 API', '可选功能，默认关闭。启停和连接设置独立应用，Web 管理与代理转发继续运行。', '03', []);
-    const connection = el('div', {class:'observer-api-address', 'aria-live':'polite'});
-    function showAddress() {
-      const host = valueOf('api','listen'), port = valueOf('api','port');
-      const scope = host.startsWith('127.') ? '当前地址仅限本机。' :
-        host === '0.0.0.0' ? '监听全部 IPv4 网卡，请使用网关的实际局域网 IP。' : '';
-      connection.replaceChildren(el('strong', {text:valueOf('api','enabled') ? 'API 服务根地址' : 'API 已关闭：不监听端口'}),
-        el('code', {text:`http://${host === '0.0.0.0' ? '网关局域网IP' : host}:${port}`}),
-        el('small', {text:scope + '自动补全版本路径的客户端请填写此根地址和专用 Token。直接调用实例接口时追加 /api/v1/instance。'}));
-    }
-    const toggle = field('api','enabled',{wide:true});
-    toggle.querySelector('input').addEventListener('change', showAddress);
-    const grid = fields([['api','name'], ['api','listen'], ['api','port'], ['api','probe_urls'],
-      ['maintenance','history_enabled'], ['maintenance','history_retention_days']]);
-    for (const key of ['listen','port']) grid.querySelector('#setting-api-'+key).addEventListener('change', showAddress);
-    const saved = el('input', {id:'observer-api-current-token',type:'password',readOnly:true,autocomplete:'off',placeholder:'点击查看后显示当前 Token',value:''});
-    let version = 0;
-    const status = el('small', {'aria-live':'polite',text:'当前 Token 默认隐藏，查看后 60 秒自动隐藏。'});
-    const reveal = el('button', {type:'button',class:'btn',text:'查看当前 Token',onclick:async()=>{
-      if (saved.value) { hide(); return; }
-      reveal.disabled = true;
-      try {
-        const data = await api('observer-token',{});
-        if (!section.isConnected) return;
-        saved.value = data.token; saved.type = 'text'; reveal.textContent = '隐藏 Token'; copy.disabled = false;
-        const stamp = ++version; later(()=>{if(version===stamp)hide();},60000);
-        status.textContent = '当前已保存的 Token；60 秒后自动隐藏。';
-      } catch(error) { if(section.isConnected) status.textContent = error.message; }
-      finally { if(section.isConnected) {reveal.disabled=false; updateDirty();} }
-    }});
-    function hide() { version++; saved.value=''; saved.type='password'; reveal.textContent='查看当前 Token'; copy.disabled=true; status.textContent='当前 Token 已隐藏。'; }
-    const copy = el('button', {type:'button',class:'btn',text:'复制当前 Token',disabled:true,onclick:async()=>{
-      try { await copyValue(saved.value); showToast('当前 Token 已复制。',{tone:'success'}); } catch(error) { showToast(error.message,{tone:'error'}); }
-    }});
-    const currentField = el('div',{class:'field wide'},[el('label',{htmlFor:saved.id,text:'当前 API Token'}),saved,el('div',{class:'button-row'},[reveal,copy]),status]);
-    const replacement = field('api','read_token',{wide:true});
-    const newInput = replacement.querySelector('input');
-    const newStatus = el('small',{'aria-live':'polite',text:''});
-    replacement.append(el('div',{class:'button-row'},[
-      el('button',{type:'button',class:'btn',text:'生成新 Token',onclick:()=>{
-        const token=[...crypto.getRandomValues(new Uint8Array(32))].map(v=>v.toString(16).padStart(2,'0')).join('');
-        newInput.value=token;newInput.setCustomValidity('');setValue('api','read_token',token);newStatus.textContent='已生成，预览并应用后生效。请先复制新 Token。';
-      }}),
-      el('button',{type:'button',class:'btn',text:'复制新 Token',onclick:async()=>{
-        try { if(!newInput.value)throw Error('请先填写或生成新 Token。'); await copyValue(newInput.value);showToast('新 Token 已复制，尚需预览并应用。',{tone:'success'}); }
-        catch(error){showToast(error.message,{tone:'error'});}
-      }}),
-    ]),newStatus);
-    section.append(toggle,connection,grid,el('div',{class:'observer-api-token-grid'},[currentField,replacement]));
-    showAddress(); return section;
-  }
   function accessCard(){
     const key='PPGW_ACCESS_MODE';
     const active=valueOf('service',key);
@@ -422,7 +367,7 @@ export function mountGateway(root, options) {
       result.push(passwordCard());
       result.push(proxyAccessCard());
       result.push(card('管理页面访问', '限制可访问管理页面和管理接口的设备。', '03', [fields([['ini', 'admin_cidr', true]])]));
-      result.push(card('流量记录', '核心统计与 API 持久历史分别控制。', '04', [fields([
+      result.push(card('流量记录', '记录域名、客户端与流量分布。', '04', [fields([
         ['ini', 'net_rec'], ['ini', 'max_rec'], ['ini', 'net_cleanday'], ['ini', 'traffic_window_min'],
       ])]));
     } else if (targetCategory === 'maintenance') {
@@ -437,7 +382,6 @@ export function mountGateway(root, options) {
       result.push(card('Mihomo 核心', '自动维护只升级更高稳定版；同版本切换 CPU 型号请点击安装 / 更新。', '02', [
         ...(model.schema.maintenance.core_variant ? [fields([['maintenance','core_variant']])] : []),
         status, el('div', {class: 'divider'}), actions, localCoreForm()]));
-      result.push(observerApiCard());
     } else if (targetCategory === 'network') {
       if(model.schema.service.PPGW_ACCESS_MODE)result.push(accessCard());
       result.push(card('网卡与监听', 'Debian 继续管理宿主 IP、默认路由和时钟。', '01', [fields([
@@ -473,7 +417,7 @@ export function mountGateway(root, options) {
   function settingsContent() {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return settingsContentFor(category);
-    const categories = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与 API']];
+    const categories = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与更新']];
     const matched = [];
     for (const [key, label] of categories) {
       for (const section of settingsContentFor(key)) {
@@ -508,7 +452,7 @@ export function mountGateway(root, options) {
         matched.push(section);
       }
     }
-    return matched.length ? matched : [el('div', {class: 'card glass empty-state'}, [el('h2', {text: '未找到匹配的设置项'}), el('p', {class: 'subtext', text: '试试更换关键词，例如“密码”“UDP”“QUIC”“DNS”“API”或清空搜索。'})])];
+    return matched.length ? matched : [el('div', {class: 'card glass empty-state'}, [el('h2', {text: '未找到匹配的设置项'}), el('p', {class: 'subtext', text: '试试更换关键词，例如“密码”“UDP”“QUIC”“DNS”或清空搜索。'})])];
   }
   function assetCard() {
     const filename = el('input', {id: 'asset-name', value: 'custom.ovpn', maxLength: 100});
@@ -621,7 +565,7 @@ export function mountGateway(root, options) {
   }
   let sessionReset = false;
   const navigationHost = el('div', {class:'page-navigation'});
-  const searchInput = el('input', {type:'search', class:'input', id:'settings-search', placeholder:'搜索设置项，如 密码 / UDP / QUIC / API / DNS…', 'aria-label':'搜索设置项'});
+  const searchInput = el('input', {type:'search', class:'input', id:'settings-search', placeholder:'搜索设置项，如 密码 / UDP / QUIC / DNS…', 'aria-label':'搜索设置项'});
   const searchClear = el('button', {type:'button', class:'btn btn-ghost btn-sm', text:'清除', hidden:true, onclick:() => { searchQuery = ''; searchInput.value = ''; render(); searchInput.focus(); }});
   const searchMeta = el('span', {class:'settings-search-meta', hidden:true});
   searchInput.addEventListener('input', () => { searchQuery = searchInput.value; searchClear.hidden = !searchQuery; render(); });
@@ -641,7 +585,7 @@ export function mountGateway(root, options) {
     const coreText=coreLoaded?' · 核心配置已加载':'';
     const heading = el('p',{role:'status',text:'运行模式：' + (modeNames[model?.running_mode] || model?.running_mode || '暂时无法确认') + coreText + ' · ' + (names[data?.state] || names.unknown) + policyText});
     const check = data?.verification;
-    const checkNames={core_ini:'网关配置',service_environment:'启动环境',mihomo_source_policy:'Mihomo 来源与策略',management_services:'管理服务',observer_api:'观测 API'};
+    const checkNames={core_ini:'网关配置',service_environment:'启动环境',mihomo_source_policy:'Mihomo 来源与策略',management_services:'管理服务'};
     const detail=check?.checked_at ? `最近核对：${new Date(check.checked_at*1000).toLocaleString()} · ${!check.current?'运行状态已变化，等待重新核对':check.result==='verified'?'通过':message(check.error)}${check.checks?.length?' · '+check.checks.map(key=>checkNames[key]||key).join('、'):''}` : '自动核对运行配置与管理服务；核对不应用修改或重启服务。';
     const previousDetail=statusHost.querySelector('.management-check-details');
     const checkDetails=el('details',{class:'management-check-details'},[el('summary',{text:'核对详情'}),el('p',{class:'subtext',text:detail})]);
@@ -743,7 +687,7 @@ export function mountGateway(root, options) {
       }
     }
     const showEditor = editing && subscriptionPage === 'editor';
-    const settingsTabs = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与 API']];
+    const settingsTabs = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与更新']];
     const subscriptionTabs = [['editor','策略编辑'],['source','配置来源']];
     const activeTabLabel = (editing ? subscriptionTabs : settingsTabs).find(([k]) => k === (editing ? subscriptionPage : category))?.[1] || '';
     root.closest('.ppgw-workspace').dataset.page = page;
@@ -809,8 +753,6 @@ export function mountGateway(root, options) {
     'ini.box':'advanced','ini.splice_threshold':'advanced','ini.fast_node':'advanced','ini.test_node_url':'advanced','ini.ext_node':'advanced',
     'ini.fall_direct':'advanced','ini.dns_burn':'advanced','ini.ex_dns':'advanced','ini.pplog':'advanced','ini.pplog_uuid':'advanced',
     'maintenance.auto_update':'maintenance','service.TZ':'maintenance','maintenance.core_variant':'maintenance',
-    'api.enabled':'maintenance','api.name':'maintenance','api.listen':'maintenance','api.port':'maintenance','api.probe_urls':'maintenance',
-    'api.read_token':'maintenance','maintenance.history_enabled':'maintenance','maintenance.history_retention_days':'maintenance',
   };
   function firstInvalidDirtyField() {
     if (!model) return null;
@@ -824,11 +766,6 @@ export function mountGateway(root, options) {
         const num = Number(value);
         const [min, max] = spec.constraints || [-Infinity, Infinity];
         if (!Number.isInteger(num) || num < min || num > max) return {ns, key, category: fieldCategories[path] || category};
-      } else if (spec.type === 'observer_token') {
-        if (typeof value === 'string' && value !== '') {
-          if (value.length < 32 || value.length > 256) return {ns, key, category: fieldCategories[path] || category, message: '观测 API Token 长度需为 32 到 256 个可见 ASCII 字符，且不能包含空格。'};
-          if (!/^[\x21-\x7e]+$/.test(value)) return {ns, key, category: fieldCategories[path] || category, message: '观测 API Token 仅支持可见 ASCII 字符，不能包含空格或中文。'};
-        }
       } else if (spec.type === 'choice' && Array.isArray(spec.constraints?.[0])) {
         if (!spec.constraints[0].includes(value)) return {ns, key, category: fieldCategories[path] || category};
       }

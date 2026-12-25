@@ -11,7 +11,7 @@ function python(code,value){return JSON.parse(execFileSync(process.env.PPGW_PYTH
 const defaults=python("from manage_model import SCHEMA,SECRET_KEYS,public_settings;s={ns:{k:v[1] for k,v in f.items()} for ns,f in SCHEMA.items()};s['ini'].update(mode='suburl',suburl='ppsub@http://127.0.0.1/ppsub.json');print(json.dumps({'settings':public_settings(s),'schema':{ns:{k:{'type':v[0],'secret':k in SECRET_KEYS,'constraints':v[2:]} for k,v in f.items()} for ns,f in SCHEMA.items()}}))",null);
 const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://example.com/native'}],'node-groups':[{name:'Native group',subs:['all']}],rules:[]};
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',headless:true});
+  const browser=await chromium.launch({channel:process.env.PPGW_BROWSER_CHANNEL||'chrome',headless:true});
   try{
     const context=await browser.newContext({viewport:{width:1440,height:980},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
@@ -98,7 +98,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.locator('#cancel-preview').click();
     await page.getByRole('tab',{name:'配置来源',exact:true}).click();assert.match(await page.locator('.source-card .source-override').textContent(),/已保存与当前来源绑定的本地覆盖/);await page.getByRole('tab',{name:'策略编辑',exact:true}).click();
     await reload(true);
-    for(const plan of [{action:'reload',core_active:true,pending_load:false,services:[]},{action:'auxiliary',core_active:true,pending_load:false,services:['api']},{action:'auxiliary',core_active:false,pending_load:false,services:['api']},{action:'auxiliary',core_active:null,pending_load:false,services:['api']},{action:'none',core_active:false,pending_load:true,services:[]}]){
+    for(const plan of [{action:'reload',core_active:true,pending_load:false,services:[]},{action:'auxiliary',core_active:true,pending_load:false,services:['subscription']},{action:'auxiliary',core_active:false,pending_load:false,services:['subscription']},{action:'auxiliary',core_active:null,pending_load:false,services:['subscription']},{action:'none',core_active:false,pending_load:true,services:[]}]){
       previewPlan=plan;await health.check();await page.getByRole('button',{name:'保存并应用',exact:true}).click();
       await page.locator('#preview-dialog').waitFor({state:'visible'});
       const text=await page.locator('#preview-content').textContent();
@@ -109,7 +109,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     }
     previewPlan={action:'restart',core_active:true,pending_load:false,services:[]};
     for(const action of ['reload','restart']){
-      previewPlan={action,core_active:null,runtime_state:'unknown',pending_load:false,services:[],possible_services:['api'],services_uncertain:true};
+      previewPlan={action,core_active:null,runtime_state:'unknown',pending_load:false,services:[],possible_services:['subscription'],services_uncertain:true};
       await health.check();await page.getByRole('button',{name:'保存并应用',exact:true}).click();await page.locator('#preview-dialog').waitFor({state:'visible'});
       const text=await page.locator('#preview-content').textContent();assert.match(text,/运行状态暂无法确认/);assert.match(text,/具体调整范围以执行时状态为准/);assert.doesNotMatch(text,/将重启网关|将热更新转发核心/);
       await page.locator('#cancel-preview').click();await reload(true);

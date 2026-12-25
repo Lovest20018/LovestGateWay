@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -38,19 +37,14 @@ def main():
     def apply(patch, **kwargs): return manager.apply(patch, settings_revision(layout), **kwargs)
     ini = Path('/etc/paopaogw/files/ppgw.ini')
     def initial():
-        if not load_settings(layout)['api']['enabled']: apply({'api': {'enabled': True}})
-        system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
-        result = subprocess.run(['runuser', '-u', 'paopaogw-api', '--', 'python3', '-c',
-             "import sys;sys.path.insert(0,'/usr/local/lib/paopaogw');from gateway_api import CoreClient;from pathlib import Path;CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/info')"], capture_output=True)
-        assert result.returncode == 0, 'observer must read service.env and core token'
-    record('installed_core_api_observer_credentials', initial)
+        system.wait(load_settings(layout))
+    record('installed_core_ready', initial)
     def hot():
         old = system.runtime(); count = load_settings(layout)['ini']['max_rec'] + 1
         result = apply({'ini': {'max_rec': count}}); current = system.runtime()
         assert result['action'] == 'reload' and old['boot_id'] == current['boot_id'] and old['config_revision'] != current['config_revision']
         system.verify_loaded(load_settings(layout))
-        assert Path('/var/lib/paopaogw/core-token').stat().st_mode & 0o777 == 0o640
-        system.wait_api(load_settings(layout))
+        assert Path('/var/lib/paopaogw/core-token').stat().st_mode & 0o777 == 0o600
     record('real_hot_reload_snapshot_revision', hot)
     def no_op():
         raw = ini.read_bytes(); boot = system.runtime()['boot_id']
@@ -63,31 +57,20 @@ def main():
     record('noop_and_stale_revision', no_op)
     def listeners():
         apply({'service': {'PPGW_WEB_LISTEN': '0.0.0.0:8088'}})
-        apply({'api': {'port': 8798, 'name': '管理验证'}})
-        system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
-    record('changed_core_and_api_listener', listeners)
+        system.wait(load_settings(layout))
+    record('changed_core_listener', listeners)
     def toggles():
-        apply({'maintenance': {'history_enabled': True}})
-        apply({'maintenance': {'history_enabled': False, 'history_retention_days': 7, 'auto_update': False}})
+        apply({'maintenance': {'auto_update': False}})
         states = system.status()
-        assert not states['paopaogw-observe']['active'] and not states['paopaogw-observe']['enabled']
         assert not states['paopaogw-maintenance.timer']['active'] and not states['paopaogw-maintenance.timer']['enabled']
-    record('feature_off_and_retention_combination', toggles)
-    def invalid_and_occupied_api():
+    record('maintenance_disabled', toggles)
+    def invalid_settings():
         revision = settings_revision(layout)
-        for patch in ({'api': {'name': 'x'*101}}, {'ini': {'dns_port': True}}, {'ini': {'openport_auth': 'invalid'}}, {'ini': {'box': 'dns.shards=4'}}):
+        for patch in ({'ini': {'dns_port': True}}, {'ini': {'openport_auth': 'invalid'}}, {'ini': {'box': 'dns.shards=4'}}):
             try: manager.apply(patch, revision)
             except ManagementError: pass
             else: raise AssertionError('invalid settings accepted')
-        with socket.socket() as occupied:
-            occupied.bind(('127.0.0.1', 8799)); occupied.listen()
-            try: apply({'api': {'port': 8799}})
-            except ManagementError: pass
-            else: raise AssertionError('unready API accepted')
-        assert load_settings(layout)['api']['port'] == 8798
-        assert manager.journal()['phase'] == 'rolled_back'
-        system.wait_api(load_settings(layout))
-    record('invalid_and_unready_api_rollback', invalid_and_occupied_api)
+    record('invalid_settings_rejected', invalid_settings)
     def cross_process_and_web_lock():
         import subscription_admin
         admin = subscription_admin.Admin(); admin.operation = {'status': 'applying'}
@@ -117,7 +100,7 @@ def main():
     record('unsafe_vpn_and_symlinks_rejected', assets)
     archive_sha = hashlib.sha256(args.archive.read_bytes()).hexdigest()
     def upgrade():
-        identity = {name: Path('/etc/paopaogw/' + name).read_bytes() for name in ('instance-id', 'read-token', 'revision-key', 'files/ppgw.ini', 'service.env', 'api.json', 'maintenance.json')}
+        identity = {name: Path('/etc/paopaogw/' + name).read_bytes() for name in ('instance-id', 'revision-key', 'files/ppgw.ini', 'service.env', 'maintenance.json')}
         states = system.status()
         Deployer(layout, system).deploy(args.archive, archive_sha)
         assert all(Path('/etc/paopaogw/' + name).read_bytes() == raw for name,raw in identity.items())
@@ -132,7 +115,7 @@ def main():
         else: raise AssertionError('injected failure accepted')
         assert manager.journal()['phase'] == 'rolled_back'
         assert Path('/usr/local/lib/paopaogw/build.json').read_bytes() == original and system.status() == states
-        system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
+        system.wait(load_settings(layout))
     record('real_services_failed_upgrade_rollback', failed_upgrade)
     def killed_transaction():
         original = ini.read_bytes()
@@ -189,7 +172,7 @@ Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.a
                 result = subprocess.run(['python3', str(package.path / 'deploy.py'), '--recover', '--yes'], capture_output=True)
                 assert result.returncode == 0, 'verified bootstrap recovery failed'
         assert module.read_bytes() == original and manager.journal()['phase'] == 'rolled_back'
-        system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
+        system.wait(load_settings(layout))
     record('sigkill_program_upgrade_independent_bootstrap_recovery', killed_program_upgrade)
     def external_conflict():
         original = ini.read_bytes(); external = original+b'# external edit\n'
@@ -209,7 +192,7 @@ Deployer(Layout(),System(Layout(),timeout=8),installer=interrupted).deploy(sys.a
         restore_backup(layout, system, identifier)
         assert load_settings(layout)['ini']['max_rec'] == count
         assert not local.exists(), 'complete restore must remove newer local subscription source'
-        system.wait(load_settings(layout)); system.wait_api(load_settings(layout))
+        system.wait(load_settings(layout))
     record('real_backup_and_restore', backup_restore)
     args.report.write_text(json.dumps({'complete': True, 'passed': results, 'archive_sha256': archive_sha,
         'core_build_commit': system.runtime()['build_commit'], 'host_network_modified': False,

@@ -19,7 +19,6 @@ class SyntheticSystem:
 
     def __init__(self):
         self.states = {'paopaogw': {'active': False, 'enabled': False},
-                       'paopaogw-api': {'active': False, 'enabled': False},
                        'paopaogw-settings': {'active': True, 'enabled': True}}
         self.calls = []
 
@@ -28,7 +27,6 @@ class SyntheticSystem:
     def restore_services(self, states): self.calls.append('restore'); self.states.update(states)
     def verify_services(self, states): self.calls.append('verify')
     def wait(self, settings): self.calls.append('wait'); return {'status': 'running'}
-    def wait_api(self, settings): self.calls.append('wait_api')
 
 
 class DiagnosticsTests(unittest.TestCase):
@@ -142,36 +140,48 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(preview['impact']['service_restart'], [])
         self.assertTrue(preview['impact']['historical_credentials_may_return'])
 
-    def test_partial_restore_plans_listener_collector_and_timer_in_both_directions(self):
-        api = 'etc/paopaogw/api.json'
+    def test_partial_restore_plans_timer_in_both_directions(self):
         maintenance = 'etc/paopaogw/maintenance.json'
         self.system.states['paopaogw'] = {'active': True, 'enabled': False}
         for enabled in (True, False):
-            write_json(self.layout, api, {'enabled': enabled})
             write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': enabled})
-            self.backup = BackupStore(self.layout).create([api, maintenance], {'kind': 'config'})
-            write_json(self.layout, api, {'enabled': not enabled})
+            self.backup = BackupStore(self.layout).create([maintenance], {'kind': 'config'})
             write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': not enabled})
             preview = self.preview()
-            for name in ('paopaogw-api', 'paopaogw-observe', 'paopaogw-maintenance.timer'):
-                self.assertEqual(preview['target_services'][name], {'active': enabled, 'enabled': enabled})
+            self.assertEqual(preview['target_services']['paopaogw-maintenance.timer'], {'active': enabled, 'enabled': enabled})
             self.assertEqual(preview['target_services']['paopaogw'], self.system.states['paopaogw'])
             self.diagnostics.execute_restore(self.payload(preview))
             self.assertEqual(self.system.states, preview['target_services'])
 
-    def test_restoring_only_history_keeps_manual_listener_and_timer_choices(self):
-        write_json(self.layout, 'etc/paopaogw/api.json', {'enabled': True})
+    def test_restoring_legacy_fields_keeps_manual_timer_choice(self):
         maintenance = 'etc/paopaogw/maintenance.json'
         write_json(self.layout, maintenance, {'history_enabled': True, 'auto_update': True})
         self.backup = BackupStore(self.layout).create([maintenance], {'kind': 'config'})
         write_json(self.layout, maintenance, {'history_enabled': False, 'auto_update': True})
         manual = {'active': True, 'enabled': False}
-        self.system.states['paopaogw-api'] = manual
         self.system.states['paopaogw-maintenance.timer'] = manual
         desired = self.preview()['target_services']
-        self.assertEqual(desired['paopaogw-observe'], {'active': True, 'enabled': True})
-        self.assertEqual(desired['paopaogw-api'], manual)
         self.assertEqual(desired['paopaogw-maintenance.timer'], manual)
+
+    def test_legacy_full_backup_restores_settings_without_retired_services_or_program(self):
+        index_path = BackupStore(self.layout).directory(self.backup) / 'index.json'
+        index = json.loads(index_path.read_bytes())
+        old_paths = ['etc/paopaogw/api.json', 'etc/paopaogw/read-token',
+                     'var/lib/paopaogw/history/observations.sqlite3', 'usr/local/lib/paopaogw/gateway_api.py']
+        for unit in ('paopaogw-api', 'paopaogw-observe'):
+            index['metadata']['services'][unit] = {'active': True, 'enabled': True}
+            old_paths.append('etc/systemd/system/' + unit + '.service')
+        for name in old_paths: index['files'][name] = index['files']['usr/local/lib/paopaogw/build.json']
+        index_path.write_text(json.dumps(index))
+        self.ini.write_text('mode=free')
+        self.program.write_text('current')
+        self.assertEqual(self.diagnostics.backups({})['backups'][0]['integrity'], 'verified')
+        preview = self.preview()
+        self.assertEqual(preview['target_services'], self.system.status())
+        self.assertEqual(self.diagnostics.execute_restore(self.payload(preview))['status'], 'restored')
+        self.assertIn('historical-private-password', self.ini.read_text())
+        self.assertEqual(self.program.read_text(), 'current')
+        for name in old_paths: self.assertFalse(self.layout.path(name).exists())
 
     def test_partial_backup_keeps_current_services_and_unrelated_files(self):
         self.backup = BackupStore(self.layout).create(['etc/paopaogw/files/ppgw.ini'],
@@ -201,7 +211,7 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertFalse(cache.exists())
 
     def test_settings_unit_changes_require_worker_restart_but_other_units_do_not(self):
-        for name in ('paopaogw-settings', 'paopaogw-api'):
+        for name in ('paopaogw-settings', 'paopaogw-subscription'):
             unit = self.layout.path('etc/systemd/system/' + name + '.service')
             unit.parent.mkdir(parents=True, exist_ok=True); unit.write_text('historical unit')
             self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
@@ -464,7 +474,7 @@ class DiagnosticsTests(unittest.TestCase):
         import manage
         self.journal(backup=None, phase='stopping')
         preview = self.diagnostics.preview_recover({})
-        acceptance = {'services': 'staged', 'core': 'staged', 'api': 'staged'}
+        acceptance = {'services': 'staged', 'core': 'staged'}
         with patch.object(manage, 'verify_service_restore', Mock(return_value=acceptance)) as verifier:
             def historical_restore():
                 # An older restored module may not define this new verifier.
@@ -490,21 +500,17 @@ class DiagnosticsTests(unittest.TestCase):
             with self.assertRaises(ManagementError): self.diagnostics.execute_restore(body)
         self.assertEqual(self.system.calls, [])
 
-    def test_live_backup_and_restore_require_service_core_and_api_acceptance(self):
+    def test_live_backup_and_restore_require_service_and_core_acceptance(self):
         from manage import create_backup, restore_backup
         self.system.states['paopaogw']['active'] = True
-        self.system.states['paopaogw-api']['active'] = True
-        write_json(self.layout, 'etc/paopaogw/api.json', {'enabled': True})
         self.backup = BackupStore(self.layout).create(metadata={'kind': 'manual', 'services': self.system.status()})
         self.system.wait = Mock(return_value={'boot_id': 'fixture', 'config_revision': 'fixture'})
-        self.system.wait_api = Mock()
         with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True), patch.object(Layout, 'require_root'):
             backup = create_backup(self.layout, self.system)
             restored = restore_backup(self.layout, self.system, self.backup)
         for value in (backup, restored):
-            self.assertEqual(value['acceptance'], {'services': 'verified', 'core': 'verified', 'api': 'verified'})
+            self.assertEqual(value['acceptance'], {'services': 'verified', 'core': 'verified'})
         self.assertEqual(self.system.wait.call_count, 2)
-        self.assertEqual(self.system.wait_api.call_count, 2)
         self.assertTrue(self.layout.path('var/lib/paopaogw/admin/loaded-settings.json').is_file())
 
     def test_live_backup_and_restore_never_claim_success_after_unconfirmed_rollback(self):

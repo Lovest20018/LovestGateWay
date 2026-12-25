@@ -17,7 +17,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
 
     def test_debian_runs_independent_gates_before_packaging(self):
         jobs = self.debian['jobs']
-        gates = {'browser', 'api-and-contract', 'rust-build'}
+        gates = {'browser', 'management', 'rust-build'}
         for name in gates:
             self.assertFalse(jobs[name].get('needs'), name)
         package = jobs['package']

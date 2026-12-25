@@ -13,7 +13,7 @@ import time
 from manage_common import ManagementError
 from manage_model import load_settings, parse_assignments, validate
 
-SERVICES = ('paopaogw', 'paopaogw-api', 'paopaogw-subscription', 'paopaogw-observe',
+SERVICES = ('paopaogw', 'paopaogw-subscription',
             'paopaogw-settings',
             'paopaogw-maintenance.timer', 'paopaogw-maintenance', 'paopaogw-core-action@check',
             'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local')
@@ -140,8 +140,6 @@ class System:
         if not address.is_unspecified and not address.is_loopback:
             host = '[::1]' if address.version == 6 else '127.0.0.1'
             endpoints.append((f'{host}:{web.port}', socket.SOCK_STREAM))
-        if settings['api']['enabled']:
-            endpoints.append((f"{settings['api']['listen']}:{settings['api']['port']}", socket.SOCK_STREAM))
         with ExitStack() as stack:
             for endpoint, kind in endpoints:
                 host, port = endpoint.rsplit(':', 1); host = host.strip('[]')
@@ -171,14 +169,14 @@ class System:
     def verify_services(self, expected):
         if not self.layout.live: return
         actual = self.status()
-        persistent = {'paopaogw', 'paopaogw-api', 'paopaogw-subscription', 'paopaogw-settings', 'paopaogw-observe', 'paopaogw-maintenance.timer'}
+        persistent = {'paopaogw', 'paopaogw-subscription', 'paopaogw-settings', 'paopaogw-maintenance.timer'}
         for unit, state in expected.items():
             # One-shot maintenance tasks may finish successfully during readiness checks.
             if unit in persistent and unit not in self.preserve_units and actual.get(unit) != state:
                 raise ManagementError('SERVICE_STATE_MISMATCH:' + unit)
 
     def client(self):
-        from gateway_api import CoreClient, core_base_url
+        from core_client import CoreClient, core_base_url
         return CoreClient(self.layout.path('var/lib/paopaogw/core-token'), core_base_url(self.layout.path('etc/paopaogw/service.env')))
     def runtime(self): return self.client().request('/sniffbox/info').get('integration', {})
     def validate_policy(self, document):
@@ -306,9 +304,7 @@ class System:
         elif settings['ini']['mode'] == 'ovpn':
             # OpenVPN has no loaded-resource fingerprint yet.
             raise ManagementError('SOURCE_NOT_CONFIRMED')
-        expected = {'paopaogw-api': settings['api']['enabled'],
-                    'paopaogw-observe': settings['api']['enabled'] and settings['maintenance']['history_enabled'],
-                    'paopaogw-maintenance.timer': settings['maintenance']['auto_update']}
+        expected = {'paopaogw-maintenance.timer': settings['maintenance']['auto_update']}
         for unit, enabled in expected.items():
             # Installation may deliberately use manual startup. Verify live
             # operation here without inventing a different enablement plan.
@@ -316,9 +312,6 @@ class System:
         for unit in ('paopaogw-settings', 'paopaogw-subscription'):
             if not states.get(unit, {}).get('active'): raise ManagementError('SERVICE_STATE_MISMATCH')
         checks.append('management_services')
-        if settings['api']['enabled']:
-            System(self.layout, timeout=2).wait_api(settings)
-            checks.append('observer_api')
         return checks
     def wait(self, settings, old=None, action=None, *, schedule_only=False):
         if not self.layout.live: return {'status': 'staged'}
@@ -351,29 +344,7 @@ class System:
                 return {'status': 'running', 'boot_id': actual.get('boot_id'), 'config_revision': actual.get('config_revision')}
             except Exception: time.sleep(.5)
         raise ManagementError('READINESS_TIMEOUT')
-    def wait_api(self, settings):
-        if not settings['api']['enabled']: return
-        from gateway_api import NoRedirect
-        from urllib.request import build_opener, ProxyHandler, Request
-        api = settings['api']; host = api['listen']
-        if host == '0.0.0.0': host = '127.0.0.1'
-        token = self.layout.path('etc/paopaogw/read-token').read_text().strip()
-        deadline = time.monotonic() + self.timeout
-        opener = build_opener(ProxyHandler({}), NoRedirect())
-        while time.monotonic() < deadline:
-            try:
-                if ':' in host:
-                    host = '::1' if host == '::' else host
-                    url_host = '[' + host + ']'
-                else:
-                    url_host = host
-                request = Request(f'http://{url_host}:{api["port"]}/api/v1/instance', headers={'Authorization': 'Bearer ' + token})
-                with opener.open(request, timeout=2) as response: value = json.load(response)
-                identity = self.layout.path('etc/paopaogw/instance-id').read_text().strip()
-                if value.get('instance_id') == identity or value.get('data', {}).get('instance_id') == identity: return
-            except Exception: pass
-            time.sleep(.5)
-        raise ManagementError('API_READINESS_TIMEOUT')
+
     def apply(self, action, settings, changes, before):
         if not self.layout.live: return {'status': 'staged'}
         old = getattr(self, '_old_runtime', None)
@@ -400,26 +371,12 @@ class System:
             else:
                 result = self.wait(settings, old, action)
         else: result = {'status': 'saved', 'reason': 'core_unchanged' if before.get('paopaogw', {}).get('active') else 'core_inactive'}
-        api = changes.get('api', {})
-        if api:
-            enabled = settings['api']['enabled']
-            if 'enabled' in api or (not enabled and before.get('paopaogw-api', {}).get('active')):
-                self.command('systemctl', 'enable' if enabled else 'disable', '--now', 'paopaogw-api')
-                if enabled: self.wait_api(settings)
-            elif enabled and before.get('paopaogw-api', {}).get('active'):
-                self.command('systemctl', 'restart', 'paopaogw-api'); self.wait_api(settings)
         if 'TZ' in changes.get('service', {}):
-            for unit in ('paopaogw-subscription', 'paopaogw-observe'):
-                if before.get(unit, {}).get('active'): self.command('systemctl', 'restart', unit)
+            if before.get('paopaogw-subscription', {}).get('active'):
+                self.command('systemctl', 'restart', 'paopaogw-subscription')
         maintenance = changes.get('maintenance', {})
-        if 'enabled' in api or 'history_enabled' in maintenance:
-            collect = settings['api']['enabled'] and settings['maintenance']['history_enabled']
-            self.command('systemctl', 'enable' if collect else 'disable', '--now', 'paopaogw-observe')
         if 'auto_update' in maintenance:
             self.command('systemctl', 'enable' if maintenance['auto_update'] else 'disable', '--now', 'paopaogw-maintenance.timer')
-        if ('history_retention_days' in maintenance and settings['api']['enabled']
-                and settings['maintenance']['history_enabled'] and before.get('paopaogw-observe', {}).get('active')):
-            self.command('systemctl', 'restart', 'paopaogw-observe')
         return result
     def stop_all(self):
         if self.layout.live:

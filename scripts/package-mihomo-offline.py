@@ -61,7 +61,7 @@ export LANG=C.UTF-8 LC_ALL=C.UTF-8
 if [ "$(id -u)" -ne 0 ]; then echo '请运行 sudo sh install.sh。' >&2; exit 1; fi
 bundle_dir=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
 cd "$bundle_dir"
-if [ ! -f /usr/local/lib/paopaogw/manage_common.py ] || [ ! -f /usr/local/lib/paopaogw/gateway_api.py ]; then
+if [ ! -f /usr/local/lib/paopaogw/manage_common.py ] || [ ! -f /usr/local/lib/paopaogw/core_client.py ]; then
     echo '请先安装 LovestGateWay，再安装离线 Mihomo 核心。' >&2; exit 1
 fi
 sha256sum -c SHA256SUMS

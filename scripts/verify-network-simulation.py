@@ -57,7 +57,7 @@ threading.Event().wait()
 def wait_core(mode):
     for _ in range(90):
         try:
-            info = json.loads(python(GW, "import sys,json;from pathlib import Path;sys.path.insert(0,'/usr/local/lib/paopaogw');from gateway_api import CoreClient;print(json.dumps(CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/info')))"))
+            info = json.loads(python(GW, "import sys,json;from pathlib import Path;sys.path.insert(0,'/usr/local/lib/paopaogw');from core_client import CoreClient;print(json.dumps(CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/info')))"))
             if info['mode'] == mode: return info
         except Exception: pass
         time.sleep(.5)
@@ -111,7 +111,7 @@ print(json.dumps(checks))'''))
                            '-sS', '--max-time', '3', 'http://198.18.91.3:8088/unauthorized', check=False)
         assert not unauthorized
         report['checks']['private_authenticated_explicit_proxy'] = True
-        lifecycle = json.loads(python(GW, "from pathlib import Path;import sys,json;sys.path.insert(0,'/usr/local/lib/paopaogw');from gateway_api import CoreClient;r=CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/evidence',{'resource':'connections','limit':200});print(json.dumps(r))"))
+        lifecycle = json.loads(python(GW, "from pathlib import Path;import sys,json;sys.path.insert(0,'/usr/local/lib/paopaogw');from core_client import CoreClient;r=CoreClient(Path('/var/lib/paopaogw/core-token')).request('/sniffbox/evidence',{'resource':'connections','limit':200});print(json.dumps(r))"))
         rows = lifecycle['data']['items']
         assert any(row.get('inbound') == 'tproxy' and ':' in row.get('source_address','') for row in rows), rows
         report['checks']['ipv6_actual_tcp_lifecycle'] = True

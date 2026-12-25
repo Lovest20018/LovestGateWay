@@ -14,13 +14,13 @@ const report={schema:1,generated_at:1793870400,services:{paopaogw:{active:false,
   runtime:{state:'unknown',secret:'do-not-export-runtime'},recovery:{required:true,phase:'interrupted',raw:'do-not-export-journal'},source:{kind:'remote_yaml',policy_state:'active',overridden_sections:2,url:'https://private.invalid/token=do-not-export'},
   recent:[{source:'settings',kind:'restore',status:'failed',phase:'rolled_back',updated_at:1793870400,recovery_required:false,error:'APPLY_FAILED_ROLLED_BACK',message:'do-not-export-raw-error'},{source:'subscription',kind:'policy',status:'applied',phase:'complete',updated_at:1793870400},{source:'subscription',kind:'config',status:'unchanged',phase:'complete',updated_at:1793870400},{source:'<img src=x onerror=alert(1)>',kind:'<img src=x onerror=alert(1)>',status:'failed',phase:'unknown',updated_at:1793870400,error:'do-not-export-private-error'}],causes:['RECOVERY_REQUIRED','https://private.invalid/error'],password:'do-not-export-password',configuration:{secret:'do-not-export-config'}};
 (async()=>{
-  const browser=await chromium.launch({channel:'chrome',headless:true,...(process.platform==='win32'?{args:['--disable-gpu']}:{})}),context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
+  const browser=await chromium.launch({channel:process.env.PPGW_BROWSER_CHANNEL||'chrome',headless:true,...(process.platform==='win32'?{args:['--disable-gpu']}:{})}),context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'}),page=await context.newPage(),errors=[];
   page.setDefaultTimeout(12000);page.on('pageerror',error=>errors.push(error.message));
   await page.addInitScript(token=>{if(!localStorage.getItem('PaoPaoGateWay'))localStorage.setItem('PaoPaoGateWay',JSON.stringify({favorite:'preserved',clashAPIConfigs:[{secret:token}]}));},hash(password));
   let expectedSecret=hash(password),behavior='normal',job=null,previewCount=0,failJobReads=0,restorePreviews=0,recoverAvailable=false,diagnosticReads=0;
   const posts=[],jobReads=[],pageOffsets=[];
   let holdInfo=false,heldInfoReads=0;const heldInfo=[];
-  const states={paopaogw:{active:true,enabled:true},'paopaogw-settings':{active:true,enabled:true},'paopaogw-api':{active:false,enabled:false}};
+  const states={paopaogw:{active:true,enabled:true},'paopaogw-settings':{active:true,enabled:true}};
   const sessions=sessionFixture({proof:()=>expectedSecret});
   await page.route(origin+'/**',async route=>{
     const request=route.request(),target=new URL(request.url()).pathname,reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -44,7 +44,7 @@ const report={schema:1,generated_at:1793870400,services:{paopaogw:{active:false,
         if(body.kind==='backup')assert.deepEqual(body.payload,{});else{assert.deepEqual(Object.keys(body.payload),['preview_token']);assert.equal(body.payload.preview_token,'signed-fixture-token-'+previewCount);}
         if(behavior==='stale')return reply({error:'STALE_RECOVERY_PREVIEW'},409);
         if(behavior==='submit401')return reply({error:'LOGIN_REQUIRED'},401);
-        job={id:body.id,kind:body.kind,status:'running',phase:'verifying',result:{acceptance:{services:'verified',core:'inactive',api:'inactive'}}};
+        job={id:body.id,kind:body.kind,status:'running',phase:'verifying',result:{acceptance:{services:'verified',core:'inactive'}}};
         if(behavior==='uncertain'){failJobReads=1;return route.abort('failed');}
         return reply({id:body.id,status:'queued'},202);
       }
@@ -52,7 +52,7 @@ const report={schema:1,generated_at:1793870400,services:{paopaogw:{active:false,
         const id=target.split('/').at(-1);jobReads.push(id);assert.equal(id,job.id,'all retries query the accepted job ID');
         if(behavior==='notfound')return reply({error:'JOB_NOT_FOUND'},404);
         if(failJobReads-->0)return route.abort('failed');
-        if(behavior==='poll401'){behavior='normal';expectedSecret=hash(historical);job.status='succeeded';job.result={acceptance:{services:'verified',core:'verified',api:'inactive'},settings_worker_restart_required:true,settings_worker_state_preserved:true};return reply({error:'LOGIN_REQUIRED'},401);}
+        if(behavior==='poll401'){behavior='normal';expectedSecret=hash(historical);job.status='succeeded';job.result={acceptance:{services:'verified',core:'verified'},settings_worker_restart_required:true,settings_worker_state_preserved:true};return reply({error:'LOGIN_REQUIRED'},401);}
         return reply(job);
       }
       return reply({});
@@ -69,7 +69,10 @@ const report={schema:1,generated_at:1793870400,services:{paopaogw:{active:false,
     await rootView.getByRole('heading',{name:'当前状态',exact:true}).waitFor();
     await page.screenshot({path:path.join(root,'dist/diagnostics-unified-overview.png')});
     await diagnosticTabs.getByRole('link',{name:'操作记录',exact:true}).click();
-    await rootView.getByText('策略变更 · 已应用',{exact:true}).waitFor();await rootView.getByText('配置变更 · 未变化',{exact:true}).waitFor();
+    for(const [title,status] of [['策略变更','已应用'],['配置变更','未变化']]){
+      const heading=rootView.locator('.operation-heading').filter({hasText:title});
+      await heading.getByText(status,{exact:true}).waitFor();
+    }
     assert.equal(await rootView.locator('#diagnostic-recent details').count(),0);
     report.recent.push({source:'settings',kind:'config',status:'failed',phase:'complete',updated_at:1,recovery_required:false,error:'MANAGEMENT_BUSY'});
     report.runtime.state='running';
@@ -118,8 +121,8 @@ const report={schema:1,generated_at:1793870400,services:{paopaogw:{active:false,
     await restore();behavior='submit401';await preview.getByRole('button',{name:'确认恢复此备份',exact:true}).click();await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).waitFor();assert.equal(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-recovery-job')),null,'an explicit submit rejection must not lock the page around a nonexistent job');
     behavior='normal';await page.getByRole('button',{name:'重新登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('#reauth-panel').waitFor({state:'detached'});
     await restore();behavior='poll401';await preview.getByRole('button',{name:'确认恢复此备份',exact:true}).click();await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).waitFor();const historicalId=job.id,postCount=posts.length;assert.equal(JSON.parse(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-recovery-job'))).id,historicalId);
-    await page.getByRole('button',{name:'重新登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('管理密码不正确。',{exact:true}).waitFor();await page.getByLabel('管理密码',{exact:true}).fill(historical);await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('#reauth-panel').waitFor({state:'detached'});await status.filter({hasText:'转发核心：验收通过；观测 API：目标未启用'}).waitFor();assert.match(await status.textContent(),/sudo systemctl restart paopaogw-settings/);assert.match(await status.textContent(),/不改变开机启用状态/);assert.equal(posts.length,postCount);assert.equal(jobReads.at(-1),historicalId);assert.equal(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-recovery-job')),null);
-    recoverAvailable=true;await rootView.getByRole('button',{name:'预览中断事务恢复',exact:true}).click();const recoveryAccepted=page.waitForResponse(response=>new URL(response.url()).pathname==='/sniffbox/settings/apply');await preview.getByRole('button',{name:'确认恢复中断事务',exact:true}).click();await recoveryAccepted;job.status='succeeded';job.result={acceptance:{services:'staged',core:'staged',api:'staged'}};await status.filter({hasText:'暂存，未执行真实验收'}).waitFor();assert.doesNotMatch(await status.textContent(),/验收通过/);
+    await page.getByRole('button',{name:'重新登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByText('管理密码不正确。',{exact:true}).waitFor();await page.getByLabel('管理密码',{exact:true}).fill(historical);await page.getByRole('button',{name:'登录',exact:true}).click();await page.locator('#reauth-panel').waitFor({state:'detached'});await status.filter({hasText:'转发核心：验收通过'}).waitFor();assert.match(await status.textContent(),/sudo systemctl restart paopaogw-settings/);assert.match(await status.textContent(),/不改变开机启用状态/);assert.equal(posts.length,postCount);assert.equal(jobReads.at(-1),historicalId);assert.equal(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-recovery-job')),null);
+    recoverAvailable=true;await rootView.getByRole('button',{name:'预览中断事务恢复',exact:true}).click();const recoveryAccepted=page.waitForResponse(response=>new URL(response.url()).pathname==='/sniffbox/settings/apply');await preview.getByRole('button',{name:'确认恢复中断事务',exact:true}).click();await recoveryAccepted;job.status='succeeded';job.result={acceptance:{services:'staged',core:'staged'}};await status.filter({hasText:'暂存，未执行真实验收'}).waitFor();assert.doesNotMatch(await status.textContent(),/验收通过/);
     behavior='notfound';await rootView.getByRole('button',{name:'创建完整备份',exact:true}).click();await preview.getByRole('button',{name:'确认创建完整备份',exact:true}).click();const unknown=rootView.locator('[data-unknown-task]');await unknown.getByText('仍存在待恢复事务，暂不解除追踪。请先通过管理脚本核对并恢复，再重新核对诊断。',{exact:true}).waitFor();const unknownId=job.id,unknownPosts=posts.length;
     assert.equal(await unknown.getByRole('button',{name:'仅本浏览器停止追踪',exact:true}).count(),0);assert.equal(JSON.parse(await page.evaluate(()=>sessionStorage.getItem('lovestgateway-recovery-job'))).id,unknownId);assert.match(await page.locator('.diagnostic-task').textContent(),new RegExp(unknownId));
     report.recovery.required=false;report.recovery.phase='complete';await unknown.getByRole('button',{name:'重新核对诊断',exact:true}).click();const acknowledgement=unknown.getByLabel('已通过管理脚本或状态核对该任务没有执行或已结束',{exact:true}),releaseTracking=unknown.getByRole('button',{name:'仅本浏览器停止追踪',exact:true});await acknowledgement.waitFor();assert.equal(await releaseTracking.isDisabled(),true);await acknowledgement.check();

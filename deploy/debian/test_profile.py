@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Owner-authorized test defaults: authenticated private-address explicit proxy."""
 from pathlib import Path
-import json
 import os
 import re
 import secrets
@@ -39,10 +38,6 @@ def enable(root=Path('/')):
     network = config / 'network'
     if 'eth06' not in network.read_text():
         network.write_text(network.read_text() + '\n# eth06: gateway IPv6 listeners and rules enabled\n')
-    api = config / 'api.json'
-    settings = json.loads(api.read_bytes())
-    settings['probe_urls'] = list(dict.fromkeys(settings.get('probe_urls', []) + ['https://example.com/']))
-    api.write_text(json.dumps(settings, indent=2) + '\n')
 
 
 if __name__ == '__main__':

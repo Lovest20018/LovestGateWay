@@ -151,46 +151,21 @@ class PreviewTests(unittest.TestCase):
 
     def test_auxiliary_impact_matches_disabled_active_and_unknown_service_branches(self):
         admin = SettingsAdmin(self.layout, self.system, start_job=lambda callback: None)
-        self.system.states.update({name: {'active': False} for name in (
-            'paopaogw-api', 'paopaogw-observe', 'paopaogw-subscription')})
+        self.system.states['paopaogw-subscription'] = {'active': False}
         def preview(patch):
             return admin.preview({'base_revision': settings_revision(self.layout), 'patch': patch})
         with patch.object(Layout, 'live', new_callable=PropertyMock, return_value=True):
-            retention = preview({'maintenance': {'history_retention_days': 60}})
-            self.assertEqual(retention['application']['action'], 'none')
-            self.assertEqual(retention['application']['services'], [])
-            # Legacy coarse effects remain compatible; the new application
-            # contract reflects the runtime branch used for this request.
-            self.assertEqual(retention['effects']['services'], ['history'])
-            disabled_api = preview({'api': {'name': 'Edited'}})
-            self.assertEqual(disabled_api['application']['action'], 'none')
-            self.assertEqual(disabled_api['application']['services'], [])
-            self.system.states['paopaogw-api']['active'] = True
-            active_api = preview({'api': {'name': 'Edited'}})
-            self.assertEqual(active_api['application']['services'], ['api'])
-            self.assertEqual(active_api['application']['action'], 'auxiliary')
-            enabled = preview({'api': {'enabled': True}, 'maintenance': {'history_retention_days': 60}})
-            self.assertEqual(enabled['application']['services'], ['api', 'history'])
-            self.layout.path('etc/paopaogw/api.json').write_text(json.dumps({'enabled': True}))
-            self.system.states['paopaogw-api']['active'] = False
-            enabled_inactive = preview({'api': {'name': 'Edited'}})
-            self.assertEqual(enabled_inactive['application']['services'], [])
-            self.system.states['paopaogw-observe']['active'] = True
-            enabled_retention = preview({'maintenance': {'history_retention_days': 60}})
-            self.assertEqual(enabled_retention['application']['services'], ['history'])
-            disabled_history = preview({'maintenance': {'history_enabled': False}})
-            self.assertEqual(disabled_history['application']['services'], ['history'])
+            self.assertEqual(preview({'service': {'TZ': 'UTC'}})['application']['services'], [])
             self.system.states['paopaogw-subscription']['active'] = True
-            self.system.states['paopaogw-observe']['active'] = False
             timezone = preview({'service': {'TZ': 'UTC'}})
             self.assertEqual(timezone['application']['services'], ['subscription'])
             with patch.object(self.system, 'status', side_effect=OSError('unavailable')):
-                unknown = preview({'api': {'name': 'Edited'}})['application']
+                unknown = preview({'service': {'TZ': 'UTC'}})['application']
             self.assertIsNone(unknown['core_active'])
             self.assertEqual(unknown['runtime_state'], 'unknown')
             self.assertTrue(unknown['services_uncertain'])
             self.assertEqual(unknown['services'], [])
-            self.assertEqual(unknown['possible_services'], ['api'])
+            self.assertEqual(unknown['possible_services'], ['subscription'])
             self.assertFalse(unknown['pending_load'])
 
 

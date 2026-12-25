@@ -9,11 +9,10 @@ import time
 
 CODE = Path('/usr/local/lib/paopaogw')
 sys.path.insert(0, str(CODE))
-from gateway_api import CoreClient
+from core_client import CoreClient
 from mihomo_update import Updater
 from subscription_admin import update_config, Admin, atomic_write, config_values
 from clash_ppsub import feature_options, apply_features, logical_document, running_document, source_identity
-from history_store import query as history_query
 import yaml
 
 ROOT = Path('/var/lib/paopaogw')
@@ -126,19 +125,6 @@ def main():
     assert admin.operation['status'] == 'applied', admin.operation
     assert not (CONFIG.parent / 'clash-policy.json').exists()
     report['checks']['restore_upstream_policy_operation'] = True
-
-    # Persist actual gateway lifecycle observations and verify across core/API restart.
-    subprocess.run(['curl', '-sS', '--max-time', '15', '--socks5-hostname', '127.0.0.1:1079',
-                    '-I', 'https://example.com/'], capture_output=True, timeout=20)
-    for _ in range(12):
-        rows = history_query(domain='example.com')['items']
-        if rows: break
-        time.sleep(1)
-    assert rows, 'Collector must persist at least one actual lifecycle observation'
-    run('systemctl', 'restart', 'paopaogw-api')
-    restart('yaml')
-    assert history_query(domain='example.com')['items']
-    report['checks']['persistent_observations_survive_core_and_api_restart'] = True
 
     # HUP updates only safe fields, keeping process/boot identity.
     pid = run('pgrep', '-x', 'sniffbox'); before = wait_info('yaml')['integration']

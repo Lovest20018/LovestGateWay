@@ -78,23 +78,27 @@ def main():
             if shutil.which(executable) is None:
                 parser.exit(1, f'缺少运行依赖: {executable}\n')
         # A running release is never overwritten beneath its processes.
-        for service in ('paopaogw', 'paopaogw-api', 'paopaogw-subscription', 'paopaogw-settings', 'paopaogw-observe',
+        for service in ('paopaogw', 'paopaogw-subscription', 'paopaogw-settings',
                         'paopaogw-maintenance', 'paopaogw-core-action@check',
                         'paopaogw-core-action@update', 'paopaogw-core-action@rollback', 'paopaogw-core-action@install-local'):
             state = subprocess.run(['systemctl', 'is-active', '--quiet', service], check=False)
             if state.returncode == 0:
-                parser.exit(1, '请先停止网关、API、订阅、设置、采集和维护服务；建议使用 install.sh 自动处理升级。\n')
-        if subprocess.run(['getent', 'group', 'paopaogw-api'], capture_output=True).returncode:
-            subprocess.run(['groupadd', '--system', 'paopaogw-api'], check=True)
-        if subprocess.run(['id', '-u', 'paopaogw-api'], capture_output=True).returncode:
-            subprocess.run(['useradd', '--system', '--gid', 'paopaogw-api', '--no-create-home',
-                            '--shell', '/usr/sbin/nologin', 'paopaogw-api'], check=True)
+                parser.exit(1, '请先停止网关、订阅、设置和维护服务；建议使用 install.sh 自动处理升级。\n')
+    from manage_backup import RETIRED_UNITS, RETIRED_MODULES
+    for unit in RETIRED_UNITS:
+        path = layout.path('etc/systemd/system/' + unit)
+        if path.exists():
+            if live:
+                subprocess.run(['systemctl', 'disable', '--now', unit], check=True)
+            path.unlink()
+    for path in RETIRED_MODULES:
+        layout.path(path).unlink(missing_ok=True)
     os.umask(0o027)
     config = target / 'etc/paopaogw'
     state = target / 'var/lib/paopaogw'
     code = target / 'usr/local/lib/paopaogw'
     existing_install = (config / 'files/ppgw.ini').exists() or (config / 'instance-id').exists()
-    for directory in (config, config / 'files', state, state / 'history', state / 'logs', state / 'clash', state / 'clash/clash-dashboard', code):
+    for directory in (config, config / 'files', state, state / 'logs', state / 'clash', state / 'clash/clash-dashboard', code):
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o750)
     code.chmod(0o755)
@@ -122,13 +126,11 @@ def main():
             dest = state / 'clash/clash-dashboard/ui' / source.relative_to(package / 'ui')
             install_file(source, dest)
     write_new(config / 'instance-id', str(uuid.uuid4()) + '\n', 0o640)
-    write_new(config / 'read-token', secrets.token_hex(32) + '\n', 0o640)
     write_new(config / 'revision-key', secrets.token_hex(32) + '\n', 0o600)
-    write_new(config / 'api.json', json.dumps({'enabled': False, 'listen': '127.0.0.1', 'port': 8788, 'probe_urls': []}, indent=2) + '\n', 0o640)
     write_new(config / 'service.env', 'PPGW_INTERFACE=\nPPGW_IPV6=no\n', 0o640)
     write_new(config / 'network', '# Debian: IPv6 disabled unless configured explicitly\n', 0o640)
-    write_new(config / 'maintenance.json', json.dumps({'auto_update': False, 'core_variant': 'auto', 'history_enabled': False,
-              'history_retention_days': 30, 'timezone': 'Asia/Shanghai', 'test_defaults': False}, indent=2) + '\n', 0o640)
+    write_new(config / 'maintenance.json', json.dumps({'auto_update': False, 'core_variant': 'auto',
+              'timezone': 'Asia/Shanghai', 'test_defaults': False}, indent=2) + '\n', 0o640)
     write_new(config / 'files/ppgw.ini', '#paopao-gateway\nmode=free\nfake_cidr=7.0.0.0/8\n'
               'dns_ip=223.5.5.5\ndns_port=53\nclash_web_password="' + secrets.token_urlsafe(6) + '"\n'
               'openport=no\nudp_enable=no\nnet_rec=no\n'
@@ -145,16 +147,6 @@ def main():
         write_new(profile_marker, 'existing-install-preserved\n' if existing_install else 'minimal-web-setup\n', 0o600)
     write_new(state / 'hosts', '127.0.0.1 localhost\n::1 localhost\n', 0o640)
     if live:
-        import grp
-        group = grp.getgrnam('paopaogw-api').gr_gid
-        for path in (config, state):
-            os.chown(path, 0, group)
-        os.chown(state / 'history', -1, group)
-        (state / 'history').chmod(0o770)
-        for name in ('maintenance.json',):
-            os.chown(config / name, 0, group)
-        for name in ('instance-id', 'read-token', 'api.json', 'service.env'):
-            os.chown(config / name, 0, group)
         subprocess.run(['systemctl', 'daemon-reload'], check=True)
     print('文件安装完成；已有实例身份、凭据、配置和运行数据已保留。')
     print('此低层入口未启动服务；请设置网卡与配置后手动启用服务，或使用 install.sh 完成部署。')

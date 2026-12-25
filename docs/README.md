@@ -9,7 +9,7 @@
 | 独立网关和 LovestDNS 协作如何选择 | [接入方式与初始化](gateway-access.md) |
 | 安装、升级、离线包与常见问题 | [安装与升级](debian-deployment.md) |
 | 面板导航、订阅、策略及设置 | [Web 使用说明](debian-web-settings.md) |
-| 代理账号、故障转移和运行历史 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |
+| 代理账号、故障转移和实时指标 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |
 | 命令行管理、备份和恢复 | [命令行参考](debian-management.md) |
 | 已完成内容、待验收场景 | [项目状态](optimization-roadmap.md) |
 
@@ -19,7 +19,6 @@
 - [前端源码](../frontend/README.md) · [截图复现](images/README.md)
 - [发布流程](releasing.md) · [版本变化](../CHANGELOG.md) · [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)
 - [历史基线与按需参考](upstream-maintenance.md) · [历史架构差异记录](project-differences-and-web-settings.md)
-- [可选观测 API](integration-api-v1.md) · [OpenAPI](openapi-v1.json)
 
 ## 专项参考
 
