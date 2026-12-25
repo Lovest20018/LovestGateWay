@@ -1,6 +1,6 @@
 # 参与开发
 
-LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常安装使用 [Release](https://github.com/Lovest20018/LovestGateWay/releases/latest)；源码开发、测试和发布按以下入口进行。
+LovestGateWay 面向支持 systemd 和 nftables 的 Linux amd64 系统，运行要求见[部署说明](docs/debian-deployment.md)。日常安装使用 [Release](https://github.com/Lovest20018/LovestGateWay/releases/latest)；源码开发、测试和发布按以下入口进行。
 
 ## 代码与文档目录
 
@@ -16,7 +16,7 @@ LovestGateWay 的正式交付目标是 Debian 12/13、amd64、systemd。日常�
 | `.github/` | Debian CI、正式发布、按需上游只读对照及历史基线台账 |
 | `dist/` | 本地生成的包、截图和测试证据，已忽略 |
 
-本项目仅面向 Debian 12/13 amd64 交付，仓库已清理上游历史 ISO / ARM64 / Docker 构建脚本与 `rust-musl-builder/`。历史设计资料保留在 `docs/reference/`。
+发布包中的 `sniffbox` 使用 musl 静态链接。仓库已清理上游历史 ISO / ARM64 / Docker 构建脚本与 `rust-musl-builder/`。历史设计资料保留在 `docs/reference/`。
 
 ## 开发环境与检查
 
@@ -34,6 +34,8 @@ node frontend/build.mjs --output dist/dev-ui
 python scripts/check-public-source.py
 ```
 
+本机开发可直接编译原生版本。复现 CI 发布构建时，先按[部署说明](docs/debian-deployment.md)配置 `MUSL_TOOLCHAIN`，然后在仓库根目录运行 `bash sniffbox/build.sh`。
+
 ```sh
 cd sniffbox
 cargo test --workspace --locked
@@ -46,6 +48,6 @@ Windows 可运行 Python、前端单元及合成浏览器检查，涉及 systemd
 
 提交应说明具体触发条件、修改后的行为和相关验证。面板变化同步更新使用说明，影响安装、配置兼容或升级的变化写入对应版本说明。保持 `lovestgw` 服务名、既有配置/API 标识和 `ppsub` 兼容约定。
 
-问题反馈请附本项目版本、Debian/架构、操作步骤、预期与实际结果，以及必要的脱敏错误。真实订阅、节点地址、密码、Token、运行实例标识及私人部署记录不进入 Issue、截图或源码。合成测试和演示图片不连接运行中的网关。
+问题反馈请附本项目版本、发行版和架构、操作步骤、预期与实际结果，以及必要的脱敏错误。真实订阅、节点地址、密码、Token、运行实例标识及私人部署记录不进入 Issue、截图或源码。合成测试和演示图片不连接运行中的网关。
 
 正式版本由维护者按[发布流程](docs/releasing.md)构建，经过测试、源码与安装包一致性及上传摘要校验后公开；已发布附件保持不变，修复通过新版本交付。历史来源记录保留在[台账](.github/upstream.json)，按需对照方式见[历史基线与按需参考](docs/upstream-maintenance.md)。

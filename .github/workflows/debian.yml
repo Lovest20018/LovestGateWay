@@ -120,7 +120,7 @@ jobs:
           BUILD_SHA=$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)
           VERSION=${REQUESTED_VERSION:-dev-$BUILD_SHA}
           case "$VERSION" in *[!A-Za-z0-9._-]*|'') exit 1;; esac
-          # Use the host toolchain supplied by rust:bookworm for this native build.
+          # Use the image's Rust version for both host tests and the musl target.
           TOOLCHAIN=$(rustup default | cut -d' ' -f1)
           echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
           RUST_VERSION=$(RUSTUP_TOOLCHAIN="$TOOLCHAIN" rustc -Vv)
@@ -133,7 +133,16 @@ jobs:
       - name: Build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends clang libclang-dev cmake perl g++ python3 nftables iproute2 util-linux openvpn openssl zstd
+          apt-get install -y --no-install-recommends clang libclang-dev cmake perl g++ python3 nftables iproute2 util-linux openvpn openssl zstd curl xz-utils binutils
+          rustup target add x86_64-unknown-linux-musl
+      - name: Install pinned musl C and C++ toolchain
+        run: |
+          cd "$RUNNER_TEMP"
+          name=x86-64--musl--stable-2025.08-1
+          curl -fsSL --retry 3 "https://toolchains.bootlin.com/downloads/releases/toolchains/x86-64/tarballs/$name.tar.xz" -o "$name.tar.xz"
+          echo "09fca3aa89540f1b01b5f4210d488cbeb00f522044c53e9989b1dd8a38076912  $name.tar.xz" | sha256sum -c -
+          tar -xf "$name.tar.xz"
+          echo "MUSL_TOOLCHAIN=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
       - name: Cache Cargo downloads
         uses: actions/cache@v4
         with:
@@ -157,15 +166,13 @@ jobs:
         env:
           SNIFFBOX_VERSION: ${{ steps.build-id.outputs.version }}
           PPGW_BUILD_COMMIT: ${{ steps.build-id.outputs.sha }}
-        run: |
-          cargo test --workspace --locked
-          cargo build --release --locked -p sniffbox
+        run: bash build.sh
       - name: Verify default group failover with synthetic controller
-        run: python3 scripts/verify-failover-fixture.py --binary sniffbox/target/release/sniffbox
+        run: python3 scripts/verify-failover-fixture.py --binary sniffbox/target/x86_64-unknown-linux-musl/release/sniffbox
       - uses: actions/upload-artifact@v4
         with:
           name: sniffbox-debian-amd64
-          path: sniffbox/target/release/sniffbox
+          path: sniffbox/target/x86_64-unknown-linux-musl/release/sniffbox
           if-no-files-found: error
           retention-days: 7
           overwrite: true

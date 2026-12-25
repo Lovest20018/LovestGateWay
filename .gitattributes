@@ -12,6 +12,7 @@
 /docs/** text eol=lf
 /docs/images/*.png binary
 /sniffbox/**/*.rs text eol=lf
+/sniffbox/build.sh text eol=lf
 /.github/** text eol=lf
 /.githooks/* text eol=lf
 /install.sh text eol=lf

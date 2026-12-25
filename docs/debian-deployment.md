@@ -30,7 +30,9 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 
 ## 发行版注意事项
 
-安装器检查运行能力。需要 Python ≥ 3.9、PyYAML、运行中的 systemd（`/run/systemd/system` 和 `systemctl`），以及 `nft`、`ip`、`python3`、`pgrep`、`pidof`、`nsenter`、`openvpn` 和 `openssl`。内核需支持 nftables 和透明代理。安装包沿用 `lovestgateway-<版本>-debian-amd64.tar.gz`，供各发行版共用。开发机自行编译的核心还需与目标系统的 glibc 兼容。
+安装器检查运行能力。需要 Python ≥ 3.9、PyYAML、运行中的 systemd（`/run/systemd/system` 和 `systemctl`），以及 `nft`、`ip`、`ss`、`python3`、`pgrep`、`pidof`、`nsenter`、`openvpn` 和 `openssl`。内核需支持 nftables 和透明代理。安装包沿用 `lovestgateway-<版本>-debian-amd64.tar.gz`，供各发行版共用。
+
+本分支的发布流程以 musl 静态链接 `sniffbox`，无需匹配构建机的 glibc。Python、系统工具和独立更新的 Mihomo 仍需满足各自的运行要求。自行构建时请按 [CI 工作流](../.github/workflows/debian.yml) 安装 Rust musl 目标并校验 Bootlin 工具链，将 `MUSL_TOOLCHAIN` 指向解压目录的绝对路径，然后运行 `bash sniffbox/build.sh`。原生测试通过后，脚本会检查生成的 ELF 是否包含动态解释器或共享库依赖。
 
 - **Ubuntu** 常有 systemd-resolved 在 `127.0.0.53:53` 监听。用 `sudo ss -lntup 'sport = :53'` 检查 TCP 和 UDP。若仅回环地址被占用，首次安装可传 `--dns-listen 192.0.2.10:53`（替换成网关实际 LAN IP）。若已有服务监听所有地址，可改用 1053 并同步设置前置 DNS 转发或客户端。仅在安排好宿主解析后按需调整 `DNSStubListener`，并复核 `/etc/resolv.conf`。
 - **Ubuntu 的 ufw 和 RHEL 系、Fedora 的 firewalld** 可能限制入站和转发。按实际接口和可信网段检查 Web、DNS（TCP/UDP）及转发策略。重新加载防火墙后检查网关的 nft 规则，避免清空整套规则。

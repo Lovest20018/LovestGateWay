@@ -48,7 +48,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         rust, package = (self.debian['jobs'][name]['steps'] for name in ['rust-build', 'package'])
         upload, = (step['with'] for step in rust if step.get('uses') == 'actions/upload-artifact@v4')
         download, = (step['with'] for step in package if step.get('uses') == 'actions/download-artifact@v4')
-        self.assertEqual(upload['path'], 'sniffbox/target/release/sniffbox')
+        self.assertEqual(upload['path'], 'sniffbox/target/x86_64-unknown-linux-musl/release/sniffbox')
+        commands = [step.get('run', '') for step in rust]
+        self.assertIn('bash build.sh', commands)
+        self.assertIn('python3 scripts/verify-failover-fixture.py --binary ' + upload['path'], commands)
         self.assertEqual(download['name'], upload['name'])
         self.assertEqual(package[0]['with']['ref'], '${{ needs.rust-build.outputs.sha }}')
         target_cache, = (step for step in rust if step.get('uses') == 'actions/cache@v4'

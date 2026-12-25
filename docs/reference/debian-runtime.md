@@ -2,7 +2,7 @@
 
 日常安装、升级请使用[安装指南](../debian-deployment.md)。本页保留原生服务、低层安装器及兼容行为的详细说明，供排障和维护时查阅。
 
-本 fork 主交付是 Debian 12/13 的原生 Linux 二进制、systemd 服务和 Python 管理服务。ISO 构建脚本保留作上游历史参考，不再参与 fork 的发布流程。首次迁移应使用独立 Debian 实例，完成转发验收后再更改主路由。
+本文以 Debian 12/13 为例说明 Linux amd64 二进制、systemd 服务和 Python 管理服务的部署。首次迁移应使用独立 Debian 实例，完成转发验收后再更改主路由。
 
 ## 安装
 
@@ -19,7 +19,7 @@ cd lovestgateway-版本-debian-amd64
 sudo python3 install.py
 ```
 
-安装会校验包内 manifest，不自动启用服务。配置和实例身份首次生成，重复安装保留；更新前须停止核心、订阅写入、设置与维护服务。源构建请用当前 Rust stable、clang/libclang-dev、cmake、perl、g++，执行 `cargo test --workspace --locked` 和 `cargo build --release --locked -p sniffbox`；不执行 `cargo update`。构建元数据记录 Git 基线提交及源文件摘要，未提交构建不可只用提交号识别。
+安装会校验包内 manifest，不自动启用服务。配置和实例身份首次生成，重复安装保留；更新前须停止核心、订阅写入、设置与维护服务。构建发布版时，按[安装指南](../debian-deployment.md)准备 Rust 和 musl C/C++ 工具链，在仓库根目录执行 `bash sniffbox/build.sh`。脚本使用锁定的依赖。构建元数据记录 Git 基线提交及源文件摘要，未提交构建不可只用提交号识别。
 
 修改 `/etc/lovestgw/service.env` 的 `PPGW_INTERFACE`，填写实际网卡名，如 `ens18`。IP、默认路由、DNS、NTP 由 Debian 管理。修改 `/etc/lovestgw/files/ppgw.ini`；格式和五种模式沿用上游，密码首次安装随机生成，8 位随机字符。配置不作为 shell 执行。
 
