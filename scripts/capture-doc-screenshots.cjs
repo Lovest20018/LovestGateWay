@@ -16,16 +16,16 @@ const proxies={GLOBAL:{type:'Selector',all:['默认代理','流媒体','节点�
   '节点选择':{type:'Selector',failover:true,all:[...names,'DIRECT'],now:names[0]},
   '自动选择':{type:'URLTest',all:names,now:names[0]},DIRECT:{type:'Direct',delay:1}};
 for(const [i,name]of names.entries())proxies[name]={type:'Shadowsocks',udp:true,alive:true,delay:delays[i],hist:[delays[i]+4,delays[i]-2,delays[i]+1,delays[i]]};
-const demoAt=Date.parse('2026-11-28T08:00:00Z')/1000;
-const info={version:'0.2.20 · 演示',clash_version:'v1.19.34',clash_meta:true,mode:'suburl',kernel:'6.1',
+const demoAt=Date.parse('2026-12-26T02:00:00Z')/1000;
+const info={version:'1.0.0 · 演示',clash_version:'v1.19.34',clash_meta:true,mode:'suburl',kernel:'6.1',
   timestamp:demoAt,uptime:90061,integration:{data:{boot_id:'documentation-demo'}},
   memory:{total:4*1024**3,available:2.9*1024**3,sniffbox_rss:42*1024**2,sniffbox_uptime:90000,clash_rss:86*1024**2,clash_uptime:90000},
   cpu:{model:'4 核虚拟处理器',cores:4,freq_min:800,freq_max:3200,usage:12.5,per_core:[10,15,20,5],freq:2400,temp:46.5,sniffbox:2.5,clash:3.5},
   interfaces:[{name:'ens18',ipv4:['192.0.2.10/24'],ipv6:[],gateway:'192.0.2.1',mac:'02:00:00:00:00:10',model:'VirtIO',speed:1000,duplex:'full',link:true}],
-  dns:{trusted:{ip:'1.1.1.1',port:53},ex_dns:[],system:['192.0.2.1']},
+  ppsub:true,nft:{scope:'full'},dns:{owner:'mihomo',listen:'192.0.2.10:53',fake_cidr:'7.0.0.0/8',trusted:{ip:'1.1.1.1',port:53},ex_dns:[],system:['192.0.2.1']},
   acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['192.0.2.0/24']},
   features:{net_rec:true,dns_burn:false,openport:false,udp_enable:true,max_rec:10000,net_cleanday:7},
-  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'198.18.0.0/15',mapped:328},
+  route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'7.0.0.0/8',mapped:328},
   connections:{tcp:42,udp:8,active:50,clients:6,fakeip:38,realip:12},
   traffic:{downloadTotal:24*1024**3,uploadTotal:3*1024**3}};
 
@@ -56,7 +56,8 @@ const info={version:'0.2.20 · 演示',clash_version:'v1.19.34',clash_meta:true,
         return json(reading());
       }
       if(url.pathname==='/sniffbox/geo')return json({version:'2026-11-14'});
-      if(url.pathname==='/sniffbox/settings/status')return json({});
+      if(url.pathname==='/sniffbox/settings/status')return json({access_mode:'standalone',mihomo_installed:true,source:{native_ppsub:true}});
+      if(url.pathname==='/sniffbox/subscription/status')return json({group_icons:{}});
       if(url.pathname==='/sniffbox/proxies')return json({mode:'rule',testUrl:'https://example.com/generate_204',proxies,providers:{},subs:[]});
       if(url.pathname==='/configs')return json({mode:'rule'});
       if(url.pathname==='/connections')return json({connections:[],downloadTotal:0,uploadTotal:0});
@@ -77,6 +78,10 @@ const info={version:'0.2.20 · 演示',clash_version:'v1.19.34',clash_meta:true,
     assert.equal(await page.locator('.overview-chart').first().getAttribute('data-samples'),'40');
     await page.evaluate(()=>document.fonts.ready);
     await page.screenshot({path:path.join(destination,'overview.png'),animations:'disabled'});
+    await page.locator('.overview-setup').click();
+    await page.locator('#setup-page .setup-panel').waitFor();
+    await page.getByText('192.0.2.10',{exact:true}).first().waitFor();
+    await page.screenshot({path:path.join(destination,'setup.png'),animations:'disabled'});
     await page.locator('[data-route=proxies]').click();
     await page.locator('.proxy-node').first().waitFor();
     await page.setViewportSize({width:1440,height:800});
@@ -86,6 +91,6 @@ const info={version:'0.2.20 · 演示',clash_version:'v1.19.34',clash_meta:true,
     await page.screenshot({path:path.join(destination,'mobile-dark.png'),animations:'disabled'});
     assert.deepEqual(errors,[],'documentation pages must render without errors');
     assert.deepEqual(unexpected,[],'all requests must stay in the synthetic fixture');
-    console.log('Captured 3 documentation screenshots with synthetic data only.');
+    console.log('Captured 4 documentation screenshots with synthetic data only.');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

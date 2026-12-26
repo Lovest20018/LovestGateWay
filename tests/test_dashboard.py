@@ -16,7 +16,7 @@ import prepare_dashboard as dashboard
 
 SOURCE = ROOT / 'frontend/src'
 UPSTREAM = Path('FILES/etc/config/clash/clash-dashboard/ui')
-SHARED = ('TwemojiCountryFlags.woff2', 'paopaogateway.svg')
+SHARED = ('TwemojiCountryFlags.woff2',)
 MANAGEMENT = ('gateway.js', 'gateway-copy.js', 'gateway-view.js', 'editor.js', 'ppsub-panel.js',
               'gateway.css', 'editor.css', 'gateway_view.html')
 STATIC_IMPORT = re.compile(
@@ -59,6 +59,7 @@ class DashboardTests(unittest.TestCase):
                     logo_source.write_bytes(contents)
                     entry = dashboard.prepare_dashboard(output)
                     manifest = json.loads((output/'manifest.json').read_bytes())
+                    self.assertFalse((output/'paopaogateway.svg').exists())
                     logo = manifest['assets']['lovestgateway.svg']
                     digest = hashlib.sha256(contents).hexdigest()[:12]
                     self.assertEqual(logo, f'lovestgateway.{digest}.svg')

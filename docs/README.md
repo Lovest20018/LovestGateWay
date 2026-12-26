@@ -2,13 +2,13 @@
 
 首次使用从安装指南开始，日常设置通过 Web 完成。主线文档包含正式版之后的改动，已发布功能请对照相应版本的发布说明。
 
-版本 [v0.2.20](releases/0.2.20.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
+版本 [v1.0.0](releases/1.0.0.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
 
 | 需求 | 文档 |
 | --- | --- |
 | 与上游相比，部署、分流和统计有哪些变化 | [LovestGateWay 与 PaoPaoGateWay 的区别](project-differences-and-web-settings.md) |
 | 独立网关和 LovestDNS 协作如何选择 | [接入方式与初始化](gateway-access.md) |
-| 安装、升级、离线包与常见问题 | [安装与升级](debian-deployment.md) |
+| 安装、离线包与常见问题 | [Linux 安装指南](debian-deployment.md) |
 | 面板导航、订阅、策略及设置 | [Web 使用说明](debian-web-settings.md) |
 | 代理账号、故障转移和实时指标 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |
 | 命令行管理、备份和恢复 | [命令行参考](debian-management.md) |
@@ -28,11 +28,11 @@
 - [Debian 运行机制](reference/debian-runtime.md)
 - [Mihomo 热加载边界](mihomo-reload-assessment.md) · [新连接窗口](mihomo-selection-window.md)
 - [节点选择保留](node-selection-persistence.md) · [浏览器管理会话](browser-sessions.md)
-- [UI 优化与逐页布局](ui-optimization-plan.md)
 
 <details>
 <summary>历史设计资料</summary>
 
+- [早期 UI 实施记录](ui-optimization-plan.md)
 - [UI 优化原始设计](reference/ui-optimization-history.md)：保留当时的判断、阶段状态与测量，不作为当前待办。
 
 </details>

@@ -2,7 +2,16 @@
 
 正式安装包及发布清单见 [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)。本页索引用户可见变化，完整发布说明保存在 `docs/releases/`。
 
-LovestGateWay 源自 PaoPaoGateWay（GPL-3.0），现已面向 Debian 12/13 原生部署独立演进和发版。 [历史基线与按需参考](docs/upstream-maintenance.md)
+LovestGateWay 源自 PaoPaoGateWay（GPL-3.0），现已面向 Linux amd64 原生部署独立演进和发版。 [历史基线与按需参考](docs/upstream-maintenance.md)
+
+## [v1.0.0](docs/releases/1.0.0.md) · 2026-12-26
+
+- 在 Linux amd64 主机上运行，使用 systemd 和 nftables。安装向导支持 Debian、Ubuntu 等系统，网关核心采用静态链接。
+- 新增独立网关和 LovestDNS 协作两种接入方式。初始化页会列出 DNS、路由和终端验证步骤。
+- LovestSub 支持手动添加订阅、从服务库生成策略组，以及查询 GeoSite 和 GeoIP 规则。
+- 流量记录、设备排行和导出共用 8 个时间范围。长连接按区间增量计入，IP 换设备后仍保留原有流量归属。
+
+首次安装默认直连。要独立使用 FakeIP DNS，请先在面板安装 Mihomo 并配置订阅或本地 YAML，再将一台测试终端的网关和 DNS 指向本机。流量历史保存在内存中，重启核心后清空。
 
 ## [v0.2.20](docs/releases/0.2.20.md) · 2026-12-23
 

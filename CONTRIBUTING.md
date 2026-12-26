@@ -9,8 +9,8 @@ LovestGateWay 面向支持 systemd 和 nftables 的 Linux amd64 系统，运行�
 | `sniffbox/` | Rust 工作区：转发核心、DNS、运行接口及 LovestSub CLI |
 | `frontend/` | 全部面板源码（含主题、网关设置和订阅面板）、构建器及前端单元测试 |
 | `integration/` | Python 管理、配置事务、订阅及本机核心通信 |
-| `deploy/debian/` | Debian 安装、升级、卸载和 systemd 服务 |
-| `FILES/` | 保留的运行时控制脚本、基础配置与共享字体/图标资源（`ppg.sh`、`nft.sh`、`base.yaml` 等） |
+| `deploy/debian/` | Linux 安装、维护、卸载和 systemd 服务 |
+| `FILES/` | 保留的运行时控制脚本、基础配置与共享字体（`ppg.sh`、`nft.sh`、`base.yaml` 等） |
 | `scripts/`、`tests/` | 打包、合成浏览器/CLI 验证及 Python 测试 |
 | `docs/` | 使用、开发、专项参考与各版本发布说明 |
 | `.github/` | Debian CI、正式发布、按需上游只读对照及历史基线台账 |

@@ -2,7 +2,7 @@
 
 **想用虚拟机挂载 ISO 启动、从网络统一下发配置，选上游 PaoPaoGateWay。已有 Linux amd64 主机，想在 Web 里管理网关、订阅和升级，选 LovestGateWay。** 两者都能配合外部 DNS 分流。LovestGateWay 还提供独立网关向导，可让 Mihomo 同时负责客户端 DNS 和分流。
 
-本文对照 2026-12-26 的 LovestGateWay 主线和上游 [`94c7413`（2026-12-12）](https://github.com/kkkgo/PaoPaoGateWay/tree/94c741389797dca6e0edf1f7ca19b5510f6a9905)。双接入模式、初始化向导、服务与目录更名、更多 Linux 发行版支持和分时流量统计均在 `v0.2.20` 之后加入。使用正式包时请对照[发布说明](releases/0.2.20.md)。本文未对两边的发布镜像做实机性能测试。
+本文对照 [LovestGateWay v1.0.0](releases/1.0.0.md) 与上游 [`94c7413`](https://github.com/kkkgo/PaoPaoGateWay/tree/94c741389797dca6e0edf1f7ca19b5510f6a9905)。本文未对两边的发布镜像做实机性能测试。
 
 ## 共同能力
 

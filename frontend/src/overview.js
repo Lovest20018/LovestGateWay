@@ -294,7 +294,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   for(const [key,graphic]of [['traffic',trafficChart],['cpu',cpuChart],['memory',memoryChart]])page.querySelector('[data-chart="'+key+'"]').append(graphic.node);
   page.querySelector('.overview-traffic h2').prepend(icon('swap'));
   page.querySelector('.overview-interfaces-heading').prepend(icon('radio'));
-  let cloudflaredSeen=false,pollFailed=false;
+  let pollFailed=false;
   let data={},history=[],poolHistory=[],previous=null,disposed=false,paused=false,timer=null,controller=null,sequence=0,clockAt=performance.now(),lastFull=0;
   let cacheChecked=false;const authIdentity=sessionContext();
   const clockBox=page.querySelector('.overview-clock'),status=page.querySelector('[role=status]');
@@ -357,7 +357,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     page.querySelector('[data-section=cpu]').hidden=!data.cpu;page.querySelector('[data-section=memory]').hidden=!data.memory;
     put('cpu-model',text(c.model));put('cores',number(c.cores)!==null?c.cores+' 核':'');put('cpu-usage',percent(c.usage));put('frequency',number(c.freq)!==null?c.freq+' MHz':'');fields.frequency.title=[['最低',c.freq_min],['最高',c.freq_max]].filter(([,v])=>number(v)!==null).map(([label,v])=>label+' '+v+' MHz').join(' · ');
     put('temperature',number(c.temp)!==null?c.temp.toFixed(1)+' °C':'');fields.temperature.title=text(c.temp_sensor);
-    const processes=[['LovestGateWay','sniffbox','--down'],[coreName,m.ovpn_rss!=null?'ovpn':'clash','--up'],['Cloudflared','cloudflared','--err']].filter(([,key])=>key==='cloudflared'?cloudflaredSeen:number(m[key+'_rss'])!==null);
+    const processes=[['LovestGateWay','sniffbox','--down'],[coreName,m.ovpn_rss!=null?'ovpn':'clash','--up']].filter(([,key])=>number(m[key+'_rss'])!==null);
     legend(page.querySelector('[data-cpu-legend]'),[['整机','--ui-brand-amber'],...processes.map(([label,,color])=>[label,color])]);legend(page.querySelector('[data-memory-legend]'),[['系统组件','--ui-brand-amber'],...processes.map(([label,,color])=>[label,color])]);
     const cores=page.querySelector('[data-cores]');cores.replaceChildren(...list(c.per_core).map((value,index)=>{const cell=make('span',percent(value),'overview-core');cell.title='核 '+index+'：'+percent(value)+(number(c.freq_per_core?.[index])!==null?' · '+c.freq_per_core[index]+' MHz':'');cell.style.setProperty('--usage',(number(value)===null?0:Math.min(100,value))+'%');return cell;}));
     const used=number(m.total)!==null&&number(m.available)!==null?Math.max(0,m.total-m.available):null;
@@ -377,18 +377,17 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     clock();
   }
   function accept(value,sample=true){
-    if(number(value.cpu?.cloudflared)!==null||number(value.memory?.cloudflared_rss)!==null)cloudflaredSeen=true;
     const oldBoot=currentBoot();merge(value);const boot=currentBoot();if(oldBoot!==boot){history=[];poolHistory=[];previous=null;}
     const identity=[boot,data.version,data.mode,data.clash_version,data.integration?.core?.start_time].join('|');
-    if(!cacheChecked){cacheChecked=true;const cached=overviewCache;overviewCache=null;if(cached&&boot!=='—'&&cached.auth===authIdentity&&cached.identity===identity&&Date.now()-cached.at<60000&&Date.now()>=cached.at){history=cached.history;poolHistory=cached.poolHistory;previous=cached.previous;cloudflaredSeen||=cached.cloudflaredSeen;}}
+    if(!cacheChecked){cacheChecked=true;const cached=overviewCache;overviewCache=null;if(cached&&boot!=='—'&&cached.auth===authIdentity&&cached.identity===identity&&Date.now()-cached.at<60000&&Date.now()>=cached.at){history=cached.history;poolHistory=cached.poolHistory;previous=cached.previous;}}
     if(number(value.timestamp)!==null)clockAt=performance.now();
     if(sample){
       const next=trafficSample(previous,value.traffic,performance.now(),boot);if(next){if(previous&&(next.down<previous.down||next.up<previous.up)){history=[];poolHistory=[];}previous=next;}else previous=null;
       const m=data.memory||{},c=data.cpu||{},core=m.ovpn_rss??m.clash_rss,total=number(m.total),free=number(m.available);
-      history=[...history.slice(-39),{at:Date.now(),total:previous?.downRate!=null?previous.downRate+previous.upRate:null,down:previous?.downRate,up:previous?.upRate,cpu:c.usage,cpuSb:c.sniffbox,cpuCore:c.ovpn??c.clash,cpuCf:c.cloudflared,memSb:m.sniffbox_rss,memCore:core,memCf:m.cloudflared_rss,memOther:total!==null&&free!==null?Math.max(0,total-free-(m.sniffbox_rss||0)-(core||0)-(m.cloudflared_rss||0)):null}];
+      history=[...history.slice(-39),{at:Date.now(),total:previous?.downRate!=null?previous.downRate+previous.upRate:null,down:previous?.downRate,up:previous?.upRate,cpu:c.usage,cpuSb:c.sniffbox,cpuCore:c.ovpn??c.clash,memSb:m.sniffbox_rss,memCore:core,memOther:total!==null&&free!==null?Math.max(0,total-free-(m.sniffbox_rss||0)-(core||0)):null}];
       poolHistory=poolWindow(poolHistory,data.pool,performance.now());
     }
-    render();trafficChart.update(history);cpuChart.update(history,100,cloudflaredSeen?[...cpuSeries,['cpuCf','Cloudflared','--err']]:cpuSeries);memoryChart.update(history,data.memory?.total||undefined,cloudflaredSeen?[...memorySeries,['memCf','Cloudflared','--err']]:memorySeries);
+    render();trafficChart.update(history);cpuChart.update(history,100,cpuSeries);memoryChart.update(history,data.memory?.total||undefined,memorySeries);
   }
   async function request(url,signal){const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal});if(response.status===401){const error=new Error('登录已失效。');error.unauthorized=true;throw error;}if(!response.ok)throw Error('读取状态失败（HTTP '+response.status+'）。');const value=await response.json();if(!value||typeof value!=='object'||Array.isArray(value))throw Error('状态数据格式无效。');return value;}
   async function refresh(full=true){
@@ -425,5 +424,5 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   const visibility=()=>{if(document.hidden){clearTimeout(timer);controller?.abort();sequence++;}else if(!disposed&&!paused)refresh();};document.addEventListener('visibilitychange',visibility);
   if(initialInfo)accept(initialInfo,false);else render();
   if(!document.hidden)refresh();const clockTimer=setInterval(clock,1000);
-  return {refresh,dispose(){if(!paused&&authIdentity===sessionContext())overviewCache={auth:authIdentity,identity:[currentBoot(),data.version,data.mode,data.clash_version,data.integration?.core?.start_time].join('|'),at:Date.now(),history:history.slice(-40),poolHistory:poolHistory.slice(-40),previous,cloudflaredSeen};else overviewCache=null;disposed=true;sequence++;clearTimeout(timer);clearInterval(clockTimer);controller?.abort();document.removeEventListener('visibilitychange',visibility);trafficChart.dispose();cpuChart.dispose();memoryChart.dispose();host.replaceChildren();}};
+  return {refresh,dispose(){if(!paused&&authIdentity===sessionContext())overviewCache={auth:authIdentity,identity:[currentBoot(),data.version,data.mode,data.clash_version,data.integration?.core?.start_time].join('|'),at:Date.now(),history:history.slice(-40),poolHistory:poolHistory.slice(-40),previous};else overviewCache=null;disposed=true;sequence++;clearTimeout(timer);clearInterval(clockTimer);controller?.abort();document.removeEventListener('visibilitychange',visibility);trafficChart.dispose();cpuChart.dispose();memoryChart.dispose();host.replaceChildren();}};
 }

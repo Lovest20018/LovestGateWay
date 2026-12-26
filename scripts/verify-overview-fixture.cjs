@@ -187,7 +187,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.36',cla
     hold=true;for(let i=0;i<100&&!releaseHeld;i++)await page.waitForTimeout(50);assert.equal(typeof releaseHeld,'function');
     await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=observe]').click();
     await page.locator('#overview-page').waitFor({state:'detached'});hold=false;releaseHeld();await page.waitForTimeout(100);assert.equal(await page.locator('#overview-page').count(),0);assert.deepEqual(errors,[]);
-    delete fixture.cpu.cloudflared;delete fixture.memory.cloudflared_rss;expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?without-cloudflared#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
+    expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?retired-metrics#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
     for(const scenario of ['standalone','unready','legacy']){
       access=scenario==='legacy'?'legacy':'standalone';
       installed=scenario!=='legacy';
