@@ -29,7 +29,7 @@ DOCS = {'debian-deployment.md', 'debian-management.md', 'debian-web-settings.md'
 
 def choose_access_mode():
     while True:
-        choice = input('1 独立网关（默认）  2 LovestDNS 协作（仅 FakeIP）: ').strip()
+        choice = input('1 独立网关（默认）  2 LovestDNS 协作（FakeIP + Telegram）: ').strip()
         if choice in ('', '1', '2'):
             return 'fakeip' if choice == '2' else 'standalone'
 

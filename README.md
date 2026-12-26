@@ -8,7 +8,7 @@
 
 运行在 **Linux amd64 · systemd + nftables** 上的独立维护 Rust FakeIP 网关，通过 Web 管理订阅、节点、分流策略和运行状态。项目源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)，保留上游版权与 GPL-3.0 许可，现已面向原生 Linux 场景独立演进与发版。
 
-> **两种接入方式，都支持 Mihomo 策略组。** 独立网关使用订阅或本地 YAML 时，由 Mihomo 提供完整的 FakeIP DNS，按 Mihomo 规则决定直连、代理或拒绝。也可以配合 [LovestDNS](https://github.com/Lovest20018/LovestDNS)，让直连流量留在原网络，仅把 FakeIP 流量交给网关按服务选代理组。详见[接入方式与初始化](docs/gateway-access.md)。
+> **两种接入方式，都支持 Mihomo 策略组。** 独立网关使用订阅或本地 YAML 时，由 Mihomo 提供完整的 FakeIP DNS，按 Mihomo 规则决定直连、代理或拒绝。也可以配合 [LovestDNS](https://github.com/Lovest20018/LovestDNS)，让直连流量留在原网络，将 FakeIP 流量交给网关按服务选代理组。需要透明访问 Telegram 时，还需将官方 DC 网段路由至网关。详见[接入方式与初始化](docs/gateway-access.md)。
 
 [安装](#一键安装) · [升级](#升级) · [智能测速](#智能测速smart说明与操作) · [架构与来源](#架构与来源说明) · [使用文档](docs/README.md) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/Lovest20018/LovestGateWay/issues)
 

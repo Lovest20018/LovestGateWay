@@ -6,10 +6,10 @@
 |---|---|---|
 | 客户端 DNS | LovestGW 的 Mihomo DNS（订阅或本地 YAML） | LovestDNS |
 | DNS 归属 | Mihomo，直连、SOCKS5、OpenVPN 出站时关闭 | sniffbox，仅为转发来的域名生成 FakeIP |
-| 透明入口 | 经指定网卡送达的非本地 TCP 及按配置启用的 UDP | 仅当前 IPv4 FakeIP 地址池，保留本地地址豁免 |
-| 谁决定是否代理 | Mihomo 规则可选 DIRECT、代理组或 REJECT | LovestDNS 先筛出代理域名，真实 IP 流量走原网络 |
+| 透明入口 | 经指定网卡送达的非本地 TCP 及按配置启用的 UDP | 当前 IPv4 FakeIP 地址池和 Telegram 官方 DC 网段，保留本地地址豁免 |
+| 谁决定是否代理 | Mihomo 规则可选 DIRECT、代理组或 REJECT | LovestDNS 先筛出代理域名，除 Telegram DC 外的真实 IP 流量走原网络 |
 | 谁选代理组 | Mihomo 规则 | Mihomo 规则 |
-| 终端路径 | 终端或主路由将待处理流量交给网关 | 主路由仅将 FakeIP 网段交给网关 |
+| 终端路径 | 终端或主路由将待处理流量交给网关 | 主路由将 FakeIP 网段交给网关，透明访问 Telegram 时另加 DC 路由 |
 
 ## Linux 主机的 DNS 监听
 
@@ -27,10 +27,12 @@
 
 ## LovestDNS 协作
 
-按[单终端协作步骤](lovestdns-first-run.md)配置分域转发和静态路由。直连域名返回真实地址，直连流量不经过网关。代理域名返回 FakeIP，Mihomo 可以分别交给流媒体、AI 或其他策略组。保持规则模式，MATCH 应指向代理组。核对 DIRECT 规则、组内 DIRECT 成员和失败直连设置，显式直连仍会被执行。只接管 FakeIP 不等于把其他流量转发到主路由，切勿同时将网关设为所有终端的默认下一跳。
+按[单终端协作步骤](lovestdns-first-run.md)配置分域转发和静态路由。直连域名返回真实地址。代理域名返回 FakeIP，Mihomo 可以分别交给流媒体、AI 或其他策略组。保持规则模式，MATCH 应指向代理组。核对 DIRECT 规则、组内 DIRECT 成员和失败直连设置，显式直连仍会被执行。切勿将网关设为所有终端的默认下一跳。
+
+Telegram 登录可能直接连接数据中心（DC）的真实 IP，绕过 DNS。需要透明访问时，主路由除 FakeIP 路由外，还需将 [Telegram 官方 DC 网段](lovestdns-first-run.md#telegram-静态路由)指向网关。仅在启用网关 IPv6 时接管 IPv6 DC，其他真实 IP 流量仍走原路由。
 
 ## 切换与回退
 
-切换经服务设置预览、备份、重启和验收，连接可能短暂中断。先记录原 DNS、路由和接入方式。切回独立模式时，先确认 Mihomo DNS 正常，再同步更新终端默认网关和 DNS。两种模式的地址映射互不共享，切换后请清理缓存并检查分流规则。切到协作模式前先让真实地址走原路由。未选择的旧部署保持原接管范围，不自动修改正在运行的转发。
+切换经服务设置预览、备份、重启和验收，连接可能短暂中断。先记录原 DNS、路由和接入方式。切回独立模式时，先确认 Mihomo DNS 正常，再同步更新终端默认网关和 DNS。两种模式的地址映射互不共享，切换后请清理缓存并检查分流规则。切到协作模式前先让其他真实地址走原路由。未选择的旧部署保持原接管范围，不自动修改正在运行的转发。
 
 新装非交互参数为 `--access-mode standalone` 或 `--access-mode fakeip`。升级保留原设置。后端持久化为 service.env 的 `PPGW_ACCESS_MODE`，仅旧配置缺失此字段时按 `legacy` 处理，保持全量接管和 sniffbox DNS。

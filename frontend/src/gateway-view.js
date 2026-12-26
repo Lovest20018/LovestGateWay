@@ -85,7 +85,7 @@ export function previewDescription(data, kind, schema) {
       if(key==='PPGW_ACCESS_MODE'){
         list.append(el('li',{},[el('strong',{text:'网关接入方式'}),el('span',{text:accessNames[value]})]));
         items.push(el('p',{class:'subtext',text:value==='fakeip'
-          ?'重启后由 sniffbox 接管 FakeIP DNS，透明入口只接管 FakeIP 网段。请确保真实 IP 流量走原路由，核对各策略组、DIRECT 和兜底规则。'
+          ?'重启后由 sniffbox 接管 FakeIP DNS，透明入口接管 FakeIP 和 Telegram 官方 DC 网段。请确保其他真实 IP 流量走原路由，核对各策略组、DIRECT 和兜底规则。'
           :'重启后 sniffbox 释放 DNS 端口。订阅或 YAML 出站由 Mihomo 接管 DNS，其他出站不提供 FakeIP DNS。网关也接管送达的非本地真实 IP 流量。请确认网卡、代理允许网段和 Mihomo 分流规则。'}));
         continue;
       }

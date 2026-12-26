@@ -216,7 +216,7 @@ def main(argv=None):
         print('DNS 监听: ' + (args.dns_listen or ('0.0.0.0:53' if fresh else settings['service']['PPGW_DNS_LISTEN'])))
         print('服务启动: ' + STARTUP_LABELS[args.startup])
         selected = args.access_mode if fresh else settings['service']['PPGW_ACCESS_MODE']
-        print('接入方式: ' + {'standalone': '独立网关', 'fakeip': 'LovestDNS 协作（仅 FakeIP）'}.get(selected, '保持原行为，可在 Web 初始化'))
+        print('接入方式: ' + {'standalone': '独立网关', 'fakeip': 'LovestDNS 协作（FakeIP + Telegram）'}.get(selected, '保持原行为，可在 Web 初始化'))
         print('管理密码: ' + ('沿用原密码' if not fresh else '手动设置（不显示内容）' if initial_password is not None else '自动生成随机密码'))
         print('系统依赖: ' + (f'通过 {manager} 安装' if missing and args.install_deps else '使用已安装依赖'))
         if fresh: print('初始功能: 直连；代理、UDP、统计、IPv6 和自动更新关闭。')

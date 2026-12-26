@@ -272,7 +272,8 @@ class System:
     def verify_scope(settings, info):
         scope = 'full'
         if settings['service'].get('PPGW_ACCESS_MODE') == 'fakeip':
-            scope = 'fakeip:' + str(ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False))
+            pool = ipaddress.IPv4Network(settings['ini']['fake_cidr'], strict=False)
+            scope = f'fakeip:{pool}+telegram'
         if (info.get('nft') or {}).get('scope') != scope:
             raise ManagementError('NFT_SCOPE_MISMATCH')
 

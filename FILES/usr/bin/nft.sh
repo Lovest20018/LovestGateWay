@@ -18,6 +18,8 @@ fi
 dns1=${dns1:-$dns_ip}
 dns2=${dns2:-$dns1}
 ingress_rule=""
+telegram4=""
+telegram6=""
 scope4=""
 scope6=""
 if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
@@ -27,9 +29,28 @@ if [ "${PPGW_DEBIAN:-0}" = "1" ]; then
         fakeip)
             # Normalize the same IPv4 pool the core uses before emitting nft syntax.
             pool=$(python3 -c 'import ipaddress,sys; print(ipaddress.IPv4Network(sys.argv[1], strict=False))' "${fake_cidr:-7.0.0.0/8}") || exit 1
-            scope4="                ip daddr != $pool return"
-            # The FakeIP pool currently only issues IPv4 addresses.
-            scope6="                return"
+            # Keep the pool separate so even adjacent/overlapping DCs cannot
+            # merge with it. Return only when BOTH destination checks miss.
+            # tests/test_access_mode.py checks these sets against ip_rules.rs.
+            telegram4="        set telegram_ipv4 {
+                type ipv4_addr
+                flags interval
+                elements = {
+                        91.105.192.0/23, 91.108.4.0/22, 91.108.8.0/21,
+                        91.108.16.0/21, 91.108.56.0/22, 95.161.64.0/20,
+                        149.154.160.0/20, 185.76.151.0/24
+                }
+        }"
+            scope4="                ip daddr != $pool ip daddr != @telegram_ipv4 return"
+            telegram6="        set telegram_ipv6 {
+                type ipv6_addr
+                flags interval
+                elements = {
+                        2001:67c:4e8::/48, 2001:b28:f23c::/47,
+                        2001:b28:f23f::/48, 2a0a:f280::/32
+                }
+        }"
+            scope6="                ip6 daddr != @telegram_ipv6 return"
             ;;
         *) exit 1 ;;
     esac
@@ -40,7 +61,9 @@ if [ -z "$udp_enable" ]; then
 fi
 
 # Auto-detect IPv6
-if grep -q -r eth06 /etc/config/network 2>/dev/null; then
+if [ -n "$scope6" ]; then
+    ipv6=$PPGW_IPV6
+elif grep -q -r eth06 /etc/config/network 2>/dev/null; then
     ipv6="yes"
 else
     ipv6="no"
@@ -156,6 +179,7 @@ fi
 if [ "$ipv6" = "yes" ]; then
     IP6_TABLE="
 table ip6 ppgw {
+$telegram6
         set localnetwork6 {
                 typeof ip6 daddr
                 flags interval
@@ -212,6 +236,7 @@ define DNS_R_IP = $dns_ip
 define DNS_R_PORT = $dns_port
 
 table ip ppgw {
+$telegram4
         set localnetwork {
                 typeof ip daddr
                 flags interval

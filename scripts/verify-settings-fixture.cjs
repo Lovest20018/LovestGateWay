@@ -160,7 +160,7 @@ async function main() {
         await page.locator('#preview').click();
         await page.locator('#preview-dialog').waitFor({state:'visible'});
         assert.deepEqual(previews.at(-1).patch,{service:{PPGW_ACCESS_MODE:mode}});
-        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/仅 FakeIP/:/独立网关/);
+        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/FakeIP \+ Telegram/:/独立网关/);
         assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/sniffbox 接管 FakeIP DNS/:/Mihomo 接管 DNS/);
         await page.locator('#cancel-preview').click();
       }

@@ -824,10 +824,11 @@ impl WebInfo {
             .then(|| sysinfo::clash_version(&self.stat.clash_sock))
             .flatten();
 
-        let fakeip_cidr = self.shared.fakeip.as_ref().map(|p| p.cidr().to_string());
+        let pool = self.shared.fakeip.as_ref().map(|p| p.cidr());
+        let fakeip_cidr = pool.map(|net| net.to_string());
         let route = self.shared.route.load();
 
-        let nft = crate::nft::read_facts();
+        let nft = crate::nft::read_facts(pool);
         let owner = if self.shared.fakeip.is_some() {
             "sniffbox"
         } else if self.stat.mode.via_clash() && clash_version.is_some() {

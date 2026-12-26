@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 type Group = (&'static str, &'static [&'static str]);
 
-const TELEGRAM_CIDRS: &[&str] = &[
+pub(crate) const TELEGRAM_CIDRS: &[&str] = &[
     "91.105.192.0/23",
     "91.108.4.0/22",
     "91.108.8.0/21",

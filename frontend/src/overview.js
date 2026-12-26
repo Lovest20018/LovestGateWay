@@ -178,6 +178,12 @@ export function selectProxyHost(hostname,interfaces){
     .find(isRoutableIpv4)||'';
 }
 
+export function nftScopeLabel(scope) {
+  if(scope==='full')return '全量（豁免本地）';
+  const pool=/^fakeip:((?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\+telegram$/.exec(scope)?.[1];
+  return pool?pool+' + Telegram':'待确认';
+}
+
 export function dnsHandoff(data,hostname){
   const listen=String(data.dns?.listen||data.fakeip?.listen||'');
   const parsed=/^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(listen);
@@ -240,7 +246,7 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
         <p>网关的信任 DNS 要返回真实 IP。节点域名不要再转回 FakeIP 入口，以免循环。两项服务同机时请分开监听地址或端口。</p>
         <a href="#/settings?tab=network">检查网络与出站</a></li>
       <li><strong>配置主路由和一台测试终端</strong>
-        <p>默认网段为 7.0.0.0/8。按实际地址池在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。</p>
+        <p>默认网段为 7.0.0.0/8。按实际地址池在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。透明访问 Telegram 时，还需将官方 DC 网段指向网关。</p>
         <code data-field="setup-route"></code>
         <p>只把测试终端的 DNS 指向 LovestDNS。确认可用后再通过 DHCP 推广。</p></li>
       <li><strong>从终端验证解析和流量</strong>
@@ -408,18 +414,17 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('entry-fakeip',text(data.dns?.fake_cidr||data.fakeip?.cidr));
     const handoff=dnsHandoff(data,location.hostname);
     const access=savedManagement?.access_mode;
-    put('access-mode',({fakeip:'LovestDNS 协作 · FakeIP',standalone:'独立网关',legacy:'旧版接入'})[access]||'接入方式待确认');
+    put('access-mode',({fakeip:'LovestDNS 协作 · FakeIP + Telegram',standalone:'独立网关',legacy:'旧版接入'})[access]||'接入方式待确认');
     put('uptime',duration(data.uptime));
     const owner=data.dns?.owner||(data.fakeip?.listen?'sniffbox':null);
     put('dns-owner',({sniffbox:'sniffbox',mihomo:'Mihomo',disabled:'未启用'})[owner]||'待确认');
-    const scope=data.nft?.scope;
-    put('nft-scope',scope==='full'?'全量（豁免本地）':scope?.startsWith('fakeip:')?'仅 '+scope.slice(7):'待确认');
+    put('nft-scope',nftScopeLabel(data.nft?.scope));
     if(!setupInitialized&&data.mode&&access){setup.open=access!=='legacy'&&data.mode==='free';setupInitialized=true;}
     page.querySelector('[data-standalone-guide]').hidden=access!=='standalone';
     page.querySelector('[data-fakeip-guide]').hidden=access!=='fakeip';
     put('setup-lan',handoff.lan?'网关 LAN 地址 · '+handoff.lan:'请在网卡信息中核对网关 LAN 地址');
     put('fake-endpoint',handoff.endpoint||data.dns?.listen||data.fakeip?.listen||'未启用');
-    put('setup-state',access==='fakeip'?'LovestDNS 协作 · 仅 FakeIP':access==='standalone'?'独立网关':access==='legacy'?'尚未选择接入方式 · 沿用旧版行为':'接入方式待确认');
+    put('setup-state',access==='fakeip'?'LovestDNS 协作 · FakeIP + Telegram':access==='standalone'?'独立网关':access==='legacy'?'尚未选择接入方式 · 沿用旧版行为':'接入方式待确认');
     put('setup-outbound',access==='legacy'?'当前沿用旧版行为（未初始化）。请在网络与出站中选择接入方式。':data.mode==='free'?'当前为直连。要按订阅分流，请先安装 Mihomo，再切换配置来源并导入 LovestSub JSON。':
       '当前出口为「'+modeLabel(data)+'」。使用订阅或 YAML 时，请先在代理页确认节点可用。节点测速无法验证终端路径。');
     put('setup-forward',handoff.endpoint||'请核对网关 LAN 地址与 FakeIP DNS 端口');

@@ -12,7 +12,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
   cpu:{model:'Fixture CPU 4-core',cores:4,freq_min:800,freq_max:4200,usage:12.5,per_core:[10,15,20,5],freq:2400,freq_per_core:[2200,2400,2600,2400],temp:51.5,temp_sensor:'Fixture sensor',sniffbox:2.5,clash:3.5,cloudflared:1},
   interfaces:[{name:'ens18',ipv4:['192.0.2.10/24'],ipv6:Array.from({length:11},(_,i)=>'2001:db8::'+(10+i)+'/64'),gateway:'192.0.2.1',mac:'00:11:22:33:44:55',model:'Fixture NIC',speed:1000,duplex:'full',link:true},
     {name:'docker0',ipv4:[],ipv6:[],mac:'00:00:00:00:00:00',link:true},{name:'veth-test',gateway:'192.0.2.1',ipv4:[],ipv6:[],link:true},{name:'<img src=x onerror="window.untrustedRan=true">',ipv4:[],ipv6:[],link:false}],
-  nft:{scope:'fakeip:7.0.0.0/8'},dns:{owner:'sniffbox',trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
+  nft:{scope:'fakeip:7.0.0.0/8+telegram'},dns:{owner:'sniffbox',trusted:{ip:'1.1.1.1',port:53},ex_dns:['9.9.9.9'],system:['192.0.2.1']},acl:{admin_cidr:['192.0.2.0/24'],proxy_cidr:['2001:db8::/32']},
   features:{net_rec:true,dns_burn:false,openport:false,openport_port:1080,udp_enable:true,max_rec:9000,net_cleanday:7},
   route:{block_bittorrent:true,block_quic:false,block_unknown:false},fakeip:{cidr:'7.0.0.0/8',mapped:82,listen:'0.0.0.0:5353'},
   connections:{tcp:12,udp:3,active:15,clients:4,fakeip:10,realip:5},traffic:{downloadTotal:1024**3,uploadTotal:1024**2},
@@ -72,6 +72,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
     assert.equal(requests.filter(row=>/\/(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\.[a-f0-9]+\.js$/.test(row.target)).length,0,'unvisited routes must not load on the overview');
     assert.equal(await overview.locator('[data-field=mode]').textContent(),'订阅');await page.evaluate(()=>window.documentIdentity='overview-source');
     await overview.locator('.overview-setup summary').click();
+    assert.equal(await overview.locator('[data-field=nft-scope]').innerText(),'7.0.0.0/8 + Telegram');
     assert.equal(await overview.locator('[data-field=setup-forward]').textContent(),'192.0.2.10:5353');
     assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'sniffbox');
     assert.equal(await overview.locator('[data-standalone-guide]').isVisible(),false);
@@ -165,7 +166,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
       }
     }
     assert.deepEqual(errors,[]);
-    const report={accessModes:true,syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
+    const report={telegramScope:true,accessModes:true,syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'overview-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));await context.close();
   }finally{await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

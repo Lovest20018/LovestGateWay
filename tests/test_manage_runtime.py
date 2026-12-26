@@ -98,13 +98,21 @@ class RuntimeTests(unittest.TestCase):
         info = {}
         self.system.client = lambda: SimpleNamespace(request=lambda _: info)
         with patch.object(self.system, 'verify_dns'):
-            for mode, scope in [('legacy','full'), ('standalone','full'), ('fakeip','fakeip:7.0.0.0/8')]:
+            for mode, scope in [('legacy','full'), ('standalone','full'), ('fakeip','fakeip:7.0.0.0/8+telegram')]:
                 settings['service']['PPGW_ACCESS_MODE'] = mode
-                for wrong in (None, 'fakeip:198.18.0.0/15', 'full' if mode=='fakeip' else 'fakeip:7.0.0.0/8'):
+                for wrong in (None, 'fakeip:7.0.0.0/8', 'fakeip:198.18.0.0/15+telegram',
+                              'fakeip:7.0.0.0/8+telegram+other',
+                              'full' if mode == 'fakeip' else 'fakeip:7.0.0.0/8+telegram'):
                     info['nft'] = {'scope': wrong}
                     with self.assertRaisesRegex(ManagementError, 'NFT_SCOPE_MISMATCH'):
                         self.system.verify_current(settings)
                 self.system.verify_scope(settings, {'nft': {'scope': scope}})
+
+    def test_verify_scope_normalizes_pool_before_matching_telegram(self):
+        settings = load_settings(self.layout)
+        settings['service']['PPGW_ACCESS_MODE'] = 'fakeip'
+        settings['ini']['fake_cidr'] = '198.18.1.20/16'
+        self.system.verify_scope(settings, {'nft': {'scope': 'fakeip:198.18.0.0/16+telegram'}})
 
     def test_dns_pool_geometry_and_runtime_are_required(self):
         from manage_model import validate

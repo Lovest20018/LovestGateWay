@@ -1,6 +1,12 @@
 import test from 'node:test';
 import {displayVersion} from '../src/format.js';
-import {dnsHandoff} from '../src/overview.js';
+import {dnsHandoff,nftScopeLabel} from '../src/overview.js';
+
+test('transparent scope distinguishes verified Telegram coverage from stale rules',()=>{
+  assert.equal(nftScopeLabel('full'),'全量（豁免本地）');
+  assert.equal(nftScopeLabel('fakeip:198.18.0.0/16+telegram'),'198.18.0.0/16 + Telegram');
+  for(const stale of [null,undefined,'fakeip:7.0.0.0/8','fakeip:7.0.0.0/8+telegram+other'])assert.equal(nftScopeLabel(stale),'待确认');
+});
 
 test('only full development Git hashes shorten',()=>{
   assert.equal(displayVersion('dev-29cbc57'+'a'.repeat(33)),'dev-29cbc57');
