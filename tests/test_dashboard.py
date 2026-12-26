@@ -185,6 +185,7 @@ class DashboardTests(unittest.TestCase):
                              ['shell.js'])
             self.assertEqual(dynamic_imports['route-assets.js'], {'gateway.js','editor.js'})
             self.assertLessEqual({'gateway-copy.js','gateway-view.js'}, static_imports['gateway.js'])
+            self.assertIn('source-form.js', dynamic_imports['gateway.js'])
             self.assertEqual(dynamic_imports['editor.js'], {'routing-dialog.js', 'routing-picker.js'})
             self.assertEqual(dynamic_imports['routing-icons.js'], {'routing-icons-data.js'})
             for route in ('gateway.js', 'proxies.js'):
@@ -193,7 +194,7 @@ class DashboardTests(unittest.TestCase):
                     for label in static_imports[pending.pop()] - seen:
                         seen.add(label)
                         pending.append(label)
-                self.assertTrue(seen.isdisjoint({'editor.js', 'editor-rules.js', 'ppsub-panel.js',
+                self.assertTrue(seen.isdisjoint({'source-form.js', 'editor.js', 'editor-rules.js', 'ppsub-panel.js',
                                                  'routing-data.js', 'routing-icons-data.js'}), seen)
             self.assertIn('ppsub-panel.js',static_imports['editor.js'])
             pending = ['shell.js', 'overview.js']

@@ -1,3 +1,4 @@
+const {setAppearance}=require('./browser-appearance-fixture.cjs');
 const {sessionFixture,launchFixtureBrowser}=require('./browser-session-fixture.cjs');
 /* Subscription operation model: isolated browser fixture, no live gateway writes. */
 const assert=require('node:assert/strict');
@@ -5,6 +6,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'dist/subscription-flow-ui'));
+const screenshots=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/source-form'));
 const origin='http://127.0.0.1:18886';
 function python(code,value){return JSON.parse(execFileSync(process.env.PPGW_PYTHON||'python',['-c',"import sys,json;sys.path.insert(0,'integration');"+code],{cwd:root,input:JSON.stringify(value),encoding:'utf8'}));}
 const defaults=python("from manage_model import SCHEMA,SECRET_KEYS,public_settings;s={ns:{k:v[1] for k,v in f.items()} for ns,f in SCHEMA.items()};s['ini'].update(mode='yaml',yamlfile='custom.yaml',suburl='https://example.com/main-config');print(json.dumps({'settings':public_settings(s),'schema':{ns:{k:{'type':v[0],'secret':k in SECRET_KEYS,'constraints':v[2:]} for k,v in f.items()} for ns,f in SCHEMA.items()}}))",null);
@@ -22,7 +24,9 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     let operation=null,job=null,savedEditor=null,savedPpsub=null,sourceSwitched=0,manualRefreshes=0;
     const nodeCache={subscriptions:[{name:"Native provider",nodes:3,source:"cache",update_failed:true}]};
     const cache=()=>savedPpsub?nodeCache:{subscriptions:[]};
-    const sessions=sessionFixture({proof:()=> 'fixture-token'});
+    let creating=false,expirePreview=false;
+    const password='DraftFixturePassword8';
+    const sessions=sessionFixture({proof:()=>require('node:crypto').createHash('sha256').update(password).digest('hex')});
     await page.route(origin+'/**',async route=>{
       const request=route.request(),target=new URL(request.url()).pathname,body=request.method()==='POST'?request.postDataJSON():null;
       const reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
@@ -33,6 +37,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
         if(target==='/sniffbox/subscription/config')return reply({config:savedPpsub||empty,write_allowed:!!savedPpsub,edit_kind:'ppsub',base_revision:model.revision,
           settings_revision:model.revision,notice:savedPpsub?'Fixture native PPsub':legacyNotice,node_cache:cache()});
         if(target==='/sniffbox/settings/preview'){
+          if(expirePreview){expirePreview=false;return reply({error:'LOGIN_REQUIRED'},401);}
           requests.push({target,body});
           if(model.source.local_policy&&!body.reset_source)return reply({error:'SOURCE_CONFLICT'},409);
           const action=body.source_ppsub?'restart':'none';
@@ -43,10 +48,11 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
           assert.equal(body.kind,'config');
           const patch=body.payload.patch.ini;
           assert.deepEqual(patch,{mode:'suburl',suburl:nativeUrl,fast_node:'no'});
-          assert.equal(body.payload.reset_source,true);
+          assert.equal(body.payload.reset_source,!creating);
           Object.assign(model.settings.ini,patch);
           savedPpsub=body.payload.source_ppsub;
-          assert.deepEqual(savedPpsub,native);
+          if(creating)assert.deepEqual(savedPpsub,requests.at(-2).body.source_ppsub);
+          else assert.deepEqual(savedPpsub,native);
           model.source.local_policy=false;model.source.native_ppsub=true;
           model.revision='b'.repeat(64);
           operation=null;sourceSwitched++;
@@ -93,8 +99,10 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     assert.equal(await page.locator('.source-location').textContent(),'custom.yaml');
     assert.equal(await page.getByLabel('订阅更新间隔',{exact:true}).count(),0);
     await openSource.click();
+    await page.locator('#source-type').waitFor();
     assert.deepEqual(await page.locator('#source-type option').allTextContents(),['LovestSub']);
     assert.equal(await page.locator('#asset-file').count(),0);
+    await page.getByRole('radio',{name:'导入 LovestSub JSON 文件'}).check();
     await previewSource.click();
     await page.getByText('请先选择有效的 LovestSub JSON 文件。',{exact:true}).waitFor();
     assert.equal(requests.length,0);
@@ -222,8 +230,69 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await page.addStyleTag({content:'* { content-visibility: visible !important; }'});
     await page.screenshot({path:path.join(root,'dist/manual-subscriptions-mobile.png'),fullPage:true,animations:'disabled'});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    // Fresh unit with no local file. Verify both default policies and keep URL drafts in memory only.
+    await fs.mkdir(screenshots,{recursive:true});
+    creating=true;savedPpsub=null;operation=null;model.source.native_ppsub=false;
+    model.settings.ini.mode='free';
+    for(const access of ['fakeip','standalone']){
+      model.settings.service.PPGW_ACCESS_MODE=access;
+      sessions.reset();await page.goto(origin+'/ui/?'+access+'#/subscriptions?tab=source');
+      await ready();
+      await page.locator('#source-domestic').waitFor();
+      assert.equal(await page.locator('#source-domestic').isChecked(),access==='standalone');
+      assert.equal(await page.locator('.source-row').count(),1);
+      assert.equal(await page.getByRole('radio',{name:'手动添加订阅地址'}).isChecked(),true);
+    }
+    const firstUrl=page.locator('#source-url-0'),sample='https://example.org/sub?token=private-sample';
+    await firstUrl.fill('https://user:private-sample@example.org');
+    const before=requests.length;
+    await previewSource.click();
+    await page.locator('#notice').filter({hasText:'地址无效'}).waitFor();
+    assert.equal(requests.length,before);
+    await firstUrl.fill(sample);
+    assert.equal(await firstUrl.getAttribute('type'),'password');
+    const add=page.getByRole('button',{name:'＋ 添加订阅'});
+    await add.click();await add.click();
+    await page.getByRole('button',{name:'删除第 3 条订阅'}).click();
+    await page.locator('#source-name-1').fill('备用订阅');
+    await page.locator('#source-url-1').fill('https://example.net/sub');
+    await editorTab.click();await sourceTab.click();
+    assert.equal(await firstUrl.inputValue(),sample);
+    expirePreview=true;
+    await previewSource.click();
+    await page.getByRole('button',{name:'重新登录并保留编辑'}).click();
+    await page.locator('#reauth-panel').getByLabel('管理密码',{exact:true}).fill(password);
+    await page.locator('#reauth-panel').getByRole('button',{name:'登录',exact:true}).click();
+    await page.locator('#reauth-panel').waitFor({state:'detached'});
+    assert.equal(await firstUrl.inputValue(),sample);
+    await page.waitForFunction(()=>!document.querySelector('.source-form .btn-brand')?.disabled);
+    for(const theme of ['light','dark']){
+      await page.setViewportSize({width:1440,height:960});
+      await setAppearance(page,theme);
+      for(const width of [1440,320]){
+        await page.setViewportSize({width,height:960});
+        await page.evaluate(()=>window.scrollTo(0,0));
+        await page.screenshot({path:path.join(screenshots,'manual-'+theme+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        assert.equal(await page.locator('.source-form').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+      }
+    }
+    await previewSource.click();await preview.waitFor();
+    const created=requests.at(-1).body.source_ppsub;
+    assert.equal(created.subs.length,2);
+    assert.equal(created.subs[0].url,sample);
+    assert.equal(created.rules.filter(r=>r.format==='mrs').length,2);
+    assert.equal(created.rules.at(-1).fixrule.at(-1),'MATCH,默认代理');
+    assert.equal(python("from unified_editor import validate_ppsub;print(validate_ppsub(json.load(sys.stdin)).decode())",created).subs.length,2);
+    assert.doesNotMatch(await preview.innerText(),/private-sample/);
+    await confirm.click();
+    await page.waitForURL(url=>url.hash==='#/subscriptions?tab=editor');
+    await ready();
+    assert.equal(await page.locator('.subs .item .row input').first().inputValue(),'默认订阅');
+    assert.doesNotMatch(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage])),/private-sample/);
+    assert.equal(sourceSwitched,2);
     assert.deepEqual(errors,[]);
-    const evidence={syntheticOnly:true,legacyYamlEditorLocked:true,dirtySourceSwitchGuard:true,backupResetPreview:true,migratedToNativePpsub:true,reusedSavedPpsub:true,combinedEditorAndSchedule:true,capabilitiesAfterSourceChange:true,manualScheduleSaved:true,perProviderPlansSaved:true,invalidIntervalRejected:true,reorderedPlansBoundToProvider:true,targetedRefresh:true,manualRefreshDraftGuard:true,failedRefreshRetainsNodeStatus:true,sourceSwitches:sourceSwitched,pageErrors:errors};
+    const evidence={syntheticOnly:true,manualCreation:true,manualReauth:true,automaticEditor:true,legacyYamlEditorLocked:true,dirtySourceSwitchGuard:true,backupResetPreview:true,migratedToNativePpsub:true,reusedSavedPpsub:true,combinedEditorAndSchedule:true,capabilitiesAfterSourceChange:true,manualScheduleSaved:true,perProviderPlansSaved:true,invalidIntervalRejected:true,reorderedPlansBoundToProvider:true,targetedRefresh:true,manualRefreshDraftGuard:true,failedRefreshRetainsNodeStatus:true,sourceSwitches:sourceSwitched,pageErrors:errors};
     await fs.writeFile(path.join(root,'dist/subscription-flow-browser-evidence.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify(evidence));
     await context.close();
   }finally{await browser.close();}

@@ -6,7 +6,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||path.join(root,'frontend/dist'));
 const evidence=path.resolve(process.argv.find(arg=>arg.startsWith('--evidence='))?.slice(11)||path.join(root,'dist/selection-overview-20261105')),origin='http://127.0.0.1:18891';
-const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',clash_meta:true,mode:'suburl',kernel:'6.1.fixture',
+const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.36',clash_meta:true,mode:'suburl',kernel:'6.1.fixture',
   timestamp:1793880000,uptime:90061,integration:{data:{boot_id:'fixture-boot-1'}},
   memory:{total:8*1024**3,available:5*1024**3,sniffbox_rss:40*1024**2,sniffbox_uptime:600,clash_rss:80*1024**2,clash_uptime:599,cloudflared_rss:20*1024**2,cloudflared_uptime:500},
   cpu:{model:'Fixture CPU 4-core',cores:4,freq_min:800,freq_max:4200,usage:12.5,per_core:[10,15,20,5],freq:2400,freq_per_core:[2200,2400,2600,2400],temp:51.5,temp_sensor:'Fixture sensor',sniffbox:2.5,clash:3.5,cloudflared:1},
@@ -23,7 +23,28 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
     const context=await browser.newContext({viewport:{width:1440,height:1100},reducedMotion:'reduce'}),page=await context.newPage(),errors=[],requests=[];
     page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));
     await page.addInitScript(()=>{localStorage.setItem('PaoPaoGateWay',JSON.stringify({clashAPIConfigs:[{secret:'fixture-token'}]}));localStorage.setItem('debug','1');});
-    let access='fakeip';
+    let access='fakeip',installed=true;
+    await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}}));
+    async function shots(name){
+      const previous=page.viewportSize();
+      await page.locator('.ui-toast').first().waitFor({state:'hidden'});
+      for(const theme of ['light','dark']){
+        await page.setViewportSize({width:1440,height:1000});
+        await setAppearance(page,theme);
+        for(const width of [1440,320]){
+          await page.setViewportSize({width,height:900});
+          await capture(name+'-'+theme+'-'+width+'.png');
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+          assert.equal(await page.locator('.overview-setup,.setup-panel').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+        }
+      }
+      await page.setViewportSize({width:1440,height:1000});await setAppearance(page,'light');
+      await page.setViewportSize(previous);
+    }
+    async function copy(key){
+      await page.locator('[data-copy="'+key+'"]').click();
+      return page.evaluate(()=>window.copied);
+    }
     let expectedSecret='fixture-token',dynamic=0,status=200,boot='fixture-boot-1',reset=false,hold=false,releaseHeld;
     async function capture(name){const viewport=page.viewportSize(),height=await page.evaluate(()=>document.documentElement.scrollHeight);await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,height)});await page.evaluate(async()=>{scrollTo(0,0);await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});await page.screenshot({path:path.join(evidence,name),fullPage:true,animations:'disabled'});await page.setViewportSize(viewport);}
     const sessions=sessionFixture({proof:()=>expectedSecret});
@@ -43,7 +64,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
         }
         if(target==='/sniffbox/info')return reply({...fixture,integration:{data:{boot_id:boot}}});
         if(target==='/sniffbox/geo')return reply({version:'2026-11-05.fixture'});
-        if(target==='/sniffbox/settings/status')return reply({access_mode:access});
+        if(target==='/sniffbox/settings/status')return reply({access_mode:access,mihomo_installed:installed,ipv6_enabled:true,source:{native_ppsub:false}});
         if(target==='/sniffbox/proxies')return reply({proxies:{GLOBAL:{name:'GLOBAL',type:'Selector',now:'Fixture Node',all:['Fixture Node','DIRECT'],history:[]},'Fixture Node':{name:'Fixture Node',type:'Shadowsocks',history:[]},DIRECT:{name:'DIRECT',type:'Direct',history:[]}}});
         return reply({});
       }
@@ -57,7 +78,7 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
       assert.equal(await item.textContent(),'LovestGateWay dev-29cbc57');
       assert.equal(await item.getAttribute('title'),fixture.version);
     }
-    assert.match(await overview.locator('[data-field=access-mode]').innerText(),/FakeIP/);
+    assert.equal(await overview.locator('[data-field=access-mode]').innerText(),'LovestDNS 协作');
     assert.match(await overview.locator('[data-field=uptime]').textContent(),/1/);
     const addresses=overview.locator('[data-interfaces] tr').first().locator('td').nth(1);
     assert.equal(await addresses.locator('span').innerText(),'192.0.2.10/24\n2001:db8::10/64\n2001:db8::11/64');
@@ -71,14 +92,32 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
     assert.ok(heroInsets.length===2&&heroInsets.every(padding=>padding>0),'both overview summary cards have inner spacing');
     assert.equal(requests.filter(row=>/\/(editor|diagnostics|proxies|rules|connections|traffic|distribution|logs|region)\.[a-f0-9]+\.js$/.test(row.target)).length,0,'unvisited routes must not load on the overview');
     assert.equal(await overview.locator('[data-field=mode]').textContent(),'订阅');await page.evaluate(()=>window.documentIdentity='overview-source');
-    await overview.locator('.overview-setup summary').click();
+    assert.equal(await overview.locator('.setup-steps').count(),0);
+    assert.match(await overview.locator('.overview-setup').innerText(),/已就绪/);
     assert.equal(await overview.locator('[data-field=nft-scope]').innerText(),'7.0.0.0/8 + Telegram');
-    assert.equal(await overview.locator('[data-field=setup-forward]').textContent(),'192.0.2.10:5353');
     assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'sniffbox');
-    assert.equal(await overview.locator('[data-standalone-guide]').isVisible(),false);
-    assert.equal(await overview.locator('[data-fakeip-guide]').isVisible(),true);
-    assert.equal(await overview.locator('[data-field=setup-route]').textContent(),'目标 7.0.0.0/8 → 下一跳 192.0.2.10');
-    await overview.locator('.overview-setup summary').click();
+    assert.equal(requests.some(row=>/\/setup\.[a-f0-9]+\.js$/.test(row.target)),false);
+    await shots('ready');
+    await overview.locator('.overview-setup').click();
+    const guide=page.locator('#setup-page .setup-panel');
+    await guide.waitFor();
+    assert.equal(await overview.count(),0);
+    assert.equal(new URL(page.url()).hash,'#/setup');
+    assert.equal(await copy('endpoint'),'192.0.2.10:5353');
+    assert.equal(await copy('route'),'目标 7.0.0.0/8 → 下一跳 192.0.2.10');
+    assert.equal((await copy('telegram')).split('\n').length,12);
+    await guide.locator('[data-resolver]').fill('192.0.2.10:5353');
+    assert.equal(await guide.locator('[data-copy-forward]').isDisabled(),true);
+    await guide.locator('[data-resolver]').fill('192.0.2.1');
+    assert.equal(await copy('command'),'nslookup -type=A www.example.com 192.0.2.1');
+    await shots('collab');
+    assert.equal(await guide.locator('[data-field=setup-forward]').textContent(),'192.0.2.10:5353');
+    assert.equal(await guide.locator('[data-standalone-guide]').isVisible(),false);
+    assert.equal(await guide.locator('[data-fakeip-guide]').isVisible(),true);
+    assert.equal(await guide.locator('[data-field=setup-route]').textContent(),'目标 7.0.0.0/8 → 下一跳 192.0.2.10');
+    await page.getByRole('link',{name:'← 返回概览'}).click();
+    await overview.waitFor();
+    assert.equal(await guide.count(),0);
     assert.equal(requests.filter(row=>row.target.includes('bundle.')).length,0,'overview must not mount the compatibility runtime');
     assert.equal(await page.locator('#runtime-panel').count(),0);
     await overview.locator('[data-field=memory-total]').getByText('8.0 GB',{exact:true}).waitFor();
@@ -149,24 +188,41 @@ const fixture={version:'dev-29cbc57'+'0'.repeat(33),clash_version:'v1.19.33',cla
     await page.locator('#shell-menu').click();await page.locator('#shell-nav [data-route=observe]').click();
     await page.locator('#overview-page').waitFor({state:'detached'});hold=false;releaseHeld();await page.waitForTimeout(100);assert.equal(await page.locator('#overview-page').count(),0);assert.deepEqual(errors,[]);
     delete fixture.cpu.cloudflared;delete fixture.memory.cloudflared_rss;expectedSecret='fixture-token';sessions.reset();await page.goto(origin+'/ui/?without-cloudflared#/overview');await page.locator('#overview-page [data-field=cpu-model]').getByText('Fixture CPU 4-core',{exact:true}).waitFor();assert.equal(await page.locator('#overview-page canvas[aria-label*=Cloudflared]').count(),0);assert.doesNotMatch(await page.locator('[data-cpu-legend]').textContent(),/Cloudflared/);
-    for(access of ['standalone','legacy']){
-      fixture.dns.owner=access==='standalone'?'mihomo':'sniffbox';
+    for(const scenario of ['standalone','unready','legacy']){
+      access=scenario==='legacy'?'legacy':'standalone';
+      installed=scenario!=='legacy';
+      fixture.mode=scenario==='standalone'?'suburl':'free';
+      fixture.ppsub=scenario==='standalone';
+      fixture.clash_version=installed?'v1.19.36':'';
+      fixture.dns.owner=scenario==='standalone'?'mihomo':'disabled';
       fixture.nft.scope='full';
-      sessions.reset();await page.goto(origin+'/ui/?'+access+'#/overview');
-      const summary=overview.locator('.overview-setup summary');
-      await summary.filter({hasText:access==='legacy'?'尚未选择接入方式':'独立网关'}).waitFor();
-      assert.equal(await overview.locator('.overview-setup').getAttribute('open'),null);
-      await summary.click();
-      assert.equal(await overview.locator('[data-fakeip-guide]').isVisible(),false);
-      assert.equal(await overview.locator('[data-standalone-guide]').isVisible(),access==='standalone');
-      if(access==='standalone'){
-        assert.equal(await overview.locator('[data-standalone-guide] li').count(),3);
-        assert.match(await overview.locator('[data-standalone-guide]').innerText(),/默认网关与 DNS 均指向/);
-        assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'Mihomo');
+      sessions.reset();await page.goto(origin+'/ui/?'+scenario+(scenario==='legacy'?'#/setup':'#/overview'));
+      if(scenario!=='legacy'){
+        const entry=overview.locator('.overview-setup');
+        await entry.filter({hasText:'独立网关'}).waitFor();
+        if(scenario==='unready'){
+          assert.match(await entry.innerText(),/继续初始化/);
+          await shots('progress');
+        }else assert.equal(await overview.locator('[data-field=dns-owner]').innerText(),'Mihomo');
+        await entry.click();
       }
+      const summary=guide.locator('.setup-summary');
+      await summary.filter({hasText:access==='legacy'?'旧版未初始化':'独立网关'}).waitFor();
+      assert.equal(await guide.locator('.setup-steps li').count(),4);
+      if(scenario==='standalone'){
+        assert.equal(await guide.locator('[data-standalone-guide] article').count(),3);
+        assert.match(await guide.locator('[data-standalone-guide]').innerText(),/改回 53/);
+        assert.equal(await copy('lan'),'192.0.2.10');
+      }else{
+        assert.match(await summary.innerText(),scenario==='legacy'?/0 \/ 4/:/2 \/ 4/);
+        assert.equal(await guide.locator('[data-state=current] a').getAttribute('href'),scenario==='legacy'?'#/settings?tab=network':'#/subscriptions?tab=source');
+      }
+      assert.equal(await guide.locator('[data-fakeip-guide]').isVisible(),false);
+      assert.equal(await guide.locator('[data-standalone-guide]').isVisible(),access==='standalone');
+      await shots(scenario);
     }
     assert.deepEqual(errors,[]);
-    const report={telegramScope:true,accessModes:true,syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
+    const report={separateSetupPage:true,clipboard:true,loopGuard:true,ipv6Routes:true,telegramScope:true,accessModes:true,syntheticOnly:true,sourceOverviewWithoutRuntimeBundle:true,readOnlyRequests:true,nestedStaticFieldsRetained:true,trafficSamples:true,counterAndBootReset:true,apiFailureRecovery:true,reauthWithoutReload:true,untrustedTextOnly:true,chartHover:true,chartKeyboardAndTouch:true,theme:true,mobileWidths:[390,375,320],longRatesWithoutOverlap:true,backForward:true,pollingDisposed:true,lateResponseIgnored:true,pageErrors:errors};
     await fs.writeFile(path.join(evidence,'overview-browser-evidence.json'),JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report));await context.close();
   }finally{await browser.close();}
 })().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

@@ -1,5 +1,5 @@
 // Settings field help and management operation messages.
-export const accessNames={legacy:'当前沿用旧版行为（未初始化）',standalone:'独立网关',fakeip:'LovestDNS 协作 · FakeIP + Telegram'};
+export const accessNames={legacy:'当前沿用旧版行为（未初始化）',standalone:'独立网关',fakeip:'LovestDNS 协作'};
 export const labels = {
   PPGW_ACCESS_MODE: ['网关接入方式','选择哪些透明流量交给网关。策略组与出站配置单独保存。'],
   mode: ['网关出站模式', '订阅与本地配置使用 Mihomo；直连、SOCKS5 和 OpenVPN 是独立出站模式。'],

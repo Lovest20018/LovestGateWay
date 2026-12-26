@@ -36,7 +36,7 @@ export async function build(output=join(here,'dist')) {
   // Route links precede core.css so its page-layout rules win within the pages layer.
   // Establish the same cascade order even when a route sheet is first in the document.
   const layerOrder=core[0].split('\n',1)[0];
-  for(const name of ['gateway.css','gateway_view.html','editor.css','diagnostics.css','overview.css','proxies.css','rules.css','monitor.css']) {
+  for(const name of ['gateway.css','gateway_view.html','editor.css','diagnostics.css','overview.css','setup.css','proxies.css','rules.css','monitor.css']) {
     const source=await textFile(join(src,name));
     await emit(name,name.endsWith('.css')?layerOrder+'\n'+source:source);
   }
@@ -48,8 +48,8 @@ export async function build(output=join(here,'dist')) {
     'monitor-model.js','dialog.js','monitor-view.js','client-remarks.js','connection-model.js',
     'traffic-model.js','log-model.js','region-catalog.js','region-engine.js','region-privacy.js','monitor-client.js',
     'gateway-copy.js','gateway-view.js','ppsub-panel.js','editor-rules.js','routing-data.js','routing-library.js',
-    'routing-icons-data.js','routing-icons.js','routing-picker.js','routing-dialog.js','editor.js','gateway.js',
-    'recovery-job.js','mode-control.js','diagnostics.js','overview.js','proxies.js','rules.js',
+    'routing-icons-data.js','routing-icons.js','routing-picker.js','routing-dialog.js','editor.js','source-form.js','gateway.js',
+    'recovery-job.js','mode-control.js','diagnostics.js','overview-shared.js','setup.js','overview.js','proxies.js','rules.js',
     'connections.js','traffic.js','distribution.js','logs.js','region.js','route-assets.js','shell.js',
   ]) {
     let source=await textFile(join(src,name));

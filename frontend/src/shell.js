@@ -8,14 +8,14 @@ import {createRouteAssetLoader} from './route-assets.js';
 import './feedback.js';
 
 const loaders={
-  overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
+  setup:()=>import('./setup.js'),overview:()=>import('./overview.js'),proxies:()=>import('./proxies.js'),rules:()=>import('./rules.js'),
   connections:()=>import('./connections.js'),traffic:()=>import('./traffic.js'),distribution:()=>import('./distribution.js'),
   logs:()=>import('./logs.js'),region:()=>import('./region.js'),diagnostics:()=>import('./diagnostics.js'),
 };
-const monitorMount={connections:'mountConnections',traffic:'mountTraffic',distribution:'mountDistribution',logs:'mountLogs',region:'mountRegion'};
-const routeStyles={overview:'./overview.css',proxies:'./proxies.css',rules:'./rules.css',diagnostics:'./diagnostics.css'};
+const pageMount={proxies:'mountProxies',rules:'mountRules',setup:'mountSetup',connections:'mountConnections',traffic:'mountTraffic',distribution:'mountDistribution',logs:'mountLogs',region:'mountRegion'};
+const routeStyles={setup:'./setup.css',overview:'./overview.css',proxies:'./proxies.css',rules:'./rules.css',diagnostics:'./diagnostics.css'};
 const routeAssets=createRouteAssetLoader(document);
-let monitor=null,monitorHost=null,monitorRoute='';
+let activePage=null,pageHost=null,pageRoute='';
 const brandLogoUrl=new URL('./lovestgateway.svg',import.meta.url).pathname;
 
 /* 7-item 3-group navigation aligned with LovestDNS. */
@@ -53,7 +53,7 @@ const settingsTabNames={access:'访问与统计',network:'网络与出站',advan
 const subscriptionTabNames={editor:'策略编辑',source:'配置来源'};
 const modeSummary=data=>data?.ppsub?'LovestSub':({free:'直连',socks5:'SOCKS5',ovpn:'OpenVPN',yaml:'本地 YAML',suburl:'订阅'})[data?.mode]||data?.mode||'等待连接';
 
-let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null,proxies=null,proxyHost=null,rules=null,rulesHost=null;
+let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null;
 let route='',primaryRoute='',subTab='',timer=null,authenticated=false,runtimePaused=false,runtimeError=false,routeSequence=0,reauthDialog=null,refreshingTop=false;
 let dirtyFlags={settings:false,subscriptions:false};
 let navigationIndex=history.state?.ppgwIndex||0,stableUrl=location.href,pendingTraversal=null;
@@ -73,7 +73,7 @@ function passwordChangeNotice(){
 }
 
 function expired(){
-  runtimePaused=true;clearTimeout(timer);monitor?.expire();updateInstanceCard();
+  runtimePaused=true;clearTimeout(timer);activePage?.expire?.();updateInstanceCard();
   if(document.getElementById('reauth-panel'))return;
   const status=document.getElementById('shell-status');
   if(status){
@@ -267,6 +267,7 @@ export function resolveHash(rawHash=location.hash){
     const tab=diagnosticsTabs.some(([k])=>k===tabParam)?tabParam:'overview';
     return {primary:'diagnostics',leaf:tab==='logs'?'logs':'diagnostics',tab,params,canonical:''};
   }
+  if(path==='setup')return {primary:'overview',leaf:path,tab:'',params,canonical:''};
   if(['overview','proxies','rules'].includes(path)){
     return {primary:path,leaf:path,tab:'',params,canonical:''};
   }
@@ -361,7 +362,7 @@ async function triggerGlobalRefresh(){
   if(btn){btn.disabled=true;btn.classList.add('is-busy');}
   try{
     await runtime();
-    overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();diagnostics?.refresh();gateway?.refreshStatus?.();
+    overview?.refresh();activePage?.refresh();diagnostics?.refresh();gateway?.refreshStatus?.();
   }finally{
     refreshingTop=false;
     if(btn){btn.disabled=false;btn.classList.remove('is-busy');}
@@ -376,17 +377,15 @@ async function show(){
   route=next;primaryRoute=resolved.primary;subTab=resolved.tab;stableUrl=location.href;setNavigation(false);
   const accountMenu=document.getElementById('shell-account');if(accountMenu)accountMenu.open=false;
   renderSectionTabs(resolved);
-  const subLabel=resolved.primary==='observe'?observeTabs.find(([k])=>k===resolved.tab)?.[1]
+  const subLabel=next==='setup'?'网关初始化与接入':resolved.primary==='observe'?observeTabs.find(([k])=>k===resolved.tab)?.[1]
     :resolved.primary==='diagnostics'?diagnosticsTabs.find(([k])=>k===resolved.tab)?.[1]
     :resolved.primary==='settings'?settingsTabNames[resolved.tab]
     :resolved.primary==='subscriptions'?subscriptionTabNames[resolved.tab]:'';
   updateBreadcrumb(resolved.primary,subLabel);
 
-  if(monitor&&next!==monitorRoute){monitor.dispose();monitor=null;monitorHost.remove();monitorHost=null;monitorRoute='';}
+  if(activePage&&next!==pageRoute){activePage.dispose();activePage=null;pageHost.remove();pageHost=null;pageRoute='';}
   if(diagnostics&&next!=='diagnostics'){diagnostics.dispose();diagnostics=null;diagnosticHost.remove();diagnosticHost=null;}
   if(overview&&next!=='overview'){overview.dispose();overview=null;overviewHost.remove();overviewHost=null;}
-  if(proxies&&next!=='proxies'){proxies.dispose();proxies=null;proxyHost.remove();proxyHost=null;}
-  if(rules&&next!=='rules'){rules.dispose();rules=null;rulesHost.remove();rulesHost=null;}
   if(!management&&workspace){gateway?.destroy();gateway=null;workspace.remove();workspace=null;}
 
   const turn=++routeSequence;let loadedRoute,mountEditor;
@@ -396,7 +395,7 @@ async function show(){
       routeAssets.loadGateway(),next==='subscriptions'?routeAssets.loadEditor():undefined,
     ]);
     else [loadedRoute]=await Promise.all([
-      loaders[next](),routeAssets.loadStylesheet(monitorMount[next]?'./monitor.css':routeStyles[next]),
+      loaders[next](),routeAssets.loadStylesheet(routeStyles[next]||'./monitor.css'),
     ]);
   }catch{
     if(turn===routeSequence&&authenticated){loading.replaceChildren(document.createTextNode('页面加载失败。 '),button('重试',()=>show()));}
@@ -404,7 +403,7 @@ async function show(){
   }
   if(turn!==routeSequence||!authenticated)return;
   loading.hidden=true;
-  const {mountGateway,mountOverview,mountProxies,mountRules,mountDiagnostics}=loadedRoute;
+  const {mountGateway,mountOverview,mountDiagnostics}=loadedRoute;
   if(management){
     if(!workspace){
       workspace=el('div',{class:'ppgw-workspace page'});
@@ -417,16 +416,14 @@ async function show(){
     workspace.hidden=false;gateway.refresh(mountEditor);
   }
   else if(next==='overview'){if(!overview){overviewHost=el('div');document.getElementById('shell-content').append(overviewHost);overview=mountOverview(overviewHost,{initialInfo:info,onUnauthorized:expired,onInfo:value=>{info=value;runtimePaused=false;runtimeError=false;updateNav();updateInstanceCard();},onError:()=>{runtimeError=true;updateInstanceCard();}});}}
-  else if(next==='proxies'){if(!proxies){proxyHost=el('div');document.getElementById('shell-content').append(proxyHost);proxies=mountProxies(proxyHost,{initialInfo:info,onUnauthorized:expired});}}
-  else if(next==='rules'){if(!rules){rulesHost=el('div');document.getElementById('shell-content').append(rulesHost);rules=mountRules(rulesHost,{initialInfo:info,onUnauthorized:expired});}}
   else if(next==='diagnostics'){
     if(!diagnostics){diagnosticHost=el('div');document.getElementById('shell-content').append(diagnosticHost);diagnostics=mountDiagnostics(diagnosticHost,{initialTab:resolved.tab,hideTabs:true,onUnauthorized:expired,onComplete:async()=>{await runtime();updateInstanceCard();}});}
     else diagnostics.selectTab?.(resolved.tab);
     placeSectionTabs(diagnosticHost);
   }
-  else if(monitorMount[next]){
-    if(!monitor){monitorRoute=next;monitorHost=el('div');document.getElementById('shell-content').append(monitorHost);monitor=loadedRoute[monitorMount[next]](monitorHost,{initialInfo:info,onUnauthorized:expired});}
-    placeSectionTabs(monitorHost?.firstElementChild);
+  else if(pageMount[next]){
+    if(!activePage){pageRoute=next;pageHost=el('div');document.getElementById('shell-content').append(pageHost);activePage=loadedRoute[pageMount[next]](pageHost,{initialInfo:info,onUnauthorized:expired});}
+    placeSectionTabs(pageHost?.firstElementChild);
   }
   updateNav();updateInstanceCard();
 }
@@ -476,7 +473,6 @@ function shell(){
   const versionLine=el('small',{id:'shell-version-line',class:'shell-version-line',text:'LovestGateWay'});
   nav.append(links,el('div',{class:'shell-nav-footer'},[versionLine,themeSegmented(),collapse]));
 
-  /* Topbar: mobile menu + breadcrumb + theme toggle (collapsed/mobile) + status refresh + account menu. */
   const menu=el('button',{id:'shell-menu',type:'button','aria-label':'打开导航','aria-expanded':'false','aria-controls':'shell-nav',onclick:()=>setNavigation(!nav.classList.contains('open'))},[icon('menu')]);
   const crumbSep=icon('chevron-right');crumbSep.id='shell-crumb-sep';crumbSep.classList.add('shell-breadcrumb-sep');crumbSep.setAttribute('hidden','');
   const breadcrumb=el('div',{class:'shell-breadcrumb'},[
@@ -582,7 +578,7 @@ function login(reauth=false,notice=''){
         const banner=document.getElementById('shell-status');if(banner)banner.hidden=true;
         await runtime();
         scheduleRuntime();
-        diagnostics?.refresh();overview?.refresh();proxies?.refresh();rules?.refresh();monitor?.refresh();
+        diagnostics?.refresh();overview?.refresh();activePage?.refresh();
         gateway?.resumeAfterLogin();
       }else shell();
     }catch(error){

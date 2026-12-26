@@ -18,7 +18,7 @@ const responses={
   '/sniffbox/subscription/status':{ready:true,edit_kind:'ppsub',ppsub_write_allowed:true,base_revision:revision},
   '/sniffbox/proxies':{mode:'rule',proxies:{GLOBAL:{type:'Selector',all:['Netflix'],now:'Netflix'},Netflix:{type:'Selector',all:['DIRECT'],now:'DIRECT'},DIRECT:{type:'Direct'}}},
 };
-const ready={overview:'#overview-page [data-field=cpu-model]',proxies:'#proxies-page .routing-icon',
+const ready={setup:'#setup-page .setup-panel',overview:'#overview-page [data-field=cpu-model]',proxies:'#proxies-page .routing-icon',
   settings:'#content input',subscriptions:'.source-editor .routing-icon-button'};
 function totals(files){
   const size=file=>fs.statSync(path.join(output,file)).size;
@@ -50,6 +50,11 @@ async function measure(browser,route){
     await page.locator(ready[route]).first().waitFor();
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
     const initial=[...files];
+    if (['settings','proxies','overview'].includes(route)) {
+      for (const asset of ['setup.js','source-form.js','editor.js','routing-data.js']) {
+        assert.ok(!initial.includes(assets[asset]),route+' loads '+asset+' prematurely');
+      }
+    }
     if(deferred&&['proxies','subscriptions'].includes(route)){
       const badge=page.locator('.routing-icon').first();
       assert.ok(await badge.evaluate(node=>node.dataset.glyph||node.textContent));

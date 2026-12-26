@@ -35,7 +35,7 @@ export function mountGateway(root, options) {
   const dirty = new Map();
   let editor, mountEditor = options.mountEditor;
   const openHelp = new Set();
-  let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = false, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
+  let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = null, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
   let passwordConfirmation = '', proxyCredentials = null;
   let prepared, running = false, editorBusy = false, lastSettingsBusy = null, updatingDirty = false, postUpload = null, stopped = false, modelRequest = 0, corePolling = null;
   let gatewayUpdate = null, gatewayRefreshPromise = null, gatewayInitialFetched = false, lastMaintenanceView = false, maintenanceLoading = false, maintenanceData = null, gatewayPolling = null, jobPolling = null, authPaused = false, managementTimer = null, managementPolling = false;
@@ -66,7 +66,7 @@ export function mountGateway(root, options) {
         el('p', {class:'subtext', text:'LovestSub 配置与更新计划将统一保存。加载失败时整批恢复。'}));
       openPreview(root.parentElement.querySelector('[data-ppsub-apply]'));
     },
-    editorApplied: async () => { dirty.clear(); sourceDraft = null; sourceExpanded = false; await refreshRuntime(); await load(); },
+    editorApplied: async () => { dirty.clear(); sourceDraft = null; sourceExpanded = null; await refreshRuntime(); await load(); },
     attachOptions: host => {
       subscriptionControls = host; renderSubscriptionGlobals(); updateDirty();
       return () => { if (subscriptionControls === host) subscriptionControls = null; };
@@ -502,71 +502,52 @@ export function mountGateway(root, options) {
     const kind = ini.mode === 'yaml' ? 'yaml' : nativeSource() ? 'ppsub' : ini.mode === 'suburl' ? 'remote' : 'other';
     const names = {yaml:'本地 YAML', ppsub:'LovestSub', remote:'远程完整配置', other:modeNames[ini.mode] || ini.mode};
     const locationText = kind === 'yaml' ? ini.yamlfile : kind === 'remote' ? ini.suburl : kind === 'ppsub' ?
-      (model.source.native_ppsub ? '本机 LovestSub 配置' : ini.suburl.slice(6)) : '请先切换到配置来源，再维护订阅与策略。';
+      (model.source.native_ppsub ? '本机 LovestSub 配置' : ini.suburl.slice(6)) : '可在下方手动添加订阅地址或导入 LovestSub JSON。';
     const description = kind === 'yaml' || kind === 'remote' ? '正在使用完整 Clash 配置。切换到 LovestSub 后即可使用在线编辑器。' :
-      kind === 'ppsub' ? '在“策略编辑”中维护 LovestSub 配置，可添加、删除或重命名订阅提供商。' : '当前使用其他出站模式。';
+      kind === 'ppsub' ? '在“策略编辑”中维护 LovestSub 配置，可添加、删除或重命名订阅提供商。' : '当前未使用 LovestSub，切换后可在「策略编辑」维护分组和规则。';
     const section = card('当前配置来源', description, '', [el('div', {class:'source-summary'}, [
       el('strong', {class:'source-kind', text:names[kind]}), kind==='remote'||kind==='ppsub'&&!model.source.native_ppsub?urlSummary(locationText,copyValue):el('code', {class:'source-location', text:locationText})])]);
     section.classList.add('source-card');
     const explanation = sourceExplanation(sourceDetails);
     if (explanation) section.append(explanation);
-    const expanded=sourceExpanded||sourceDraft?.changed;
-    if(!expanded)section.append(el('button',{class:'btn',type:'button',text:'切换配置来源',onclick:()=>{sourceExpanded=true;render();}}));
-    const details = el('section', {class:'source-switch',hidden:!expanded});
-    details.append(el('h3', {text:sourceDraft?.changed ? '切换配置来源 · 尚未应用' : '切换配置来源'}));
-    const draft = sourceDraft || {changed:false, reset:false, ppsub:null};
-    const type = el('select', {id:'source-type'}, [el('option',{value:'ppsub',text:'LovestSub'})]);
-    const form = el('div',{class:'source-form'},[el('div',{class:'field'},[el('label',{htmlFor:type.id,text:'目标来源'}),type])]);
-    const file = el('input',{id:'source-ppsub',type:'file',accept:'.json,application/json'});
-    file.onchange = async () => {
-      const selected = file.files[0];
-      const read = {};
-      sourceDraft = draft;
-      draft.reading = read;
-      draft.ppsub = null;
-      draft.invalidFile = false;
-      try {
-        if (!selected) throw Error('请选择 LovestSub JSON。');
-        const [ppsub, {checkedPpsub}] = await Promise.all([selected.text(), import('./ppsub-panel.js')]);
-        if (stopped || sourceDraft !== draft || draft.reading !== read) return;
-        draft.ppsub = checkedPpsub(JSON.parse(ppsub)); draft.changed = true;
-        updateDirty();
-        notice('LovestSub 文件已选中，预览并确认后才会切换来源。');
-      } catch(error) {
-        if (sourceDraft === draft && draft.reading === read) {
-          draft.invalidFile = Boolean(selected);
-          notice(error instanceof SyntaxError ? 'LovestSub 文件不是有效的 JSON。' : error.message,'error');
-        }
-      } finally {
-        if (draft.reading === read) delete draft.reading;
-      }
-    };
-    form.append(el('div',{class:'field wide'},[el('label',{htmlFor:file.id,text:'导入 LovestSub JSON 来源'}),file,
-      el('small',{text:draft.ppsub ? '已选择 LovestSub 文件，等待预览确认。' : model.source.native_ppsub ? '留空使用已保存的本机 LovestSub。选择文件将替换它。' : '切换到 LovestSub 需导入配置文件。'})]));
-    if (model.source.local_policy || model.source.native_ppsub) {
-      const reset=el('input',{id:'reset-source',type:'checkbox',checked:draft.reset});
-      reset.onchange=()=>{draft.reset=reset.checked;sourceDraft=draft;};
-      form.append(el('label',{class:'checkline wide'},[reset,document.createTextNode('允许切换时备份并清除冲突的旧本地 LovestSub / 覆盖策略')]));
+    const native=model.source.native_ppsub;
+    const expanded=sourceDraft?.changed || (sourceExpanded ?? (ini.mode==='free' && !native));
+    if (!expanded) {
+      section.append(el('button',{class:'btn',type:'button',text:'切换配置来源',onclick:()=>{sourceExpanded=true;render();}}));
+      return section;
     }
-    form.append(el('div',{class:'button-row wide'},[
-      el('button',{class:'btn',type:'button',text:'取消切换',onclick:()=>{sourceDraft=null;sourceExpanded=false;notice('');render();}}),
-      el('button',{class:'btn btn-brand',type:'button',text:'预览来源切换',onclick:async event=>{
-        const trigger=event.currentTarget;
-        try {
+    const heading=el('h3',{text:sourceDraft?.changed?'切换配置来源 · 尚未应用':'切换配置来源'});
+    const details=el('section',{class:'source-switch'},[heading]);
+    section.append(details);
+    import('./source-form.js').then(({sourceDefaults,sourceForm})=>{
+      if (stopped || !details.isConnected) return;
+      const access=model.settings.service.PPGW_ACCESS_MODE;
+      const draft=sourceDraft ??= sourceDefaults(native,access);
+      const active=()=>!stopped && sourceDraft===draft;
+      details.append(sourceForm({
+        draft,access,native,conflict:native||model.source.local_policy,notice,active,
+        changed:()=>{
+          draft.changed=true;
+          heading.textContent='切换配置来源 · 尚未应用';
+          updateDirty();
+        },
+        cancel:()=>{sourceDraft=null;sourceExpanded=false;notice('');render();},
+        preview:async(trigger,config,create)=>{
           if (dirty.size || editor?.hasChanges()) throw Error('请先保存或放弃当前编辑，再切换配置来源。');
-          if (draft.reading) throw Error('正在读取 LovestSub 文件，请稍后预览。');
-          if (draft.invalidFile || (!draft.ppsub && !model.source.native_ppsub)) throw Error('请先选择有效的 LovestSub JSON 文件。');
-          const target = {mode:'suburl',suburl:'ppsub@http://127.0.0.1/ppsub.json',fast_node:'no'};
-          const body={base_revision:model.revision,patch:{ini:target},reset_source:draft.reset,
-            ...(draft.ppsub?{source_ppsub:draft.ppsub}:{})};
+          const target={mode:'suburl',suburl:'ppsub@http://127.0.0.1/ppsub.json',fast_node:'no'};
+          const body={base_revision:model.revision,patch:{ini:target},reset_source:draft.reset,...(config?{source_ppsub:config}:{})};
           const snapshot=previewSnapshot();
           const data=await api('preview',body);
-          prepared={kind:'config',body,source:true,snapshot};
-          $('preview-content').replaceChildren(...previewDescription(data,'config',model.schema),el('p',{class:'subtext',text:'确认后切换主配置来源。没有可用缓存或缺少必需提供商的缓存时，将先获取节点。获取或加载失败时保留原配置。'}));
+          if (!active() || !trigger.isConnected) return;
+          if (snapshot!==previewSnapshot() || body.base_revision!==model.revision) throw Error('编辑内容已变化，请重新预览。');
+          prepared={kind:'config',body,create,snapshot};
+          const summary=create?'将新建 '+config.subs.length+' 条订阅，默认代理可手动选点或自动测速。'+(draft.domestic?'已附带国内直连规则。':'仅使用兜底代理。'):'确认后切换主配置来源。';
+          $('preview-content').replaceChildren(...previewDescription(data,'config',model.schema),el('p',{class:'subtext',text:summary+'没有可用缓存或缺少必需提供商的缓存时，将先获取节点。获取或加载失败时保留原配置。'}));
           openPreview(trigger);
-        } catch(error){notice(error.message,'error');}
-      }})]));
-    details.append(form); section.append(details);
+        },
+      }));
+      updateDirty();
+    }).catch(()=>{if(details.isConnected)notice('来源表单加载失败，请重新打开配置来源。','error');});
     return section;
   }
   function renderSubscriptionGlobals() {
@@ -856,11 +837,11 @@ export function mountGateway(root, options) {
     $('preview-content').replaceChildren(el('div', {class: 'notice', text: '将备份并移除本地策略，重启后使用订阅中的原始分组与规则。现有连接可能中断。'}));
     openPreview($('reset-policy'));
   }
-  async function startJob(kind, payload, address) {
+  async function startJob(kind, payload, address, create=false) {
     if (running || hasPendingTask() || editor?.hasChanges() || editor?.isBusy()) throw Error('请先完成当前任务或编辑，再应用网关设置。');
     const id = identifier();
     if (address) { const target = new URL(address); target.searchParams.set('job', id); address = target.href; }
-    const record = {id, address: address || null, kind};
+    const record = {id, address: address || null, kind, ...(create?{create:true}:{})};
     sessionStorage.setItem('lovestgateway-job', JSON.stringify(record));
     const finish = beginTaskAction();
     try { await api('apply', {id, kind, payload}); }
@@ -906,11 +887,16 @@ export function mountGateway(root, options) {
           if (job.status === 'failed') {
             postUpload = null; await load(); notice(message(job.error), 'error'); updateDirty(); return;
           }
-          const uploaded = postUpload; postUpload = null; sourceDraft = null; sourceExpanded = false;
+          const uploaded = postUpload; postUpload = null; sourceDraft = null; sourceExpanded = null;
           dirty.clear();
           editor?.invalidate();
           await refreshRuntime();
           await load();
+          if (record.create && job.result?.runtime?.reason!=='core_inactive' && !stopped && subscriptionPage==='source' && root.closest('.ppgw-workspace')?.dataset.page==='subscriptions') {
+            subscriptionPage='editor';
+            replaceHash('#/subscriptions?tab=editor');
+            render();
+          }
           if (uploaded) {
             setValue('ini', 'mode', 'ovpn');
             setValue('ini', 'ovpnfile', uploaded);
@@ -1339,8 +1325,8 @@ export function mountGateway(root, options) {
   $('apply').onclick = async () => {
     if (!prepared || running) return;
     const action = prepared; prepared = null; previewPanel.close();
-    if(action.snapshot!==previewSnapshot()){notice('编辑内容已变化，请重新预览后再确认应用。','error');return;}
-    try { if (action.submit) await action.submit(); else await startJob(action.kind, action.body, action.address); }
+    if(action.snapshot!==previewSnapshot() || (action.create && action.body.base_revision!==model.revision)){notice('编辑内容已变化，请重新预览后再确认应用。','error');return;}
+    try { if (action.submit) await action.submit(); else await startJob(action.kind, action.body, action.address, action.create); }
     catch (error) { notice(error.message, 'error'); }
   };
   $('discard').onclick = () => { passwordConfirmation = ''; proxyCredentials = null; dirty.clear(); sessionReset = false; notice(''); render(); showToast('已放弃未保存修改。', {tone: 'info'}); };

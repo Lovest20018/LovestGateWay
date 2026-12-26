@@ -75,8 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 
 1. 打开安装器显示的 Web 地址，使用设置的管理密码登录。
 2. 在 **系统设置 → 维护与更新** 安装 Mihomo；CPU 型号通常保持“自动”。
-3. 在 **订阅与策略 → 配置来源** 导入 LovestSub JSON，再按需设置节点组和规则。
-4. 独立使用时配置测试终端的网关或应用代理。选择协作时参照 [LovestDNS 接入指南](docs/lovestdns-first-run.md) 配置 DNS 转发与 FakeIP 静态路由。
+3. 在 **订阅与策略 → 配置来源** 手动添加订阅地址或导入 LovestSub JSON。预览并确认应用后，在「策略编辑」调整节点组和规则。
+4. 独立使用时配置测试终端的网关或应用代理。选择 LovestDNS 协作时参照 [LovestDNS 接入指南](docs/lovestdns-first-run.md) 配置 DNS 转发、FakeIP 静态路由和 Telegram 官方 DC 路由。
 
 新安装默认直连，可选功能按需启用。安装器不修改宿主 IP、默认路由或主路由。离线安装、端口占用与恢复方法见[安装与升级](docs/debian-deployment.md)。
 

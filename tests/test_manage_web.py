@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
 import threading
 import unittest
 from unittest.mock import patch, Mock, PropertyMock
@@ -29,6 +30,44 @@ class WebSettingsTests(unittest.TestCase):
 
     def request(self, patch=None): return {'base_revision': settings_revision(self.layout), 'patch': patch or {'ini': {'max_rec': 9}}}
     def job(self, identifier='a' * 32, payload=None): return {'id': identifier, 'kind': 'config', 'payload': payload or self.request()}
+
+    def test_status_reports_installation_and_native_file_without_reading_sources(self):
+        status = self.admin.status()
+        self.assertIs(status['mihomo_installed'], False)
+        self.assertIs(status['source']['native_ppsub'], False)
+        self.assertIs(status['ipv6_enabled'], False)
+        self.assertEqual(status['access_mode'], 'legacy')
+        core = self.layout.path('usr/local/lib/lovestgw/bin/clash')
+        core.parent.mkdir(parents=True)
+        core.touch()
+        self.layout.path('etc/lovestgw/files/ppsub.json').write_text('private-test-content')
+        self.layout.path('etc/lovestgw/service.env').write_text('PPGW_ACCESS_MODE=fakeip\nPPGW_IPV6=yes\n')
+        with patch.object(self.admin.manager, 'show', side_effect=AssertionError):
+            status = self.admin.status()
+        self.assertIs(status['mihomo_installed'], True)
+        self.assertIs(status['source']['native_ppsub'], True)
+        self.assertIs(status['ipv6_enabled'], True)
+        self.assertEqual(status['access_mode'], 'fakeip')
+        self.assertNotIn('private-', json.dumps(status))
+
+    def test_manual_source_from_frontend_validates_and_redacts_job(self):
+        from unified_editor import validate_ppsub
+        code = """import {initialPpsub} from './frontend/src/source-form.js';
+        const rows=[{name:'A',url:'https://example.com/private-path?token=private-test'},
+                    {name:'B',url:'https://example.org/b'}];
+        console.log(JSON.stringify([true,false].map(flag=>initialPpsub(rows,flag))));"""
+        docs = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', code],
+                                                cwd=Path(__file__).resolve().parents[1]))
+        for doc in docs:
+            self.assertEqual(json.loads(validate_ppsub(doc)), doc)
+            payload = self.request({'ini': {'mode': 'suburl', 'suburl': 'ppsub@http://127.0.0.1/ppsub.json', 'fast_node': 'no'}})
+            payload['source_ppsub'] = doc
+            preview = self.admin.preview(payload)
+            self.assertEqual(preview['action'], 'restart')
+            self.assertNotIn('private-', json.dumps(preview))
+        job = self.admin.submit(self.job(payload=payload))
+        self.assertNotIn('private-', json.dumps(job))
+        self.assertNotIn('private-', json.dumps(self.admin.latest_job()))
 
     def test_preview_is_redacted_side_effect_free_and_checks_revision(self):
         before = self.layout.path('etc/lovestgw/files/ppgw.ini').read_bytes()

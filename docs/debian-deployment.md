@@ -18,7 +18,7 @@ sudo dnf install -y curl ca-certificates                           # RHEL 系 / 
 sudo pacman -S --needed curl ca-certificates                       # Arch / Manjaro
 ```
 
-安装向导中按回车选择「1 独立网关（默认）」，或输入 2 选择「LovestDNS 协作（FakeIP + Telegram）」。随后选择服务网卡、Web/DNS 监听和启动方式。管理密码可自行设置，留空则生成随机密码；安装结束会显示 Web 地址和密码存放位置。现有机器的 80/53 端口被占用时，在向导中改用空闲端口或专用 LAN 地址。
+安装向导中按回车选择「1 独立网关（默认）」，或输入 2 选择「LovestDNS 协作」。随后选择服务网卡、Web/DNS 监听和启动方式。管理密码可自行设置，留空则生成随机密码；安装结束会显示 Web 地址和密码存放位置。现有机器的 80/53 端口被占用时，在向导中改用空闲端口或专用 LAN 地址。
 
 无人值守首次安装示例（将 `ens18` 换成实际网卡）：
 

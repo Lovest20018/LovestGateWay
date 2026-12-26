@@ -42,10 +42,13 @@ test('overview surfaces health hero and alerts and settings provides cross-tab s
   const shell = source('shell.js');
   const pageLayoutCss = source('page-layout.css');
   const ppsub = source('ppsub-panel.js');
-  for(const module of [overview, gateway, shell]) assert.match(module, /维护与更新/);
+  for(const module of [source('setup.js'), gateway, shell]) assert.match(module, /维护与更新/);
   assert.doesNotMatch(overview, /运行历史|可选观测/);
   assert.doesNotMatch(gateway, /对外观测|历史采集/);
   assert.match(overview, /overview-hero/);
+  assert.match(overview, /href="#\/setup"/);
+  assert.doesNotMatch(overview,/setup-steps/);
+  assert.match(source('setup.js'), /setup-steps/);
   assert.match(overview, /data-alerts/);
   assert.match(overview, /管理访问未限制网段/);
   assert.match(overview, /managementReadFailed/);

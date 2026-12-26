@@ -262,6 +262,7 @@ class InstallWizardTests(unittest.TestCase):
                                   '--dns-listen', '127.0.0.1:1053', '--startup', 'disabled', '--access-mode', 'fakeip'])
         self.assertEqual(load_settings(Layout(self.root))['service']['PPGW_ACCESS_MODE'], 'fakeip')
         self.assertEqual(result, 0)
+        self.assertIn('接入方式: LovestDNS 协作\n', output.getvalue())
         self.assertEqual(load_settings(Layout(self.root))['ini']['clash_web_password'], password)
         self.assertIn('密码需至少 8 个字符', output.getvalue()); self.assertIn('两次输入的密码不一致', output.getvalue())
         self.assertNotIn(password, output.getvalue())

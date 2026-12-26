@@ -160,7 +160,7 @@ async function main() {
         await page.locator('#preview').click();
         await page.locator('#preview-dialog').waitFor({state:'visible'});
         assert.deepEqual(previews.at(-1).patch,{service:{PPGW_ACCESS_MODE:mode}});
-        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/FakeIP \+ Telegram/:/独立网关/);
+        assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/LovestDNS 协作/:/独立网关/);
         assert.match(await page.locator('#preview-dialog').innerText(),mode==='fakeip'?/sniffbox 接管 FakeIP DNS/:/Mihomo 接管 DNS/);
         await page.locator('#cancel-preview').click();
       }
@@ -546,8 +546,10 @@ async function main() {
     await page.getByRole('tab',{name:'配置来源',exact:true}).click();
     assert.equal(await page.locator('.source-kind').textContent(),'OpenVPN');
     await page.getByRole('button',{name:'切换配置来源',exact:true}).click();
+    await page.locator('#source-type').waitFor();
     assert.deepEqual(await page.locator('#source-type option').allTextContents(),['LovestSub']);
     assert.equal(await page.locator('#asset-file').count(),0);
+    await page.getByRole('radio',{name:'导入 LovestSub JSON 文件'}).check();
     await page.locator('#source-ppsub').setInputFiles({name:'lovestsub.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(editorConfig))});
     await page.getByText('LovestSub 文件已选中，预览并确认后才会切换来源。',{exact:true}).waitFor();
     await page.getByRole('button',{name:'预览来源切换',exact:true}).click();

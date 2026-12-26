@@ -152,6 +152,7 @@ const native={exported_at:'fixture',subs:[{name:'Native provider',url:'https://e
     await sourceTab.click();
     await page.getByRole('button',{name:'切换配置来源',exact:true}).click();
     const sourceDraft={...native,subs:[{name:'Pending provider',url:'https://example.com/pending-source'}]};
+    await page.getByRole('radio',{name:'导入 LovestSub JSON 文件'}).check();
     await page.locator('#source-ppsub').setInputFiles({name:'pending.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sourceDraft))});
     await page.getByText('LovestSub 文件已选中，预览并确认后才会切换来源。',{exact:true}).waitFor();
     await settings();assert.equal(await page.locator('#setting-ini-max_rec').isDisabled(),true);

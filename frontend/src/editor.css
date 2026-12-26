@@ -1,4 +1,22 @@
 @layer pages {
+/* Only subscriptions load the LovestSub creation controls. */
+.source-form [hidden]{display:none!important}
+.source-methods{display:flex;flex-wrap:wrap;gap:6px;background:var(--ui-segment-track);border-radius:12px;padding:4px;align-self:end}
+.source-methods label{display:flex;flex:1 1 180px;gap:7px;justify-content:center;align-items:center;cursor:pointer;border-radius:9px;padding:7px;font-weight:500;color:var(--ui-muted)}
+.source-methods label:has(:checked){background:var(--ui-segment-thumb);color:var(--ui-accent);box-shadow:var(--ui-segment-shadow)}
+.source-row{display:grid;align-items:end;grid-template-columns:minmax(120px,1fr) minmax(180px,3fr) auto;gap:12px;margin-bottom:10px;padding:14px;background:var(--ui-surface-soft);border-radius:12px}
+.source-url{display:flex;gap:8px}
+.source-url .btn{flex:none}
+.source-manual small{display:block;margin:5px 0 0 23px;color:var(--ui-muted);font-size:12px}
+.source-form .checkline input{flex:none;accent-color:var(--ui-accent)}
+.ppgw-gateway .source-form>.checkline{margin-top:0}
+.source-card>.btn{margin-top:14px}
+@media(max-width:800px){
+  .ppgw-gateway .source-form,.source-row{grid-template-columns:minmax(0,1fr)}
+  .source-row{padding:12px}
+  .source-row>.btn{justify-self:end}
+  .source-methods label{font-size:12px}
+}
 /* Retain the original PPsub editor's compact cards and inline token controls. */
 .source-editor {margin:0;display:flex;flex-direction:column;gap:12px;min-width:0;font-size:13px}
 .source-editor .editor-body {display:flex;flex-direction:column;gap:16px;min-width:0}

@@ -15,7 +15,7 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
   subs: [{name: 'Fixture provider', url: 'https://example.com/provider'}],
   'node-groups': [{name: 'Fixture Main', subs: ['all']}], rules: []};
 (async () => {
-  const browser = await chromium.launch({channel: 'chrome', headless: true});
+  const browser = await chromium.launch({channel: process.env.PPGW_BROWSER_CHANNEL || 'chrome', headless: true});
   try {
     const context = await browser.newContext({viewport: {width: 1440, height: 960}, reducedMotion: 'reduce'});
     const page = await context.newPage(), errors = [];
@@ -59,8 +59,10 @@ const native = {version: 'PaoPaoGateWay 3.1', exported_at: 'fixture',
     await page.locator('.source-kind').waitFor();
     const nav = page.locator('#shell-nav');
     assert.equal(await nav.locator('a[href="#/proxies"]').isVisible(), false);
-    assert.equal(await page.locator('#source-type').isVisible(),false);await page.getByRole('button',{name:'切换配置来源',exact:true}).click();
+    await page.locator('#source-type').waitFor();
+    assert.equal(await page.getByRole('radio',{name:'手动添加订阅地址'}).isChecked(),true);
     await page.locator('#source-type').selectOption('ppsub');
+    await page.getByRole('radio',{name:'导入 LovestSub JSON 文件'}).check();
     await page.locator('#source-ppsub').setInputFiles({name: 'import.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(native))});
     await page.getByText('LovestSub 文件已选中，预览并确认后才会切换来源。', {exact: true}).waitFor();
     await page.getByRole('button', {name: '预览来源切换', exact: true}).click();

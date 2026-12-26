@@ -139,10 +139,12 @@ class SettingsAdmin:
             rows = history(self.layout)
             value['management'] = {'state': 'unknown', 'policy_state': 'saved_unconfirmed', 'recent': rows,
                                    'latest': rows[0] if rows else None, 'error': 'STATE_SAMPLE_UNAVAILABLE'}
-        value['source'] = {'local_policy': self.layout.path('etc/lovestgw/files/clash-policy.json').exists()}
-        from manage_model import access_mode
+        value['mihomo_installed'] = self.layout.path('usr/local/lib/lovestgw/bin/clash').is_file()
+        value['source'] = {'native_ppsub': self.layout.path('etc/lovestgw/files/ppsub.json').exists(),
+                           'local_policy': self.layout.path('etc/lovestgw/files/clash-policy.json').exists()}
+        from manage_model import access_status
         try:
-            value['access_mode'] = access_mode(self.layout)
+            value['access_mode'], value['ipv6_enabled'] = access_status(self.layout)
         except (ManagementError, OSError, ValueError):
             value['access_mode'] = None
         return value

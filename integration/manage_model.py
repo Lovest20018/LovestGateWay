@@ -153,10 +153,14 @@ def validate(namespace, key, value, stored=False):
         raise ManagementError('INVALID_SETTING:' + namespace + '.' + key) from None
 
 
+def access_status(layout):
+    service = parse_assignments(read_bytes(layout, PATHS['service'], b''))
+    mode = validate('service', 'PPGW_ACCESS_MODE', service.get('PPGW_ACCESS_MODE', 'legacy'), stored=True)
+    return mode, service.get('PPGW_IPV6') in ('yes', 'true', '1')
+
+
 def access_mode(layout):
-    raw = read_bytes(layout, PATHS['service'], b'')
-    value = parse_assignments(raw).get('PPGW_ACCESS_MODE', 'legacy')
-    return validate('service', 'PPGW_ACCESS_MODE', value, stored=True)
+    return access_status(layout)[0]
 
 
 def load_settings(layout):

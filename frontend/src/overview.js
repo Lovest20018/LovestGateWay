@@ -1,3 +1,5 @@
+import {modeLabel,make,copyText,selectProxyHost,dnsHandoff,setupState} from './overview-shared.js';
+export {modeLabel,isRoutableIpv4,selectProxyHost,dnsHandoff,setupState} from './overview-shared.js';
 let overviewCache=null;
 import {formatBytes,displayVersion} from './format.js';
 export {formatBytes} from './format.js';
@@ -9,8 +11,6 @@ import {showToast} from './feedback.js';
 const number=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
 const list=value=>Array.isArray(value)?value:[];
 const text=value=>typeof value==='string'?value:'—';
-export const modeLabel=data=>data?.ppsub?'LovestSub':({free:'直连',socks5:'SOCKS5',ovpn:'OpenVPN',yaml:'本地 YAML',suburl:'订阅'})[data?.mode]||text(data?.mode);
-
 export function trafficSample(previous,traffic,at,boot=''){
   const down=number(traffic?.downloadTotal),up=number(traffic?.uploadTotal);
   if(down===null||up===null)return null;
@@ -30,13 +30,6 @@ export function poolWindow(history,pool,at){
 }
 function duration(value){value=number(value);if(value===null)return '—';return (value>=86400?Math.floor(value/86400)+'天 ':'')+[Math.floor(value/3600)%24,Math.floor(value/60)%60,Math.floor(value)%60].map(v=>String(v).padStart(2,'0')).join(':');}
 function percent(value){return number(value)===null?'—':value.toFixed(1)+'%';}
-const make=(tag,content,className)=>{const node=document.createElement(tag);if(content!==undefined)node.textContent=content;if(className)node.className=className;return node;};
-async function copyText(value){
-  try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(value);return true;}}catch{}
-  const node=make('textarea');node.value=value;node.style.cssText='position:fixed;left:-9999px';document.body.append(node);node.select();
-  const ok=document.execCommand('copy');node.remove();return ok;
-}
-
 function chart(label,series,format){
   const box=make('div',undefined,'overview-chart'),canvas=make('canvas'),tip=make('output',undefined,'overview-chart-tip');
   const scale=make('div',undefined,'overview-chart-scale'),ceiling=make('span'),zero=make('span',format(0));scale.append(ceiling,zero);
@@ -159,44 +152,10 @@ export function classifyOverviewAlerts({recoveryNeeded=false,pollFailed=false,ma
   }
   return items;
 }
-export function isRoutableIpv4(host){
-  const bare=String(host||'').split('/')[0];
-  const parts=bare.split('.');
-  if(parts.length!==4||!parts.every(part=>/^\d{1,3}$/.test(part)))return false;
-  const [a,b,c,d]=parts.map(Number);
-  if([a,b,c,d].some(n=>n<0||n>255))return false;
-  if(a===0||a===127||a>=224)return false;
-  if(a===169&&b===254)return false;
-  return true;
-}
-export function selectProxyHost(hostname,interfaces){
-  if(isRoutableIpv4(hostname))return String(hostname).split('/')[0];
-  return list(interfaces)
-    .filter(item=>item?.link!==false&&!/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*|utun\d*)/.test(item.name||''))
-    .flatMap(item=>list(item.ipv4))
-    .map(v=>String(v||'').split('/')[0])
-    .find(isRoutableIpv4)||'';
-}
-
 export function nftScopeLabel(scope) {
   if(scope==='full')return '全量（豁免本地）';
   const pool=/^fakeip:((?:\d{1,3}\.){3}\d{1,3}\/\d{1,2})\+telegram$/.exec(scope)?.[1];
   return pool?pool+' + Telegram':'待确认';
-}
-
-export function dnsHandoff(data,hostname){
-  const listen=String(data.dns?.listen||data.fakeip?.listen||'');
-  const parsed=/^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(listen);
-  const ips=[...new Set(list(data.interfaces)
-    .filter(item=>item?.link!==false&&!/^(docker\d*|br-|veth|virbr|lo$|tun\d*|tap\d*)/.test(item.name||''))
-    .flatMap(item=>list(item.ipv4)).map(ip=>String(ip).split('/')[0]).filter(isRoutableIpv4))];
-  const lan=ips.includes(hostname)?hostname:ips.length===1?ips[0]:'';
-  const ip=parsed?.[1]==='0.0.0.0'?lan:parsed?.[1];
-  const endpoint=ip&&isRoutableIpv4(ip)&&Number(parsed[2])>0&&Number(parsed[2])<=65535?ip+':'+parsed[2]:'';
-  const cidr=data.dns?.fake_cidr||data.fakeip?.cidr;
-  return {lan,endpoint,route:cidr&&lan?'目标 '+cidr+' → 下一跳 '+lan:'',
-    warning:!listen?'未读取到 FakeIP 监听地址，请检查网络与出站。':!endpoint?'无法唯一确定可达的 IPv4 地址，请核对网关 LAN 网卡和监听端口。':
-      endpoint===data.dns?.trusted?.ip+':'+data.dns?.trusted?.port?'信任 DNS 与 FakeIP 入口相同，请改用返回真实 IP 的上游。':''};
 }
 
 export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInfo=()=>{},onError=()=>{}}={}){
@@ -221,40 +180,11 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     </section>
   </div>
   <div class="overview-alerts" data-alerts></div>
-  <details class="glass overview-setup">
-    <summary>网关初始化与接入 <span data-field="setup-state"></span></summary>
-    <p><a href="#/settings?tab=network">选择或切换接入方式 →</a>　<a href="#/settings?tab=maintenance">安装 Mihomo</a>　<a href="#/subscriptions?tab=source">配置订阅</a></p>
-    <p data-field="setup-outbound"></p>
-    <section data-standalone-guide>
-      <div class="setup-path">独立网关 · 终端或应用 → LovestGateWay → Mihomo 规则 → 直连或代理组</div>
-      <ol>
-        <li><strong>安装 Mihomo</strong><p>在<a href="#/settings?tab=maintenance">维护与更新</a>安装核心。直连、SOCKS5 和 OpenVPN 出站不提供独立网关 DNS。</p></li>
-        <li><strong>配置订阅与分流规则</strong><p>在<a href="#/subscriptions?tab=source">配置来源</a>导入订阅或本地 YAML。使用规则模式，设置国内直连、各服务的代理组和 MATCH 兜底。</p></li>
-        <li><strong>接入一台测试终端</strong><p>确认 Mihomo 已接管 DNS 后，将默认网关与 DNS 均指向 LovestGW 的 LAN 地址。若 DNS 使用非 53 端口，需在客户端指定端口或配置转发。也可在<a href="#/settings?tab=access">访问与统计</a>启用带认证的 1080 显式代理，供应用使用 HTTP / SOCKS5。</p><code data-field="setup-lan"></code></li>
-      </ol>
-      <p>分别访问直连和代理目标，在<a href="#/observe?tab=connections">实时连接</a>核对出口。UDP 和 IPv6 需单独验证。</p>
-    </section>
-    <section data-fakeip-guide>
-    <div class="setup-path">终端 → LovestDNS → 需要代理的域名交给网关 → 主路由把 FakeIP 流量送回网关</div>
-    <ol>
-      <li><strong>按服务选择代理组</strong><p>直连流量留在原网络。Mihomo 保持规则模式，分别设置各服务的代理组，MATCH 兜底也选代理组。已有 DIRECT 规则和组成员仍会生效。</p>
-        <a href="#/settings?tab=maintenance">维护与更新</a> · <a href="#/subscriptions?tab=source">配置来源</a> · <a href="#/proxies">代理测速</a></li>
-      <li><strong>让 LovestDNS 只转发需要代理的查询</strong>
-        <p>开启「CN 智能分流」，在「自定义转发 DNS」填写下方地址。先在「强制转发域名列表」添加一行 <code>full:www.example.com</code>。需要扩大范围时再评估「自动转发非 CN」。</p>
-        <code data-field="setup-forward"></code> <button type="button" class="btn btn-sm" data-copy-forward>复制地址</button>
-        <p data-field="setup-warning" role="status"></p>
-        <p>网关的信任 DNS 要返回真实 IP。节点域名不要再转回 FakeIP 入口，以免循环。两项服务同机时请分开监听地址或端口。</p>
-        <a href="#/settings?tab=network">检查网络与出站</a></li>
-      <li><strong>配置主路由和一台测试终端</strong>
-        <p>默认网段为 7.0.0.0/8。按实际地址池在主路由添加静态路由，先核对下一跳能从主路由直接到达，目标网段与现有 LAN、VPN 不重叠。透明访问 Telegram 时，还需将官方 DC 网段指向网关。</p>
-        <code data-field="setup-route"></code>
-        <p>只把测试终端的 DNS 指向 LovestDNS。确认可用后再通过 DHCP 推广。</p></li>
-      <li><strong>从终端验证解析和流量</strong>
-        <p>运行 <code>nslookup -type=A www.example.com</code>，确认 DNS 服务器为 LovestDNS，返回的 IPv4 落在上方 FakeIP 网段。再访问该域名，到<a href="#/observe?tab=connections">实时连接</a>核对目标和出口。验收后删除测试条目。</p>
-        <p>返回真实 IP 时检查转发名单、缓存和浏览器加密 DNS。返回 FakeIP 却没有连接时检查静态路由、代理允许网段和防火墙。失败时先恢复测试终端原 DNS。</p></li>
-    </ol>
-    </section>
-  </details>
+  <a class="glass overview-setup" href="#/setup">
+    <strong data-field="setup-title">网关初始化与接入</strong>
+    <span class="ui-badge" data-tone="info" data-field="setup-state"></span>
+    <span data-field="setup-progress">读取进度…</span><b data-field="setup-link">查看指南 →</b>
+  </a>
   <section class="glass overview-traffic"><h2>流量总览</h2><div class="overview-traffic-stats">
   <div class="overview-stat total"><small>总速率</small><strong data-field="rate-total">—</strong><b data-field="traffic-total">—</b><span>核心累计流量</span></div><div class="overview-stat down"><small>↓ 下载</small><strong data-field="rate-down">—</strong><b data-field="traffic-down">—</b><span>核心累计流量</span></div><div class="overview-stat up"><small>↑ 上传</small><strong data-field="rate-up">—</strong><b data-field="traffic-up">—</b><span>核心累计流量</span></div>
   <div class="overview-stat mini"><small>TCP / UDP</small><strong data-field="protocols">—</strong><span data-field="active">活跃连接 —</span></div><div class="overview-stat mini"><small>已映射域名</small><strong data-field="mapped">—</strong><span data-field="mapped-active"></span></div><div class="overview-stat mini"><small>客户端</small><strong data-field="clients">—</strong><span>唯一客户端 IP</span></div></div><div data-chart="traffic"></div>
@@ -274,14 +204,6 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
   const fields=Object.fromEntries([...page.querySelectorAll('[data-field]')].map(node=>[node.dataset.field,node]));
   const put=(key,value)=>{if(fields[key])fields[key].textContent=value??'—';};
   const copyProxyBtn=page.querySelector('[data-copy-proxy]');
-  const setup=page.querySelector('.overview-setup'),copyForward=page.querySelector('[data-copy-forward]');
-  let setupInitialized=false;
-  copyForward.addEventListener('click',async()=>{
-    const endpoint=dnsHandoff(data,location.hostname).endpoint;
-    if(!endpoint)return;
-    const ok=await copyText(endpoint);
-    showToast(ok?'已复制 FakeIP DNS 地址。':'请选中地址手动复制。',{tone:ok?'success':'error'});
-  });
   let currentProxyEndpoint='',interfaceSignature;
   const expandedInterfaces=new Set();
   function renderInterfaces(items){
@@ -413,24 +335,19 @@ export function mountOverview(host,{initialInfo=null,onUnauthorized=()=>{},onInf
     put('entry-dns',data.dns?.trusted?text(data.dns.trusted.ip)+':'+data.dns.trusted.port:'—');
     put('entry-fakeip',text(data.dns?.fake_cidr||data.fakeip?.cidr));
     const handoff=dnsHandoff(data,location.hostname);
-    const access=savedManagement?.access_mode;
-    put('access-mode',({fakeip:'LovestDNS 协作 · FakeIP + Telegram',standalone:'独立网关',legacy:'旧版接入'})[access]||'接入方式待确认');
+    const {name,count:completed}=setupState(data,savedManagement,location.hostname);
+    const ready=completed===4&&!managementReadFailed;
+    put('access-mode',name);
+    put('setup-state',name);
+    put('setup-title',ready?'接入指南与参数速查':'网关初始化与接入');
+    put('setup-progress',!savedManagement||managementReadFailed?'进度待确认':ready?'✓ 已就绪':'初始化进度 · '+completed+' / 4');
+    put('setup-link',ready?'查看参数 →':'继续初始化 →');
+    fields['setup-progress'].classList.toggle('ready',ready);
     put('uptime',duration(data.uptime));
     const owner=data.dns?.owner||(data.fakeip?.listen?'sniffbox':null);
     put('dns-owner',({sniffbox:'sniffbox',mihomo:'Mihomo',disabled:'未启用'})[owner]||'待确认');
     put('nft-scope',nftScopeLabel(data.nft?.scope));
-    if(!setupInitialized&&data.mode&&access){setup.open=access!=='legacy'&&data.mode==='free';setupInitialized=true;}
-    page.querySelector('[data-standalone-guide]').hidden=access!=='standalone';
-    page.querySelector('[data-fakeip-guide]').hidden=access!=='fakeip';
-    put('setup-lan',handoff.lan?'网关 LAN 地址 · '+handoff.lan:'请在网卡信息中核对网关 LAN 地址');
-    put('fake-endpoint',handoff.endpoint||data.dns?.listen||data.fakeip?.listen||'未启用');
-    put('setup-state',access==='fakeip'?'LovestDNS 协作 · FakeIP + Telegram':access==='standalone'?'独立网关':access==='legacy'?'尚未选择接入方式 · 沿用旧版行为':'接入方式待确认');
-    put('setup-outbound',access==='legacy'?'当前沿用旧版行为（未初始化）。请在网络与出站中选择接入方式。':data.mode==='free'?'当前为直连。要按订阅分流，请先安装 Mihomo，再切换配置来源并导入 LovestSub JSON。':
-      '当前出口为「'+modeLabel(data)+'」。使用订阅或 YAML 时，请先在代理页确认节点可用。节点测速无法验证终端路径。');
-    put('setup-forward',handoff.endpoint||'请核对网关 LAN 地址与 FakeIP DNS 端口');
-    put('setup-warning',handoff.warning);
-    copyForward.hidden=!handoff.endpoint;
-    put('setup-route',handoff.route||'目标网段或下一跳尚不明确，请在网卡信息中核对 LAN 地址。');
+    put('fake-endpoint',owner==='disabled'?'未启用':handoff.endpoint||data.dns?.listen||data.fakeip?.listen||'未启用');
     renderAlerts();
     const count=value=>number(value)===null?'—':String(value);
     put('traffic-down',formatBytes(traffic.downloadTotal));put('traffic-up',formatBytes(traffic.uploadTotal));put('traffic-total',formatBytes(number(traffic.downloadTotal)!==null&&number(traffic.uploadTotal)!==null?traffic.downloadTotal+traffic.uploadTotal:null));
