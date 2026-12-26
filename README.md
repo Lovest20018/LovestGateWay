@@ -22,6 +22,47 @@
 
 透明接入支持 TCP 和按需开启的 UDP。出站可以选择直连、SOCKS5、OpenVPN、本地 YAML 或订阅。两种网关接入方式都能用 Mihomo 策略组。
 
+## 运行方式与规则链路
+
+LovestGateWay 由三个部分协同工作。`sniffbox` 是 Rust 网关核心，负责透明 TCP/UDP 接入、协议嗅探、FakeIP 映射、连接管理和 nftables 规则。Mihomo 负责 DNS、代理出站和规则匹配。Web 面板与 `lovestgw-admin` 负责生成配置、备份、应用和验收，不直接替代核心的规则判断。
+
+### 独立网关模式
+
+独立模式下，测试终端把 IPv4 默认网关和 DNS 都指向 LovestGateWay。Mihomo DNS 先把域名解析为 FakeIP，随后 Mihomo 按规则顺序处理流量。
+
+1. 命中特定服务、域名或 IP 规则时，交给指定策略组、`DIRECT` 或 `REJECT`。
+2. 未命中时进入 `MATCH` 兜底规则。建议把需要代理的服务交给策略组，把国内域名和地址放在 `DIRECT` 规则之前。
+3. 透明流量由 nftables 送入 `sniffbox`，再按 Mihomo 选出的出站处理。显式 HTTP / SOCKS5 代理则直接进入网关的认证代理端口。
+
+新安装默认是直连模式。配置订阅或本地 YAML、安装 Mihomo 并确认 DNS 监听后，FakeIP DNS 和规则分流才会生效。规则页显示的是 Mihomo 当前运行配置，接入方式决定哪些流量会到达网关，两者是分开设置的。
+
+### LovestDNS 协作模式
+
+终端继续使用 LovestDNS 和原默认网关。LovestDNS 只把需要代理的域名解析为 FakeIP，主路由把 FakeIP 网段送到网关。网关接管 FakeIP 和 Telegram 数据中心网段，其他真实 IP 仍走原网络。Telegram 透明访问还需要在主路由配置官方 DC 静态路由。
+
+### 私有 DNS 与节点解析
+
+LovestSub 支持为每个订阅保存自己的 DoH / DoT。生成 Mihomo 配置时，这些解析器会写入 `proxy-server-nameserver-policy`，只用于对应订阅的节点域名解析。这样不同机场的节点解析可以隔离，避免节点域名被公共 DNS 混用，也不会把普通客户端域名全部交给订阅的私有 DNS。
+
+节点预解析开启时，网关会按订阅的私有 DNS 预解析节点并缓存结果。关闭预解析后，节点域名仍可按 Mihomo 的运行策略实时解析。普通客户端域名的解析规则仍由独立模式的 Mihomo DNS 或协作模式的 LovestDNS 决定。
+
+## 与 PaoPaoGateWay 的主要差异
+
+LovestGateWay 保留了上游 `sniffbox` 的转发基础，但已经作为独立项目维护和发布，不再自动同步上游仓库。下面是日常使用中最明显的差异。
+
+| 范围 | LovestGateWay 的实现 | 与上游的区别 |
+| --- | --- | --- |
+| 部署 | 原生安装到 Linux amd64，使用 systemd、nftables 和宿主机网络 | 不提供上游 ISO、Docker 定制镜像或 ARM64 安装包 |
+| 接入方式 | 独立网关和 LovestDNS 协作两种模式，可在初始化向导切换 | 增加独立网关模式，协作模式保留 FakeIP 和 Telegram DC 的接管边界 |
+| DNS | Mihomo FakeIP DNS、LovestDNS 协作，以及每个订阅独立的 DoH / DoT 节点解析策略 | 私有节点 DNS 由 LovestSub 生成 `proxy-server-nameserver-policy`，与客户端 DNS 分开 |
+| 订阅和规则 | LovestSub、服务库、GeoSite / GeoIP 查询、规则顺序检查、预览和失败回退 | 替换原 PPsub 的主要 Web 操作，同时兼容旧 `ppsub.json` 和完整 Mihomo 配置导入 |
+| 节点选择 | 7 天持久化 Smart 统计，可调灵敏度、按订阅判定、限定订阅和故障转移 | 上游主要使用最近少量测速样本，本项目增加持久化和多订阅范围控制 |
+| 流量统计 | 8 个时间范围按增量统计，保留设备编号、设备历史归属和 CSV / JSON 导出 | 在上游分时统计基础上保留本地设备维度，并扩大历史明细容量 |
+| 配置运维 | Web 与 CLI 共用预览、备份、事务锁、应用验收和失败恢复 | 增加原生 Linux 的配置迁移、服务状态保留和可回滚升级流程 |
+| Web 面板 | 独立维护初始化、订阅、设备、流量、日志和任务进度页面 | 不依赖上游 Web 制品，也不内置 Cloudflared |
+
+完整的逐项对照、保留的兼容接口和选择性移植记录见[与上游的区别](docs/project-differences-and-web-settings.md)和[历史基线与按需参考](docs/upstream-maintenance.md)。
+
 <details>
 <summary>查看接入向导、代理页和手机暗色界面</summary>
 
