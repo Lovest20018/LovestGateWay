@@ -22,7 +22,7 @@ version      = "0.1.0"
 edition      = "2024"
 license      = "GPL-3.0-only"
 authors      = ["blog.03k.org"]
-repository   = "https://github.com/kkkgo/PaoPaoGateWay"
+repository   = "https://github.com/Lovest20018/LovestGateWay"
 
 [workspace.dependencies]
 

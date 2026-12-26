@@ -21,7 +21,7 @@ LIB = {'runtime.sh', 'network.py', 'launch.py', 'test_profile.py', 'ppg.sh', 'nf
        'maintenance.py', 'mihomo_upload.py', 'base.yaml', 'build.json', 'bin/sniffbox',
        'manage.py', 'manage_common.py', 'manage_model.py', 'manage_runtime.py', 'manage_config.py', 'manage_preview.py', 'manage_diagnostics.py',
        'manage_backup.py', 'manage_deploy.py', 'manage_migration.py', 'manage_assets.py', 'manage_web.py', 'manage_policy.py', 'manage_subscription.py', 'manage_subscription_schedule.py', 'manage_operations.py', 'manage_acceptance.py', 'manage_gateway_update.py', 'manage_release.py', 'lovestgw-admin'}
-TOP = {'install.py', 'uninstall.sh', 'install.sh', 'deploy.py', 'LICENSE'}
+TOP = {'install.py', 'uninstall.sh', 'install.sh', 'deploy.py', 'LICENSE', 'THIRD_PARTY_NOTICES.md'}
 DOCS = {'debian-deployment.md', 'debian-management.md', 'debian-web-settings.md', 'browser-sessions.md',
         'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md',
         'gateway-access.md', 'lovestdns-first-run.md', 'routing-library.md'}

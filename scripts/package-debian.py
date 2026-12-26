@@ -68,7 +68,7 @@ def main():
         prepare_dashboard(stage / 'ui')
         (stage / 'ui/ui-build.json').write_text(json.dumps({'kind': 'complete-release',
             'source_commit': args.commit, 'ui_version': args.version}, indent=2) + '\n')
-        for filename in ('LICENSE',):
+        for filename in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
             copy(ROOT / filename, filename)
         for filename in ('debian-deployment.md', 'debian-management.md', 'debian-web-settings.md',
                          'browser-sessions.md', 'mihomo-reload-assessment.md', 'mihomo-selection-window.md', 'reference/debian-runtime.md',

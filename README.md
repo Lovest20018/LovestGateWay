@@ -127,7 +127,7 @@ LovestGateWay 在不魔改官方 `MetaCubeX/mihomo` 稳定版核心的前提下�
 
 ## 架构与来源说明
 
-网关基于 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay) 的 Rust 转发核心，保留原作者版权与 [GPL-3.0 许可](LICENSE)。LovestGateWay 独立维护 Linux 服务、配置管理和前端，按需移植上游改动。[与上游的区别](docs/project-differences-and-web-settings.md) · [移植记录](docs/upstream-maintenance.md)
+网关基于 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay) 的 Rust 转发核心，保留原作者版权与 [GPL-3.0 许可](LICENSE)。LovestGateWay 独立维护 Linux 服务、配置管理和前端，按需移植上游改动。[与上游的区别](docs/project-differences-and-web-settings.md) · [移植记录](docs/upstream-maintenance.md) · [第三方来源与致谢](THIRD_PARTY_NOTICES.md)
 
 网关和官方 [Mihomo](https://github.com/MetaCubeX/mihomo) 核心独立维护。LovestSub 可按提供商安排更新和配置节点专属 DoH/DoT。配置变更支持预览、备份、加载验收和失败回退。
 

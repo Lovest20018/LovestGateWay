@@ -20,6 +20,7 @@
 - [前端源码](../frontend/README.md) · [截图复现](images/README.md)
 - [发布流程](releasing.md) · [版本变化](../CHANGELOG.md) · [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)
 - [历史基线与按需参考](upstream-maintenance.md)
+- [第三方来源、版权与致谢](../THIRD_PARTY_NOTICES.md)
 
 ## 专项参考
 
