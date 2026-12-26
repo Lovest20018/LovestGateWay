@@ -1,6 +1,23 @@
 # 项目状态与验收边界
 
-发布基线为 v0.2.12（2026-11-30）。Phase 1–4 记录从该版本开始的源码优化和验收进度。正式安装包见 [GitHub Releases](https://github.com/Lovest20018/LovestGateWay/releases)。
+## v1.0.0
+
+[版本说明](releases/1.0.0.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest) · [安装指南](debian-deployment.md) · [测试方法](testing.md)
+
+| 范围 | 已实现 | 验证边界 |
+| --- | --- | --- |
+| Linux amd64 部署 | systemd 管理服务，nftables 接收透明流量，安装器支持多种发行版 | [主线 CI](https://github.com/Lovest20018/LovestGateWay/actions/runs/51892440226) 覆盖 Rust、管理端、浏览器和打包。暂存目录可验证文件与配置，真实服务启动和重启还需目标系统实测 |
+| 接入与分流 | 独立网关和 LovestDNS 协作共用初始化向导，LovestSub 管理订阅、策略组和规则 | 在测试终端验证 DNS、透明 TCP/UDP、代理出口和 Telegram 路由。公网 IPv6 和 QUIC 需在相应网络下单独验证 |
+| 流量与设备 | 八个时间范围按增量统计，按建连时设备归属排行和导出 | 分钟、小时分桶存在边界误差，超限明细归入“其他”。重启网关核心后内存统计清空，节点用量单独累计 |
+
+[发布工作流](https://github.com/Lovest20018/LovestGateWay/actions/runs/51892488632) 对选定提交重新构建，并核对源码包、安装包、安装脚本和校验清单。真实部署的地址、订阅及运行日志不在公开仓库保存。
+
+## 历史优化记录
+
+<details>
+<summary>展开以 v0.2.12 为基线的四阶段优化、测量结果和当时的设计约束</summary>
+
+以下记录保留当时的实现与测试条件。当前版本的功能和操作请参阅 [Web 使用说明](debian-web-settings.md)。
 
 ## 截至 v0.2.12 已完成
 
@@ -70,13 +87,6 @@
 
 代理页测量可用 `node scripts/verify-proxies-fixture.cjs <前端构建目录> --performance --evidence=<输出目录>`。
 
-## 待外部环境验收
-
-- **Linux Rust 编译、回归和基准。** 本地无 cargo，Rust 测试与基准待 Linux CI 验证。在 `rust:bookworm` 的 `sniffbox/` 下执行 `cargo test --workspace --locked`、`cargo bench --workspace --locked --no-run` 和 `cargo bench --locked -p sb-stats --bench agg_table`，记录编译诊断、测试结果和各组耗时及吞吐。后续用真实负载剖析评估聚合锁、TCP/UDP 参数和整体转发吞吐。
-- **GitHub Actions 缓存。** 用同版本的 Chromium 和同工具链及锁文件的 Cargo 复跑工作流，核对 Chromium、Cargo 下载与开发目标目录的恢复命中。发布构建使用干净的 Cargo 构建目录，打包复用三项验证完成后提供的同提交二进制。 [Debian 工作流](../.github/workflows/debian.yml)
-- **隔离 Debian 安装、升级与回退。** 验证新装、从旧版升级、失败回滚和历史备份恢复。核对单元名、启用/运行状态和凭据保留情况。 [安装与部署](debian-deployment.md) · [管理与恢复](debian-management.md)
-- **真实客户端业务。** 从多个独立设备验证 DNS、透明 TCP/UDP、订阅更新后的业务访问和实际代理出口。在具备公网 IPv6 的环境核对 IPv6 出口与真实 QUIC 握手和传输。节点拨号拒绝、超时和 GeoIP 下载告警按实际运行记录核对。
-
 ## 守护进程合并的迁移边界
 
 服务拓扑遵循现有单元生命周期。`manage_deploy.py` 在升级前保存各单元的启用与运行状态，停止服务后取备份并在回滚时恢复。备份清单按固定路径保存单元文件，`manage_runtime.py` 按单元核对状态、维护定时器和核心就绪情况。 [部署事务](../integration/manage_deploy.py) · [备份清单](../integration/manage_backup.py) · [运行态检查](../integration/manage_runtime.py)
@@ -85,3 +95,5 @@
 - **跨版本迁移。** 在隔离 Debian 环境验证一套可逆迁移后再切换拓扑。迁移覆盖安装包和允许清单、旧单元名与启用链接、`active` / `enabled` 状态映射、历史备份、回滚日志和卸载。验收包括从仍使用独立单元的版本升级、故障回滚到该版本、恢复旧备份并核对实际 systemd 状态与 HTTP 就绪。
 
 自动测试方法与此前 UI 实施结果分别见 [测试与验收](testing.md) 和 [UI 优化结果](ui-optimization-plan.md)。
+
+</details>

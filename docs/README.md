@@ -32,6 +32,7 @@
 <details>
 <summary>历史设计资料</summary>
 
+- [v0.2.12 起的性能测量与优化记录](optimization-roadmap.md#历史优化记录)
 - [早期 UI 实施记录](ui-optimization-plan.md)
 - [UI 优化原始设计](reference/ui-optimization-history.md)：保留当时的判断、阶段状态与测量，不作为当前待办。
 
