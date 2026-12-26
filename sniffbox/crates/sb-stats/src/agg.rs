@@ -84,9 +84,10 @@ impl AggTable {
         self.rows.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn fold(&self, rec: &ConnRecord, fu: u64, fd: u64) {
+    /// Returns whether this delta was the first counted for this connection.
+    pub fn fold(&self, rec: &ConnRecord, fu: u64, fd: u64) -> bool {
         if fu == 0 && fd == 0 {
-            return;
+            return false;
         }
         let now = now_epoch_ms();
         let key = AggKey::of(rec);
@@ -115,6 +116,7 @@ impl AggTable {
             drop(rows);
             drop(previous);
         }
+        first
     }
 
     pub fn rebuild(&self, max_rows: usize) {

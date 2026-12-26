@@ -1,37 +1,64 @@
-# LovestGateWay 与上游差异及 Web 设置范围
+# LovestGateWay 与 PaoPaoGateWay 的区别
 
-本文说明代码层面的功能差异及配置应用方式。具体操作见 [Web 设置与订阅策略](debian-web-settings.md)，验证方法见[测试说明](testing.md)。
+**想用虚拟机挂载 ISO 启动、从网络统一下发配置，选上游 PaoPaoGateWay。已有 Linux amd64 主机，想在 Web 里管理网关、订阅和升级，选 LovestGateWay。** 两者都能配合外部 DNS 分流。LovestGateWay 还提供独立网关向导，可让 Mihomo 同时负责客户端 DNS 和分流。
 
-## 对比基准
+本文对照 2026-12-26 的 LovestGateWay 主线和上游 [`94c7413`（2026-12-12）](https://github.com/kkkgo/PaoPaoGateWay/tree/94c741389797dca6e0edf1f7ca19b5510f6a9905)。双接入模式、初始化向导、服务与目录更名、更多 Linux 发行版支持和分时流量统计均在 `v0.2.20` 之后加入。使用正式包时请对照[发布说明](releases/0.2.20.md)。本文未对两边的发布镜像做实机性能测试。
 
-- 已合入官方基线：`4a5757e93a46669a54c9e5864d7b4a8d5484da76`。
-- 已评审的官方 `main` 为 `8a165c2b1dcbb3f21426791e155ec88e4c5e9a84`，对应发布 `20261120-8a165c2`。移植和排除项见[上游台账](../.github/upstream.json)。
-- 官方项目为 [kkkgo/PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)。此处比较仓库代码，不代表已核验上游镜像每个 tag 的二进制。
+## 共同能力
 
-## 当前主要差异
+两者沿用 Rust `sniffbox` 核心，都支持 FakeIP、透明 TCP/UDP 转发、协议嗅探、HTTP/SOCKS5 混合代理、Mihomo 策略组、节点测速以及连接、流量和日志查看。五种出站模式也相同，分别为直连（`free`）、SOCKS5、OpenVPN、本地 YAML 和订阅（`suburl`）。
 
-| 范围 | 上游基线 | LovestGateWay |
+## 部署和日常维护
+
+| 项目 | [PaoPaoGateWay 上游说明](https://github.com/kkkgo/PaoPaoGateWay/blob/94c741389797dca6e0edf1f7ca19b5510f6a9905/ReadMe.md) | LovestGateWay |
 | --- | --- | --- |
-| 部署与发布 | ISO 及其 Docker 构建流程 | Debian 原生包、systemd、多服务；旧 ISO 脚本仅作来源追踪 |
-| 宿主网络 | 配套系统的网络、时钟和调优流程 | 不修改宿主 IP/默认路由，不全局清空防火墙，不接管 NTP；仅管理项目自己的 nft 表和策略路由 |
-| 运行隔离 | 配套系统内运行 | 私有挂载/临时目录，按服务 cgroup 识别进程，Web/DNS 支持指定监听地址 |
-| 日常 Web | 原面板和 PPsub 编辑器 | 11 个分栏均由本项目源码维护；服务端会话、配置预览、持久任务、实际加载核对和回退，支持手机与亮暗主题 |
-| 订阅模型 | PPsub 日常订阅与策略编辑模型 | 界面与文档统一命名为 **LovestSub**（底层保留 `/etc/lovestgw/files/ppsub.json`、`ppsub@` 与 API 兼容字段），支持 JSON 扩展字段、每提供商更新计划与按订阅隔离的多专属 DoH/DoT 策略。旧完整 Clash/Mihomo 来源仍可运行，页面提供状态与迁移入口 |
-| 脚本管理 | 原控制脚本 | 中文 lovestgw-admin、类型校验、revision、备份、事务锁、升级和中断恢复；与 Web 复用后端 |
-| 安装默认值 | 配套环境的初始化流程 | 依赖/网卡/随机初始登录/启动；代理、UDP、统计、IPv6 及自动更新按需在 Web 开启，既有安装保留原值 |
-| Mihomo | 上游集成方式 | 官方稳定版独立安装、CPU 型号自动选择、摘要校验、更新和回退，维护开关控制服务/定时器 |
-| 功能取舍 | 包含 Cloudflared | Debian 运行、Web 和能力声明禁用 Cloudflared；free/socks5/ovpn/yaml/suburl 五模式保留 |
-| 品牌 | PaoPaoGateWay / PPsub | LovestGateWay / LovestSub 名称与 Logo，保留既有服务名、配置路径、API kind、`ppsub.json` / `ppsub@` 兼容格式和登录存储标识 |
+| 安装形式 | 面向虚拟机的 ISO，可用 Docker 定制镜像，另有实验性 ARM64 镜像 | [原生安装](debian-deployment.md)到采用 systemd 和 nftables 的 Linux amd64 主机，优先支持 Debian 和 Ubuntu。当前不发布 ISO 或 ARM64 包 |
+| 网络设置 | 镜像启动时通过 DHCP 初始化网卡，也可内嵌静态 IP | 沿用宿主 IP 和默认路由，指定服务网卡及 Web、DNS 监听地址。管理自己的 nftables 表和策略路由 |
+| 配置来源 | 可内嵌 `ppgw.ini`，或定期从网络拉取配置，发生变化时重载 | 配置保存在 `/etc/lovestgw/`。[Web](debian-web-settings.md) 和 [`lovestgw-admin`](debian-management.md) 共用管理后端，支持预览、备份、加载验收与失败回退 |
+| 面板 | 随镜像提供 Web 面板和 PPsub 编辑器，另有离线编辑器 | 独立维护[前端源码](../frontend/README.md)，提供初始化向导、设备备注、配置任务进度和可撤销的浏览器会话 |
+| Mihomo | 镜像内置核心，定制 ISO 时可替换 | 网关和官方 Mihomo 稳定版分别安装、更新和回退，可按 CPU 选择核心版本 |
+| Cloudflare Tunnel | 内置 Cloudflared，可选择直连、代理或双副本 | 原生服务和面板不提供 Cloudflared，依赖该功能的部署需另行安排 |
 
-FakeIP、透明 TCP/UDP、嗅探、显式 HTTP/SOCKS5 代理、Mihomo 面板、订阅调度等基础能力仍沿用上游，不是本项目从零新增。实际可用能力由目标环境、配置及独立验证决定。
+## 客户端 DNS 和路由怎么配
 
-## 规则自动识别复用
+| 接入方式 | 谁回答 DNS | 哪些流量送到网关 |
+| --- | --- | --- |
+| 上游文档推荐的分域转发 | PaoPaoDNS 等外部 DNS 将选中的域名转给网关，由 sniffbox 返回 FakeIP | 主路由把 FakeIP 网段指向网关。直接访问真实 IP 的应用可另配静态路由 |
+| LovestGateWay 独立网关（新装默认） | 订阅或本地 YAML 出站时由 Mihomo 提供 FakeIP DNS，按规则直连、代理或拒绝 | 可将测试终端的 IPv4 默认网关和 DNS 都指向网关。网关接管指定网卡收到的非本地 TCP 和按配置开启的 UDP |
+| LovestGateWay 与 LovestDNS 协作 | 终端使用 LovestDNS，选中的域名才转到 sniffbox | 网关仅接管 IPv4 FakeIP 池及 Telegram 数据中心网段。透明访问 Telegram 还需在主路由添加相应路由，其他真实 IP 流量留在原网络 |
+
+**接入方式和出站模式分开设置。** 新装默认出站为直连，此时独立模式没有 FakeIP DNS。先安装 Mihomo、配置订阅或 YAML，并确认 DNS 已监听，再改终端设置。协作模式保留原默认网关。旧部署缺少 `PPGW_ACCESS_MODE` 时保持原接管范围和 sniffbox DNS。详见[网关初始化与接入方式](gateway-access.md)。
+
+## 从 PPsub 到 LovestSub
+
+| 功能 | PaoPaoGateWay | LovestGateWay |
+| --- | --- | --- |
+| 订阅管理 | PPsub 支持多订阅、节点组、策略组和规则集，网关可设置订阅更新周期 | LovestSub 可手动添加订阅地址，每个提供商可跟随全局计划、仅手动更新或单独定时更新 |
+| 规则编辑 | 支持手写规则、从 URL 导入规则及引用 RULE-SET | 增加[服务库和规则集查询](routing-library.md)，可检索 GeoSite、GeoIP，并提示重复服务和规则顺序问题 |
+| 节点域名解析 | PPsub 可在 `dns_burn` 预解析时使用订阅专属 DNS 生成固定 IP 节点 | 还会把订阅专属 DoH/DoT 写入 Mihomo 的 [`proxy-server-nameserver-policy`](../sniffbox/crates/sb-ppgw/src/ppsub/dns.rs)。关闭预解析后，域名节点仍可按策略实时解析 |
+| 智能测速 | [Smart 调度器](https://github.com/kkkgo/PaoPaoGateWay/blob/94c741389797dca6e0edf1f7ca19b5510f6a9905/sniffbox/crates/sniffbox/src/smart_speed.rs) 使用最近最多 8 次测速样本，考虑延迟、抖动和失败率 | [Smart 选点](../README.md#智能测速smart说明与操作)结合 7 天持久化历史，可调灵敏度和多订阅选点范围。手动组也可单独开启故障转移 |
+
+迁移时可导入旧 `ppsub.json`，默认导出文件名为 `lovestsub.json`。底层仍保留 `/etc/lovestgw/files/ppsub.json` 和 `ppsub@` 格式。已有完整 Clash/Mihomo 配置可继续使用。迁移订阅后仍需单独核对网卡、DNS、路由和访问范围。
+
+## 流量统计的共同点和差异
+
+本项目已移植上游 [`94c7413`](https://github.com/kkkgo/PaoPaoGateWay/commit/94c741389797dca6e0edf1f7ca19b5510f6a9905) 的[分时统计引擎](../sniffbox/crates/sb-stats/src/history.rs)。两边都按分钟或小时汇总流量增量。例如同一条连接在 10 分钟前下载 100 MB，最近一分钟又下载 1 MB，选择「近 5 分钟」时只计入 1 MB。
+
+- 本地在客户端 IP、传输协议和域名之外保留建连时的设备编号。即使同一 IP 先后分配给两台已识别的设备，两者的流量也会分开记录。
+- 上游明细最多保留 5,000 条。本地默认 5,000 条，继续支持按 `max_rec` 调整。冻结的历史明细容量从上游的 20 万个单元调整到 41.5 万个，可容纳 5,000 条固定记录对应的 59 个已结束分钟和 24 个小时分桶，按实际用量分配。明细被淘汰后，未能归到具体记录的流量仍计入区间总量。
+- 本地保留旧版数组接口 `/sniffbox/traffic/sse` 和设备活动统计。新面板使用 `/sniffbox/traffic/view/sse?range=5m` 等区间接口，另可通过 `/sniffbox/traffic/view?range=5m` 读取单次快照。详见[流量范围与导出](debian-web-settings.md#流量范围与导出)。
+
+## 上游基线与已移植内容
+
+两边的共同祖先为 `4a5757e`。本项目独立发版，按需移植上游改动。[上游台账](../.github/upstream.json)记录的历史评审截至 `8a165c2`（`20261120-8a165c2`）。之后的 `94c7413` 单独记录为部分移植，未整体合并上游分支。维护方式见[历史基线与按需参考](upstream-maintenance.md)。
+
+### 规则自动识别复用
 
 上游 [f45e3d9：fix ruleset auto](https://github.com/kkkgo/PaoPaoGateWay/commit/f45e3d9f523c3a09c2093cc95e31b5f42c8458dc) 补充 PPsub 自动格式识别：未知后缀先按 YAML 推测，`.list`/`.conf` 按文本处理；首次未识别的自动规则集在 Mihomo 启动后再检查，更新重试状态及输出摘要。
 
 规则复用范围包括 `ruleset.rs`、`ppsub/rules.rs`、`ppsub/state.rs`、`ppsub/retry.rs` 和对应命令入口。
 
-## Web 性能与日志补读
+### Web 性能与日志补读
 
 从[上游 Web 优化提交](https://github.com/kkkgo/PaoPaoGateWay/commit/8a165c2b1dcbb3f21426791e155ec88e4c5e9a84)选择性适配以下行为。
 
@@ -40,15 +67,15 @@ FakeIP、透明 TCP/UDP、嗅探、显式 HTTP/SOCKS5 代理、Mihomo 面板、�
 - 管理登录保持 HttpOnly 会话。失败配额按单个 IPv4 或 IPv6 `/64` 统计，IPv4 映射地址归入对应 IPv4。成功请求不会增加失败次数。
 - 核心日志在网关进程中保留最近最多 2000 行或 4 MiB，`debug`、`trace` 只实时推送。日志页短暂断线后按进程纪元和序号补读，缓存淘汰时提示缺口。Mihomo 日志仍由既有空闲订阅控制，补读范围是网关已经收到并保留的记录。
 
-`Cargo.lock` 采用本次评审确认的上游注册表依赖版本，保留本项目的 workspace 依赖声明，并升级 `url` 及其依赖 `form_urlencoded` 以修复 [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html)。
+评审 `8a165c2` 时，项目在 `Cargo.lock` 中采用了当时上游的注册表依赖版本，保留本项目的 workspace 依赖声明，并针对 [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html) 升级了 `url` 及其依赖 `form_urlencoded`。
 
 Cloudflared、上游认证、DoH/DoT 与 TLS 改动、上游 Web 制品和 ISO 脚本的处理决定见[上游台账](../.github/upstream.json)。
 
-## 实际应用方式
+## LovestGateWay 设置如何生效
 
 管理器先预览，再在事务锁内检查版本、备份、写入、应用和验收。核心未运行时只保存，不标为已加载；无法读取旧运行状态时，热更新降级为重启。
 
-| 设置 | 本轮管理器应用方式 |
+| 设置 | 应用方式 |
 | --- | --- |
 | 管理/代理 CIDR、管理密码、显式代理认证、splice_threshold | 仅热重载核心，检查 boot_id 不变和运行 revision 改变 |
 | max_rec、net_cleanday | net_rec 已开启时热重载，否则重启 |
@@ -62,7 +89,7 @@ Cloudflared、上游认证、DoH/DoT 与 TLS 改动、上游 Web 制品和 ISO �
 
 ## Web、安装与 LovestSub 的分工
 
-1. 安装只处理依赖、网卡、初始认证、服务和可恢复升级。安装时必须保留随机密码与访问范围这类基础保护；业务偏好移至 Web，旧测试配置保留显式低层选项。
+1. 安装向导可选择接入方式、网卡和监听地址，管理密码留空时随机生成。订阅和分流规则可在 Web 中继续配置。
 2. 网关设置按访问与统计、维护与更新、网络与出站、高级选项分组，预览显示核心及辅助服务影响，监听切换给出新地址。
 3. 订阅与策略在线维护 LovestSub 配置，支持每提供商更新计划、手动组故障转移、JSON 扩展字段和导入/导出（默认 `lovestsub.json`，兼容旧 `ppsub.json`）。
 4. 旧完整 Clash/Mihomo 来源仍可运行并在“配置来源”展示状态与迁移入口，复用既有持久事务、备份和校验流程。

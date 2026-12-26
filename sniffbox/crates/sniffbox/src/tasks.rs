@@ -29,7 +29,20 @@ pub async fn run_housekeeping(shared: Arc<SharedState>, mut shutdown: watch::Rec
                     break;
                 }
             }
-            _ = ticker.tick() => flush_once(&shared, &mut clean_state),
+            _ = ticker.tick() => {
+                let shared = Arc::clone(&shared);
+                let previous = clean_state;
+                clean_state = tokio::task::spawn_blocking(move || {
+                    let mut state = previous;
+                    flush_once(&shared, &mut state);
+                    state
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::error!(%error, "traffic housekeeping failed");
+                    previous
+                });
+            }
         }
     }
     tracing::info!("housekeeping loop exited");
@@ -52,9 +65,10 @@ fn flush_once(shared: &SharedState, clean_state: &mut CleanState) {
             && sb_stats::now_epoch_ms().saturating_sub(last)
                 <= crate::runtime::TRAFFIC_DEMAND_WINDOW_MS
     };
-    if !shared.stats_enabled() {
+    let Some(history) = &shared.history else {
         return;
-    }
+    };
+    history.housekeep(max_rec);
     if demand {
         shared.agg.rebuild(max_rec);
     } else {
@@ -132,6 +146,7 @@ mod tests {
         assert_eq!(shared.conn_table.len(), 1, "active record stays");
         assert_eq!(shared.traffic.totals(), (11, 7));
         assert_eq!(shared.agg.len(), 0);
+        assert!(shared.history.is_none());
     }
 
     #[test]
@@ -144,6 +159,22 @@ mod tests {
         flush_once(&shared, &mut clean);
         assert_eq!(shared.agg.len(), 1, "net_rec on must fold into agg");
         assert_eq!(shared.traffic.totals(), (11, 7));
+    }
+
+    #[test]
+    fn history_counts_closed_tail_once_and_shares_the_legacy_cursor() {
+        let shared = shared_net_rec_on();
+        let r = rec_with_bytes(1, 7, 11);
+        shared.conn_table.insert(Arc::clone(&r));
+        shared.flush_traffic();
+        r.add_down(5);
+        shared.finish_connection(&r);
+        shared.flush_traffic();
+        shared.flush_traffic();
+        let history = shared.history.as_ref().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&history.view_json("all").unwrap()).unwrap();
+        assert_eq!(v["totals"], serde_json::json!({"up":7,"down":16,"conns":1}));
+        assert_eq!(shared.traffic.totals(), (16, 7));
     }
 
     #[test]
@@ -242,6 +273,10 @@ mod tests {
             assert_eq!(rows[0]["down"], 7);
             assert_eq!(rows[0]["up"], 5);
             assert_eq!(rows[0]["conns"], 1);
+            let recent: serde_json::Value =
+                serde_json::from_str(&traffic.view_json("5m").unwrap()).unwrap();
+            assert_eq!(recent["totals"], serde_json::json!({"up":5,"down":7,"conns":1}));
+            assert_eq!(recent["rows"][0]["down"], 7);
         }
     }
 

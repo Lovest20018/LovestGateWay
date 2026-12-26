@@ -51,6 +51,20 @@
         "已有本地实现的 POST 限制与安全响应头"
       ],
       "reason": "已按 Debian 网关适配统计清零、连接快照、SSE 日志补读、静态资源缓存和登录来源归一。已采用上游锁定的注册表依赖版本并保留本项目的 workspace 依赖声明，另将 url 更新到 2.5.9、将其依赖 form_urlencoded 更新到 1.2.3，以修复 RUSTSEC-2026-0592。"
+    },
+    {
+      "commit": "94c741389797dca6e0edf1f7ca19b5510f6a9905",
+      "status": "partially_ported",
+      "ported": [
+        "sniffbox/crates/sb-stats/src/history.rs",
+        "区间快照和 SSE、按需缓存、统计分桶及容量测试"
+      ],
+      "not_adopted": [
+        "上游面板制品及 Cargo.lock",
+        "替换本地连接生命周期和清零流程",
+        "移除旧统计接口及 traffic_window_min、固定 5000 条上限"
+      ],
+      "reason": "保留建连时的设备编号、本地记录上限和旧接口。流量记录与分布共用后端分时增量，保留本地前端和导出格式。"
     }
   ]
 }

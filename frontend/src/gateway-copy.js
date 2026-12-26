@@ -13,7 +13,7 @@ export const labels = {
   net_rec: ['核心流量统计', '记录核心流量与分布。'],
   max_rec: ['流量记录上限', '核心流量统计开启后可以热更新。'],
   net_cleanday: ['每月清理日', '1–31；留空关闭定期清理。'],
-  traffic_window_min: ['流量统计窗口（分钟）', '统计近期流量的时间范围；留空使用默认值。'],
+  traffic_window_min: ['设备活动保留时间（分钟）', '设备管理及旧接口的闲置记录默认保留 60 分钟。流量记录和分布独立按所选时间段统计。'],
   udp_enable: ['UDP 转发', 'UDP 开关和会话额度在重启后生效。'],
   udp_max_sessions: ['UDP 会话上限', '留空按设备资源自动选择。'],
   udp_reserved_sessions: ['UDP 保留额度', '必须小于会话上限。'],

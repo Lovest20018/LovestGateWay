@@ -601,6 +601,52 @@ mod session_http_tests {
     }
 
     #[tokio::test]
+    async fn traffic_range_http_and_sse_serve_the_requested_view() {
+        struct Fixture;
+        impl TrafficSource for Fixture {
+            fn snapshot_json(&self) -> Arc<String> { Arc::new("[]".into()) }
+            fn view_json(&self, range: &str) -> Option<Arc<String>> {
+                Some(Arc::new(serde_json::json!({"range": range, "rows": []}).to_string()))
+            }
+            fn totals(&self) -> (u64, u64) { (0, 0) }
+            fn clear(&self) {}
+        }
+        let mut cfg = config();
+        Arc::get_mut(&mut cfg).unwrap().traffic = Some(Arc::new(Fixture));
+        let proof = cfg.token.load_full();
+        let raw = cfg.sessions.issue(&proof, None, std::time::Instant::now()).unwrap();
+        let cookie = format!("Cookie: ppgw_session={raw}\r\n");
+        let path = "/sniffbox/traffic/view?range=5m";
+        let response = exchange(cfg.clone(), request("GET", path, &cookie, ""), true).await;
+        assert!(response.starts_with("HTTP/1.1 200") && response.contains("Cache-Control: no-store"));
+        let body: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["range"], "5m");
+        let bad = exchange(cfg.clone(), request("GET", "/sniffbox/traffic/view?range=2h", &cookie, ""), true).await;
+        assert!(bad.starts_with("HTTP/1.1 400"));
+
+        for path in ["/sniffbox/traffic/view/sse?range=6h", "/sniffbox/traffic/sse"] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (stop, shutdown) = watch::channel(false);
+            let served = cfg.clone();
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                handle_conn(stream, "192.0.2.10:1234".parse().unwrap(), served, shutdown).await.unwrap();
+            });
+            let mut reader = BufReader::new(TcpStream::connect(address).await.unwrap());
+            reader.get_mut().write_all(request("GET", path, &cookie, "").as_bytes()).await.unwrap();
+            let (_, event) = read_sse_event(&mut reader).await;
+            if path.contains("/view/") {
+                assert_eq!(event["range"], "6h");
+            } else {
+                assert_eq!(event, serde_json::json!([]));
+            }
+            stop.send(true).unwrap();
+            tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn client_remarks_require_authentication_and_same_origin() {
         let cfg = config();
         let path = "/sniffbox/client-remarks";

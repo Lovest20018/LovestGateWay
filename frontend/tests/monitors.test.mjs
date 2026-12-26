@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {eventDecoder,rateWindow,csv} from '../src/monitor-model.js';
 import {connectionTracker} from '../src/connection-model.js';
-import {trafficSnapshot,aggregateTraffic,filterTraffic,distributions,apex,nodeSnapshot} from '../src/traffic-model.js';
+import {trafficView,trafficRanges,trafficSnapshot,aggregateTraffic,filterTraffic,distributions,apex,nodeSnapshot} from '../src/traffic-model.js';
 import {ansiSegments,stripAnsi,logBuffer,logEvent,logReplay} from '../src/log-model.js';
 import {regionTests,categories} from '../src/region-catalog.js';
 import {valueOf,predicate,runRegionTest,probePool} from '../src/region-engine.js';
@@ -22,9 +22,23 @@ test('idle null connections close tracked rows while malformed responses preserv
  assert.equal(tracker.update({connections:null},4000).closed.length,1);
  assert.equal(tracker.update({connections:[{id:'new'}]},5000).active[0].id,'new');
 });
+test('range snapshots use server deltas and reject stale ranges without re-filtering by browser time',()=>{
+ const snapshot={range:'5m',from:60000,to:360000,totals:{down:24,up:0,conns:1},other:{down:3,up:0,conns:0},limited:true,
+   rows:[{client:'192.0.2.1',client_device_id:7,domain:'a.example',last_seen:65000,down:1,conns:0},
+         {client:'192.0.2.1',client_device_id:9,domain:'a.example',last_seen:270000,down:20,conns:1}]};
+ const {rows,summary}=trafficView(snapshot,'5m');
+ assert.equal(aggregateTraffic(filterTraffic(rows),'client').length,2);
+ assert.equal(rows[0].conns,0);
+ assert.match(summary,/区间流量 24 B/);
+ assert.match(summary,/其他流量 3 B/);
+ assert.throws(()=>trafficView(snapshot,'all'));
+ assert.throws(()=>trafficView({...snapshot,totals:null},'5m'));
+ assert.deepEqual(trafficRanges.map(([key])=>key),['5m','15m','30m','1h','6h','12h','24h','all']);
+});
+
 test('traffic projection, filters, grouping and ranking preserve business meanings',()=>{
  const rows=trafficSnapshot([{client:'192.0.2.1',domain:'a.example.co.uk',down:10,up:2,conns:2,ts:1000,last_seen:8000,sniff:['tls'],private:'secret'},{client:'192.0.2.1',domain:'b.example.co.uk',down:30,up:3,conns:1,ts:2000,last_seen:6000,sniff:['Video']},{client:'192.0.2.2',domain:'a.example.co.uk',down:4,up:1,conns:3,ts:1000,last_seen:7000}]);
- assert.equal('private'in rows[0],false);const groups=aggregateTraffic(rows,'domain');assert.equal(groups[0].total,17);assert.equal(groups[0].clients.length,2);assert.equal(aggregateTraffic(rows,'client')[0].conns,3);assert.equal(filterTraffic(rows,{query:'192.0.2.1',now:9000,range:2000}).length,1);assert.equal(distributions(rows,'client')[0].duration,7000);assert.equal(distributions(rows,'service')[0].label,'example.co.uk');assert.equal(apex('2001:db8::1'),'2001:db8::1');assert.equal(nodeSnapshot({nodes:[{node:'a',up:1,down:2,total:99}]}).nodes[0].total,3);
+ assert.equal('private'in rows[0],false);const groups=aggregateTraffic(rows,'domain');assert.equal(groups[0].total,17);assert.equal(groups[0].clients.length,2);assert.equal(aggregateTraffic(rows,'client')[0].conns,3);assert.equal(filterTraffic(rows,{query:'192.0.2.1'}).length,2);assert.equal(distributions(rows,'client')[0].duration,7000);assert.equal(distributions(rows,'service')[0].label,'example.co.uk');assert.equal(apex('2001:db8::1'),'2001:db8::1');assert.equal(nodeSnapshot({nodes:[{node:'a',up:1,down:2,total:99}]}).nodes[0].total,3);
  assert.match(csv([{x:'=HYPERLINK("x")'}],[{label:'x',value:row=>row.x}]),/"'=HYPERLINK/);
 });
 test('logs retain a bounded paused buffer and ANSI is text with safe color metadata',()=>{

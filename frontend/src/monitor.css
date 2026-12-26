@@ -30,6 +30,7 @@
 .monitor-metric>span{font-size:var(--ui-text-badge);color:var(--text-2);white-space:nowrap}
 .monitor-metric>strong{font-size:var(--ui-text-body);font-weight:600;line-height:1.4;overflow-wrap:anywhere}
 .monitor-toolbar-stats{margin-right:auto}
+.monitor-range-summary{font-size:12px;line-height:1.6;color:var(--text-2);overflow-wrap:anywhere}
 .monitor-summary-strip{flex:1 1 auto}
 .monitor-overview{display:flex;flex-direction:column;gap:10px;padding:12px 14px;min-width:0}
 .monitor-overview-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;min-width:0}

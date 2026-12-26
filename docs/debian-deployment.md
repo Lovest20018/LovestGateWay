@@ -2,7 +2,9 @@
 
 适用于采用 systemd 和 nftables 的 Linux amd64（x86_64）。优先支持 Debian 12/13 和 Ubuntu 22.04/24.04，也支持 Rocky Linux 9、AlmaLinux 9、Fedora、Arch Linux 等。正式安装需要管理员权限，在线安装需要访问 GitHub。安装不会替你修改宿主 IP、默认路由或主路由设置。
 
-> 先选择[接入方式](gateway-access.md)。独立网关无需 LovestDNS。协作模式让 LovestDNS 选择代理域名并让网关仅接管 FakeIP，Mihomo 仍按策略组分流。
+> 本页说明 `main` 的安装流程。在线安装脚本下载最新正式版，使用 v0.2.20 时请查阅[该版安装说明](https://github.com/Lovest20018/LovestGateWay/blob/v0.2.20/docs/debian-deployment.md)。
+>
+> 先选择[接入方式](gateway-access.md)。独立网关无需 LovestDNS。协作模式让 LovestDNS 选择代理域名，网关接管 IPv4 FakeIP 池和 Telegram 数据中心网段，Mihomo 仍按策略组分流。透明访问 Telegram 还需在主路由添加相应路由。
 
 ## 在线安装
 

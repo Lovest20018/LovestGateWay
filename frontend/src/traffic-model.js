@@ -1,7 +1,37 @@
-import {record,text,number,strings,sortRows} from './monitor-model.js';
+import {record,text,number,strings,sortRows,date,bytes} from './monitor-model.js';
 import {clientSearchText,groupClientAddresses,matchesRecordFilter,recordedIdentity,recordKey,recordLabels} from './client-remarks.js';
 const genericSniff=new Set(['tls','http','quic','bt','FakeIP','RealIP','SOCKS5','httpProxy','skip']);
 const compoundSuffixes=new Set(['com.cn','net.cn','org.cn','gov.cn','edu.cn','ac.cn','com.hk','org.hk','com.tw','org.tw','co.jp','ne.jp','or.jp','ac.jp','co.kr','or.kr','co.uk','org.uk','ac.uk','gov.uk','me.uk','com.au','net.au','org.au','co.nz','net.nz','org.nz','com.br','com.mx','com.ar','com.tr','com.sg','com.my','co.in','co.th','co.id','co.za','com.vn','com.ph']);
+export const trafficRanges=[
+  ['5m','近 5 分钟'],['15m','近 15 分钟'],['30m','近 30 分钟'],['1h','近 1 小时'],
+  ['6h','近 6 小时'],['12h','近 12 小时'],['24h','近 24 小时'],['all','全部']
+];
+const rangeKey='lovestgw-traffic-range';
+export function selectedTrafficRange() {
+  try {
+    const value=sessionStorage.getItem(rangeKey);
+    if(trafficRanges.some(([key])=>value===key))return value;
+  }catch{}
+  return 'all';
+}
+export function switchTrafficRange(stream,value) {
+  try{sessionStorage.setItem(rangeKey,value);}catch{}
+  stream.setEnabled(false);
+  stream.setEnabled(true);
+}
+export function trafficView(value,range) {
+  const validCounts=c=>c&&[c.up,c.down,c.conns].every(n=>Number.isFinite(n)&&n>=0);
+  if(value?.range!==range||!Array.isArray(value.rows)||!validCounts(value.totals)||!validCounts(value.other)||
+      !Number.isFinite(value.from)||!Number.isFinite(value.to)||value.from>value.to){
+    throw Error('流量时间范围或统计数据无效，请重新连接。');
+  }
+  const rows=trafficSnapshot(value.rows);
+  const summary=[date(value.from)+' 至 '+date(value.to),'区间流量 '+bytes(value.totals.down+value.totals.up)];
+  if(value.limited)summary.push('其他流量 '+bytes(value.other.down+value.other.up)+'（明细受限，未计入排行和导出）');
+  if(value.metadata_limited)summary.push('部分端口或协议标签已省略');
+  return {rows,summary:summary.join(' · ')};
+}
+
 export function trafficSnapshot(value) {
   if(!Array.isArray(value))throw Error('流量记录响应无效，请重新连接。');
   return value.filter(item=>item&&typeof item==='object'&&!Array.isArray(item)).map((item,index)=>{
@@ -10,9 +40,10 @@ export function trafficSnapshot(value) {
 }
 export const transport=row=>[row.transport.toUpperCase(),...row.dport].filter(Boolean).join('/');
 export const sniff=row=>row.sniff.join(' / ');
-export function filterTraffic(rows,{query='',filters={},range=Infinity,now=Date.now(),remarks}={}) {
-  const term=query.trim().toLocaleLowerCase(),since=range===Infinity?0:now-range;
-  return rows.filter(row=>row.last_seen>=since&&(!filters.client||matchesRecordFilter(row.client,row,filters.client,remarks))&&
+// The server has already selected the time buckets, including partial minutes.
+export function filterTraffic(rows,{query='',filters={},remarks}={}) {
+  const term=query.trim().toLocaleLowerCase();
+  return rows.filter(row=>(!filters.client||matchesRecordFilter(row.client,row,filters.client,remarks))&&
     ['domain','transport','sniff','inbound'].every(key=>!filters[key]||String(trafficValues[key](row)).toLocaleLowerCase().includes(filters[key].toLocaleLowerCase()))&&
     (!term||[row.domain,clientSearchText(row.client,recordLabels(row.client,row,remarks)),transport(row),sniff(row),row.inbound.join(' ')].join(' ').toLocaleLowerCase().includes(term)));
 }

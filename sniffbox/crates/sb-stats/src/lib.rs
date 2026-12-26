@@ -5,6 +5,7 @@ pub mod agg;
 pub mod cleanup;
 pub mod conn_table;
 pub mod counting_copy;
+pub mod history;
 pub mod nodes;
 pub mod traffic;
 pub mod types;

@@ -6,6 +6,8 @@
 [![Debian CI](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml/badge.svg)](https://github.com/Lovest20018/LovestGateWay/actions/workflows/debian.yml)
 [![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
+> **安装前请确认版本。** 本页介绍 `main` 开发版。在线安装脚本下载[最新正式版](https://github.com/Lovest20018/LovestGateWay/releases/latest)。使用 [v0.2.20](https://github.com/Lovest20018/LovestGateWay/tree/v0.2.20) 时请查阅[对应版本文档](https://github.com/Lovest20018/LovestGateWay/blob/v0.2.20/docs/README.md)，该版本尚未包含双接入向导和分时流量统计。
+
 运行在 **Linux amd64 · systemd + nftables** 上的独立维护 Rust FakeIP 网关，通过 Web 管理订阅、节点、分流策略和运行状态。项目源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)，保留上游版权与 GPL-3.0 许可，现已面向原生 Linux 场景独立演进与发版。
 
 > **两种接入方式，都支持 Mihomo 策略组。** 独立网关使用订阅或本地 YAML 时，由 Mihomo 提供完整的 FakeIP DNS，按 Mihomo 规则决定直连、代理或拒绝。也可以配合 [LovestDNS](https://github.com/Lovest20018/LovestDNS)，让直连流量留在原网络，将 FakeIP 流量交给网关按服务选代理组。需要透明访问 Telegram 时，还需将官方 DC 网段路由至网关。详见[接入方式与初始化](docs/gateway-access.md)。
@@ -33,7 +35,7 @@
 - **节点 DNS 策略**：LovestSub 将订阅专属 DoH/DoT 按节点域名写入 Mihomo 的 `proxy-server-nameserver-policy`，支持按需关闭 `dns_burn` 预解析（关闭后不再生成 `@subdns` 固定 IP 副本，原始域名节点仍按订阅策略实时解析）。`hosts` 域名别名会展开到目标域名并保留原 TLS SNI。
 - **独立管理面板**支持配置预览、加载验收、备份、失败回退与可撤销 HttpOnly 会话。
 - **开源来源与致谢**：
-  - 底层转发核心与初始框架源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)（GPL-3.0），保留上游版权声明与许可协议。[历史差异记录](docs/project-differences-and-web-settings.md)
+  - 底层转发核心与初始框架源自 [PaoPaoGateWay](https://github.com/kkkgo/PaoPaoGateWay)（GPL-3.0），保留上游版权声明与许可协议。详见[与上游 PaoPaoGateWay 的区别](docs/project-differences-and-web-settings.md)。
   - 智能测速的 7 天位压缩小时历史、12 小时半衰期稳定度评分、贝叶斯小样本收缩、10 秒全败断网聚簇过滤与 P25 非对称滞回门控思路借鉴自 [Bettbox](https://github.com/appshubcc/Bettbox)（GPL-3.0），在 LovestGateWay 中以 Rust 独立实现并扩展了多订阅分范围判定与单订阅主力兜底。
 
 ## v0.2.20

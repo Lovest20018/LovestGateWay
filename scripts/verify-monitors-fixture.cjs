@@ -19,6 +19,13 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
  connections[29].metadata.sourceIP=v6;
  Object.assign(traffic[29],{client:v6,domain:traffic[9].domain});
  let nodes=[{node:'Fixture Node',up:1024,down:2048,total:3072},{node:'DIRECT',up:512,down:100,total:612}];
+ const trafficView=(range,rows)=>{
+   const now=Date.now(),limited=range==='5m';
+   const selected=limited?[{...rows[0],domain:'delta.example.org',up:0,down:1024,conns:0,ts:now-2000,last_seen:now}]:rows;
+   const other={up:0,down:limited?512:0,conns:0};
+   const totals=selected.reduce((acc,row)=>({up:acc.up+row.up,down:acc.down+row.down,conns:acc.conns+row.conns}),other);
+   return {range,from:now-300000,to:now,rows:selected,limited,totals,other};
+ };
  const send=(response,data,status=200,headers={})=>{response.writeHead(status,{'Content-Type':'application/json',...headers});response.end(JSON.stringify(data));};
  const event=(response,value)=>response.write((value?.seq?'id: '+value.seq+'\n':'')+String(typeof value==='string'?value:JSON.stringify(value)).split('\n').map(line=>'data: '+line).join('\n')+'\n\n');
  const broadcast=(name,value)=>{for(const response of streams.get(name)||[])if(!response.writableEnded)event(response,value);};
@@ -92,7 +99,7 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
    response.write(': fixture\n\n');
    if(!streams.has(target))streams.set(target,new Set());
    streams.get(target).add(response);response.on('close',()=>streams.get(target).delete(response));
-   if(target==='/sniffbox/traffic/sse')event(response,traffic);
+   if(target==='/sniffbox/traffic/view/sse')event(response,trafficView(url.searchParams.get('range'),traffic));
    if(target===logPath){
     const epoch=url.searchParams.get('epoch'),after=Number(url.searchParams.get('since')||0);
     logCursors.push({epoch,after});
@@ -386,14 +393,29 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
   for(const filter of [updatedTv,clientIp,'']){await clientFilter.fill(filter);assert.equal(await flow.locator('tbody td[data-column=client]').textContent(),updatedTv);}
   const dl=page.waitForEvent('download');await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();await flow.getByRole('menuitem',{name:'JSON · 当前筛选',exact:true}).click();const download=await dl,exported=JSON.parse(await fs.readFile(await download.path(),'utf8'));assert.equal(exported.length,1);assert.equal(exported[0].domain,'host-249.example.com');assert.equal('key'in exported[0],false);
   assert.equal(exported[0].client,clientIp);assert.equal(exported[0].client_remark,updatedTv);
-  for(const [label,format,all]of [['CSV · 当前筛选','csv',false],['CSV · 全部','csv',true],['JSON · 全部','json',true]]){
+  for(const [label,format,all]of [['CSV · 当前筛选','csv',false],['CSV · 区间全部','csv',true],['JSON · 区间全部','json',true]]){
     const pending=page.waitForEvent('download');await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();
     await flow.getByRole('menuitem',{name:label,exact:true}).click();const file=await pending,content=await fs.readFile(await file.path(),'utf8');
     assert.equal(file.suggestedFilename().endsWith('.'+format),true);
     if(format==='json')assert.equal(JSON.parse(content).length,250);else{assert.match(content,/host-249.example.com/);assert.equal(content.includes('host-000.example.com'),false);assert.ok(content.includes('client,client_remark'));assert.ok(content.includes(`${clientIp},${updatedTv},`));if(all)assert.match(content,/host-0.example.com/);}
   }
-  await flow.getByLabel('搜索流量记录',{exact:true}).fill('');await flow.getByRole('button',{name:'暂停刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/sse').size,0);await flow.getByRole('button',{name:'恢复刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/sse').size,1);checks.push('traffic: aggregation, filters, JSON export, stream pause/resume');
-  await go('distribution');const distribution=page.locator('#distribution-page');await distribution.getByText('Fixture Node',{exact:true}).waitFor();assert.equal(streams.get('/sniffbox/traffic/sse').size,1);assert.equal(await distribution.locator('.monitor-ranking-grid').count(),2);assert.equal(await distribution.locator('.monitor-ranking').count(),6);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);for(const metric of ['duration','conns','total']){await distribution.getByLabel('排行视图',{exact:true}).selectOption(metric);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible h3').count(),2);}await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'取消',exact:true}).click();assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,0);await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'确认',exact:true}).click();await page.waitForTimeout(200);assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,1);checks.push('distribution: six rankings, node snapshot, explicit confirmed reset, one stream');
+  await flow.getByLabel('搜索流量记录',{exact:true}).fill('');await flow.getByRole('button',{name:'暂停刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/view/sse').size,0);await flow.getByRole('button',{name:'恢复刷新',exact:true}).click();await page.waitForTimeout(150);assert.equal(streams.get('/sniffbox/traffic/view/sse').size,1);checks.push('traffic: aggregation, filters, JSON export, stream pause/resume');
+  await flow.getByLabel('流量时间范围').selectOption('5m');
+  await flow.getByText('delta.example.org',{exact:true}).first().waitFor();
+  await flow.getByText(/其他流量 512 B/).waitFor();
+  const rangeDownload=page.waitForEvent('download');
+  await flow.getByRole('button',{name:'导出流量记录',exact:true}).click();
+  await flow.getByRole('menuitem',{name:'JSON · 区间全部',exact:true}).click();
+  const rangeRows=JSON.parse(await fs.readFile(await (await rangeDownload).path(),'utf8'));
+  assert.equal(rangeRows.length,1);assert.equal(rangeRows[0].down,1024);assert.equal(rangeRows[0].conns,0);
+  await go('distribution');const distribution=page.locator('#distribution-page');
+  await distribution.getByText(/其他流量 512 B/).waitFor();
+  assert.equal(await distribution.getByLabel('流量时间范围').inputValue(),'5m');
+  await distribution.getByLabel('流量时间范围').selectOption('all');
+  await distribution.locator('.monitor-range-summary').filter({hasText:'区间流量'}).waitFor();
+  assert.doesNotMatch(await distribution.locator('.monitor-range-summary').textContent(),/其他流量/);
+  checks.push('traffic: range-aware export, limited detail, shared range and switching');
+  await distribution.getByText('Fixture Node',{exact:true}).waitFor();assert.equal(streams.get('/sniffbox/traffic/view/sse').size,1);assert.equal(await distribution.locator('.monitor-ranking-grid').count(),2);assert.equal(await distribution.locator('.monitor-ranking').count(),6);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);for(const metric of ['duration','conns','total']){await distribution.getByLabel('排行视图',{exact:true}).selectOption(metric);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible').count(),2);assert.equal(await distribution.locator('.monitor-ranking-grid>.monitor-card:visible h3').count(),2);}await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'取消',exact:true}).click();assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,0);await distribution.getByRole('button',{name:'清空节点统计',exact:true}).click();await distribution.getByRole('button',{name:'确认',exact:true}).click();await page.waitForTimeout(200);assert.equal(requests.filter(row=>row.target==='/sniffbox/nodes/clear').length,1);checks.push('distribution: six rankings, node snapshot, explicit confirmed reset, one stream');
   const clientRank=distribution.locator('.monitor-ranking-section').first().locator('.monitor-card:visible');
   for(const metric of ['duration','conns','total']){
     await distribution.getByLabel('排行视图',{exact:true}).selectOption(metric);
@@ -516,10 +538,10 @@ const macIp='192.0.2.14',newV6='2001:db8::314',binding={interface:'lan0',mac:'02
     }
     await page.setViewportSize({width:1440,height:1000});await setAppearance(page,'light');
   }
-  await go('traffic');traffic=Array.from({length:10000},(_,i)=>({...traffic[0],client:'192.0.2.1',domain:'scale-'+i+'.example.com',down:i,up:1,conns:1,ts:Date.now()-60000,last_seen:Date.now()}));broadcast('/sniffbox/traffic/sse',traffic);await page.waitForTimeout(250);await flow.getByLabel('搜索流量记录',{exact:true}).fill('scale-9999.');await flow.getByText('scale-9999.example.com',{exact:true}).first().waitFor();assert.equal(await flow.locator('tbody tr').count(),1);await flow.getByLabel('搜索流量记录',{exact:true}).fill('');assert.ok(await flow.locator('tbody tr').count()<=100);checks.push('traffic: 10000-record snapshot remains paginated and final record is searchable');await flow.getByRole('button',{name:'清空记录',exact:true}).click();await flow.getByRole('button',{name:'确认',exact:true}).click();await page.waitForTimeout(200);assert.equal(requests.filter(row=>row.target==='/sniffbox/traffic/clear').length,1);checks.push('traffic: confirmed clear');
+  await go('traffic');traffic=Array.from({length:10000},(_,i)=>({...traffic[0],client:'192.0.2.1',domain:'scale-'+i+'.example.com',down:i,up:1,conns:1,ts:Date.now()-60000,last_seen:Date.now()}));broadcast('/sniffbox/traffic/view/sse',trafficView('all',traffic));await page.waitForTimeout(250);await flow.getByLabel('搜索流量记录',{exact:true}).fill('scale-9999.');await flow.getByText('scale-9999.example.com',{exact:true}).first().waitFor();assert.equal(await flow.locator('tbody tr').count(),1);await flow.getByLabel('搜索流量记录',{exact:true}).fill('');assert.ok(await flow.locator('tbody tr').count()<=100);checks.push('traffic: 10000-record snapshot remains paginated and final record is searchable');await flow.getByRole('button',{name:'清空记录',exact:true}).click();await flow.getByRole('button',{name:'确认',exact:true}).click();await page.waitForTimeout(200);assert.equal(requests.filter(row=>row.target==='/sniffbox/traffic/clear').length,1);checks.push('traffic: confirmed clear');
   await go('connections');expected=require('node:crypto').createHash('sha256').update('ChangedFixturePassword8').digest('hex');await conn.getByRole('button',{name:'刷新',exact:true}).click();await page.locator('#shell-status').getByRole('button',{name:'重新登录',exact:true}).click();await page.getByLabel('管理密码',{exact:true}).fill('ChangedFixturePassword8');await page.locator('#reauth-panel').getByRole('button',{name:'登录',exact:true}).click();await page.locator('#reauth-panel').waitFor({state:'detached'});await page.waitForTimeout(200);assert.equal(writes().filter(row=>row.target.startsWith('/connections')).length,1);assert.equal(requests.filter(row=>row.target==='/connections').at(-1).authorized,true);checks.push('auth: native page stops on 401, shared reauth restores reads, no write replay');
   screenAvailable=false;await go('logs');await logs.getByLabel('日志视图',{exact:true}).selectOption('screen');await logs.getByText(/终端输出暂不可用/).waitFor();assert.equal(streams.get('/sniffbox/screen/sse').size,0);
-  server.recording=false;await page.reload();await go('traffic');await flow.getByText('流量记录未启用，请在网关设置中开启流量采集。',{exact:true}).waitFor();assert.equal(streams.get('/sniffbox/traffic/sse').size,0);assert.equal(await flow.getByRole('button',{name:'清空记录',exact:true,includeHidden:true}).isEnabled(),false);await go('distribution');assert.equal(streams.get('/sniffbox/traffic/sse').size,0);checks.push('disabled collection and unavailable screen do not open streams');
+  server.recording=false;await page.reload();await go('traffic');await flow.getByText('流量记录未启用，请在网关设置中开启流量采集。',{exact:true}).waitFor();assert.equal(streams.get('/sniffbox/traffic/view/sse').size,0);assert.equal(await flow.getByRole('button',{name:'清空记录',exact:true,includeHidden:true}).isEnabled(),false);await go('distribution');assert.equal(streams.get('/sniffbox/traffic/view/sse').size,0);checks.push('disabled collection and unavailable screen do not open streams');
   assert.deepEqual(errors,[]);assert.equal(await page.locator('#runtime-panel').count(),0);assert.equal(await page.locator('iframe').count(),0);const result={ok:true,checks,probeMax,consoleErrors:errors,requests:requests.map(({at,...row})=>row),writes:writes().map(({at,...row})=>row)};await fs.writeFile(path.join(evidence,'monitors-browser.json'),JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({ok:true,checks,probeMax,consoleErrors:errors}));await context.close();
  }finally{clearInterval(heartbeat);if(browser)await browser.close();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});

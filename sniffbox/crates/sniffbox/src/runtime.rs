@@ -81,7 +81,9 @@ pub struct SharedState {
 
     pub traffic: Arc<TrafficCache>,
 
+    // The original idle-window aggregate still serves legacy SSE and device activity.
     pub agg: Arc<AggTable>,
+    pub history: Option<sb_stats::history::TrafficHistory>,
 
     // Serializes accounting and resets. Packet forwarding increments record counters atomically.
     traffic_generation: Mutex<u64>,
@@ -186,6 +188,8 @@ impl SharedState {
             conn_table: ConnTable::new(),
             traffic: Arc::new(TrafficCache::new()),
             agg: Arc::new(AggTable::new(agg_window(cfg))),
+            history: stats_enabled(cfg)
+                .then(|| sb_stats::history::TrafficHistory::new(stats_max_rec(cfg))),
             traffic_generation: Mutex::new(0),
             pplog: None,
             peek_pool: Arc::new(PeekBufPool::with_defaults()),
@@ -253,9 +257,10 @@ impl SharedState {
                     });
                 }
             }
-            if self.stats_enabled() {
+            if let Some(history) = &self.history {
                 let (up, down) = rec.fold_delta();
-                self.agg.fold(&rec, up, down);
+                let first = self.agg.fold(&rec, up, down);
+                history.fold(&rec, up, down, first);
             }
         }
     }
@@ -268,6 +273,9 @@ impl SharedState {
         }
         self.traffic.clear();
         self.agg.clear();
+        if let Some(history) = &self.history {
+            history.clear();
+        }
         if monthly {
             self.node_dist.clear();
             self.cf_traffic.clear();
@@ -430,6 +438,10 @@ impl sb_web::TrafficSource for WebTraffic {
         }
         self.shared.agg.snapshot_json()
     }
+    fn view_json(&self, range: &str) -> Option<Arc<String>> {
+        self.shared.history.as_ref()?.view_json(range)
+    }
+
     fn device_activity(&self) -> std::collections::HashMap<u32, (u64, u64)> {
         self.shared.agg.device_activity()
     }
