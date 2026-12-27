@@ -36,7 +36,7 @@
 | 订阅管理 | PPsub 支持多订阅、节点组、策略组和规则集，网关可设置订阅更新周期 | LovestSub 可手动添加订阅地址，每个提供商可跟随全局计划、仅手动更新或单独定时更新 |
 | 规则编辑 | 支持手写规则、从 URL 导入规则及引用 RULE-SET | 增加[服务库和规则集查询](routing-library.md)，可检索 GeoSite、GeoIP，并提示重复服务和规则顺序问题 |
 | 节点域名解析 | PPsub 可在 `dns_burn` 预解析时使用订阅专属 DNS 生成固定 IP 节点 | 还会把订阅专属 DoH/DoT 写入 Mihomo 的 [`proxy-server-nameserver-policy`](../sniffbox/crates/sb-ppgw/src/ppsub/dns.rs)。关闭预解析后，域名节点仍可按策略实时解析 |
-| 智能测速 | [Smart 调度器](https://github.com/kkkgo/PaoPaoGateWay/blob/94c741389797dca6e0edf1f7ca19b5510f6a9905/sniffbox/crates/sniffbox/src/smart_speed.rs) 使用最近最多 8 次测速样本，考虑延迟、抖动和失败率 | [Smart 选点](../README.md#智能测速smart说明与操作)结合 7 天持久化历史，可调灵敏度和多订阅选点范围。手动组也可单独开启故障转移 |
+| 智能测速 | [Smart 调度器](https://github.com/kkkgo/PaoPaoGateWay/blob/94c741389797dca6e0edf1f7ca19b5510f6a9905/sniffbox/crates/sniffbox/src/smart_speed.rs) 使用最近最多 8 次测速样本，考虑延迟、抖动和失败率 | [Smart 选点](debian-web-settings.md#智能测速与订阅范围)结合 7 天持久化历史，可调灵敏度和多订阅选点范围。手动组也可单独开启故障转移 |
 
 迁移时可导入旧 `ppsub.json`，默认导出文件名为 `lovestsub.json`。底层仍保留 `/etc/lovestgw/files/ppsub.json` 和 `ppsub@` 格式。已有完整 Clash/Mihomo 配置可继续使用。迁移订阅后仍需单独核对网卡、DNS、路由和访问范围。
 
@@ -90,7 +90,7 @@ Cloudflared、上游认证、DoH/DoT 与 TLS 改动、上游 Web 制品和 ISO �
 ## Web、安装与 LovestSub 的分工
 
 1. 安装向导可选择接入方式、网卡和监听地址，管理密码留空时随机生成。订阅和分流规则可在 Web 中继续配置。
-2. 网关设置按访问与统计、维护与更新、网络与出站、高级选项分组，预览显示核心及辅助服务影响，监听切换给出新地址。
+2. 系统设置按访问与统计、维护与更新、网络与出站、高级选项分组，预览显示核心及辅助服务影响，监听切换给出新地址。
 3. 订阅与策略在线维护 LovestSub 配置，支持每提供商更新计划、手动组故障转移、JSON 扩展字段和导入/导出（默认 `lovestsub.json`，兼容旧 `ppsub.json`）。
 4. 旧完整 Clash/Mihomo 来源仍可运行并在“配置来源”展示状态与迁移入口，复用既有持久事务、备份和校验流程。
 5. 独立 settings 服务执行任务，核心重启或浏览器重连后按任务号查询；失败回退不重启任务服务自身。任务元数据不落盘明文输入凭据。

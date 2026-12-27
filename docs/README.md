@@ -8,8 +8,10 @@
 | --- | --- |
 | 与上游相比，部署、分流和统计有哪些变化 | [LovestGateWay 与 PaoPaoGateWay 的区别](project-differences-and-web-settings.md) |
 | 独立网关和 LovestDNS 协作如何选择 | [接入方式与初始化](gateway-access.md) |
+| LovestDNS 协作模式首次配置、静态路由与排障 | [LovestDNS 首次接入](lovestdns-first-run.md) |
 | 安装、离线包与常见问题 | [Linux 安装指南](debian-deployment.md) |
 | 面板导航、订阅、策略及设置 | [Web 使用说明](debian-web-settings.md) |
+| 在 LovestSub 中检索服务、GeoSite / GeoIP 与自定义图标 | [服务库与规则集](routing-library.md) |
 | 代理账号、故障转移和实时指标 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |
 | 命令行管理、备份和恢复 | [命令行参考](debian-management.md) |
 | 已完成内容、待验收场景 | [项目状态](optimization-roadmap.md) |

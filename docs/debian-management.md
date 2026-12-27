@@ -44,7 +44,7 @@ sudo systemctl enable --now lovestgw lovestgw-subscription lovestgw-settings
 
 安装确认、帮助、完成提示、管理菜单与错误说明均使用中文；错误后保留稳定诊断码，批量管理 JSON 的字段名和状态值保持不变。包管理器和 systemd 的输出由宿主系统语言决定。
 
-日常管理使用[Web 网关设置与订阅策略](debian-web-settings.md)，脚本继续负责批量配置、安装升级、备份恢复和救援。Mihomo 在 Web 的“维护与更新”中单独安装、更新和回退。
+日常管理使用 [Web 使用说明](debian-web-settings.md)，脚本继续负责批量配置、安装升级、备份恢复和救援。Mihomo 在 Web 的「系统设置 → 维护与更新」中单独安装、更新和回退。
 
 已安装系统可直接升级，无需手动停止服务：
 
@@ -91,7 +91,7 @@ sudo lovestgw-admin config apply --file patch.json --yes
 | 分组 | 内容 |
 | --- | --- |
 | ini | free/socks5/ovpn/yaml/suburl 五模式；DNS/FakeIP；UDP 配额；代理/管理 CIDR 与认证；上游/VPN/订阅；调度；统计；受限 box 设置 |
-| service | PPGW_INTERFACE、PPGW_IPV6、TZ、PPGW_WEB_LISTEN、PPGW_DNS_LISTEN；IPv6 同步兼容 network 标记 |
+| service | PPGW_INTERFACE、PPGW_ACCESS_MODE（standalone / fakeip / legacy）、PPGW_IPV6、TZ、PPGW_WEB_LISTEN、PPGW_DNS_LISTEN；IPv6 同步兼容 network 标记 |
 | maintenance | Mihomo 核心型号、自动更新、时区 |
 
 准确类型、范围和 `box` 白名单以 schema/校验结果为准。不支持 Cloudflared 或 宿主网卡的 NIC/RPS 调优。更换模式/订阅源时，现存本地 LovestSub/策略会触发冲突；确实要清除旧源时先备份，增加 `--reset-source`，其删除也参与失败回退。

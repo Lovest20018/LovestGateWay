@@ -1,6 +1,6 @@
 # UI 优化结果
 
-更新于 2026-11-11。原方案及后续确认的代码改动已实施；原始逐项设计保存在[历史记录](reference/ui-optimization-history.md)，其中的“暂缓”是当时状态。
+更新于 2026-11-11（历史阶段记录）。本文反映早期 11 页版本的实施结果；现行 7 入口 3 分组导航及 v1.0.0 面板功能请查阅 [Web 使用说明](debian-web-settings.md)。原始逐项设计保存在[历史记录](reference/ui-optimization-history.md)，其中的“暂缓”是当时状态。
 
 ## 当前结果
 

@@ -12,15 +12,15 @@ body:
     attributes:
       label: LovestGateWay 版本
       description: 填写面板显示的版本；源码构建请附提交号。
-      placeholder: v0.2.10
+      placeholder: v1.0.0
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: 环境
-      description: Debian 版本、架构、安装/升级方式，以及相关 Mihomo 版本。
-      placeholder: Debian 13 / amd64 / Web 升级
+      description: Linux 发行版与版本、架构、接入方式（独立网关 / LovestDNS 协作）、安装/升级方式，以及相关 Mihomo 版本。
+      placeholder: Debian 13 / amd64 / 独立网关 / 在线安装 / Mihomo v1.19.34
     validations:
       required: true
   - type: textarea

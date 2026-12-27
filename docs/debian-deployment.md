@@ -26,7 +26,7 @@ sudo pacman -S --needed curl ca-certificates                       # Arch / Manj
 curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/install.sh | sudo sh -s -- --interface ens18 --install-deps --yes
 ```
 
-无人值守安装和 `lovestgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式。管理菜单 7 也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
+无人值守安装和 `lovestgw-admin deploy` 全新安装均默认写入 `PPGW_ACCESS_MODE=standalone`。可传入 `--access-mode fakeip` 改选协作模式，管理菜单 7（安装或升级本地包）也支持选择。升级时省略此参数，保留原值，旧配置未选择时继续使用 `legacy`。
 
 ## 发行版注意事项
 

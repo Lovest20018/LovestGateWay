@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 68" width="288" height="68" role="img" aria-labelledby="title">
-  <title id="title">LovestGateWay · Debian FakeIP Gateway</title>
+  <title id="title">LovestGateWay · Linux FakeIP Gateway</title>
   <style>
     text { font-family: system-ui, sans-serif }
     .name { fill: #0F172A } .gateway { fill: #EA580C } .tag { fill: #526075 }
@@ -13,5 +13,5 @@
   <path d="M23 25 34 14m-8 0h8v8" fill="none" stroke="#FEF08A" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
   <text class="name" x="65" y="36" font-size="28" font-weight="700">Lovest<tspan class="gateway">GateWay</tspan></text>
-  <text class="tag" x="66" y="53" font-size="10" font-weight="600" letter-spacing="1.7">DEBIAN FAKEIP GATEWAY</text>
+  <text class="tag" x="66" y="53" font-size="10" font-weight="600" letter-spacing="1.7">LINUX FAKEIP GATEWAY</text>
 </svg>

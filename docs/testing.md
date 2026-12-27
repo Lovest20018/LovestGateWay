@@ -4,7 +4,7 @@
 
 ## 本地检查
 
-在 Debian 上运行本节 Python 检查前，安装 `python3-yaml`。
+在 Linux 主机上运行本节 Python 检查前，先安装 PyYAML（例如 Debian / Ubuntu 的 `python3-yaml`、RHEL / Fedora 的 `python3-pyyaml` 或 Arch 的 `python-yaml`）。
 
 ```sh
 python3 -m unittest discover -s tests -v
@@ -56,6 +56,8 @@ node scripts/verify-subscription-drafts.cjs dist/test-ui
 node scripts/verify-source-editor.cjs dist/test-ui
 node scripts/verify-complex-editor.cjs dist/test-ui
 node scripts/verify-diagnostics-fixture.cjs dist/test-ui
+# 服务库与图标交互验证读取 frontend/dist（需先运行 node frontend/build.mjs）
+node scripts/verify-routing-library.cjs
 ```
 
 `PPGW_PLAYWRIGHT_MODULE` 和 `PPGW_PYTHON` 可指定本地工具位置。生成资源、截图和日志保存在被忽略的 `dist/` 中。
@@ -64,7 +66,7 @@ node scripts/verify-diagnostics-fixture.cjs dist/test-ui
 
 源码编辑器验证在非安全 HTTP 合成地址上检查登录、重新认证保留草稿、偏好保留和消息来源校验。实际表单提交交由后端 LovestSub 校验，覆盖三种节点组模式、手动故障转移开关、健康检查字段校验和保存，以及未编辑字段保留。`tests/test_dashboard.py` 检查构建清单、退役上游 bundle 不进入产物、旧入口跳转和重复构建结果一致。
 
-概览验证直接加载可维护源码，断言不请求兼容 bundle，所有状态请求只读；覆盖动态采样、计数与启动身份变化、静态嵌套字段保留、API 故障重试、重新登录、主题、图表悬停、页面离开后的取消与迟到响应，以及 390px/320px 手机布局。冷启动节点选择的单元与真实 Mihomo 隔离复验见 [节点选择保留](node-selection-persistence.md)。
+概览验证直接加载可维护源码，断言不请求兼容 bundle，所有状态请求只读；覆盖动态采样、计数与启动身份变化、静态嵌套字段保留、API 故障重试、重新登录、主题、图表悬停、页面离开后的取消与迟到响应，以及 390px/320px 手机布局。冷启动节点选择的单元与真实 Mihomo 隔离复验（`scripts/verify-selection-preservation.py`、`scripts/verify-selection-startup.py`）见 [节点选择保留](node-selection-persistence.md)。
 
 代理页验证直接加载可维护源码，断言初次读取不测速、不更新、不切换。覆盖 Selector 与自动组的行为差异、普通及智能锁定/解锁、长按、组测速前解锁、URL 编码与验证、提供商更新、限定旧连接关闭范围、仅模式字段的 PATCH、状态失败及 ETag、重新登录后不重放操作、搜索焦点和偏好保留、节点详情字段白名单、源码页面前进后退、离页停止与迟到响应。大列表使用 60 个节点组和 1000 个候选，检查每组分批展开、末尾节点搜索与 390px/320px 手机布局。这些是合成 UI 验证，不替代真实 Mihomo 或客户端业务验收。路径段名称 `.` 和 `..` 无法可靠通过浏览器发送，界面会拒绝相关操作并要求调整配置名称。
 

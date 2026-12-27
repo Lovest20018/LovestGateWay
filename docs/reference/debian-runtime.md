@@ -36,7 +36,7 @@ sudo journalctl -u lovestgw.service --since '10 minutes ago'
 
 ## 订阅与策略
 
-“订阅与策略”仅编辑 LovestSub。配置来源分栏显示已安装实例正在使用的 LovestSub、本地 YAML 或远程完整 Clash 配置。切换时可导入新的 LovestSub JSON（兼容导入旧 `ppsub.json`），或复用已保存的本机配置。有旧覆盖策略冲突时，可在预览前勾选备份并清除。旧 `/ui/#/ppsub` 自动跳转至该页面。日常操作见[订阅与策略及网关设置](../debian-web-settings.md)。
+“订阅与策略”仅编辑 LovestSub。配置来源分栏显示已安装实例正在使用的 LovestSub、本地 YAML 或远程完整 Clash 配置。切换时可导入新的 LovestSub JSON（兼容导入旧 `ppsub.json`），或复用已保存的本机配置。有旧覆盖策略冲突时，可在预览前勾选备份并清除。旧 `/ui/#/ppsub` 自动跳转至该页面。日常操作见 [Web 使用说明](../debian-web-settings.md)。
 
 安装 Mihomo 后，启用内部订阅写入服务。
 
@@ -87,7 +87,7 @@ Debian 模式按本服务的 cgroup 识别 sniffbox、mihomo 和 OpenVPN 进程�
 
 ## 官方核心维护与冲突恢复
 
-`lovestgw-maintenance.timer` 启动后每天检查官方稳定版；新安装 maintenance.json 的 auto_update 默认 false。可在“网关设置 → 维护与更新”检查、在线更新和回退；订阅与策略编辑器负责配置编辑与保存应用。下载不经过第三方镜像；官方 digest 缺失、下载校验不符或配置校验失败时不替换。新核心加载失败自动恢复旧二进制，上一成功核心保留为 bin/clash.previous。首次安装核心也可执行上面的 install 命令。
+`lovestgw-maintenance.timer` 启动后每天检查官方稳定版；新安装 `maintenance.json` 的 `auto_update` 默认 `false`。可在「系统设置 → 维护与更新」检查、在线更新和回退；订阅与策略编辑器负责配置编辑与保存应用。下载不经过第三方镜像；官方 digest 缺失、下载校验不符或配置校验失败时不替换。新核心加载失败自动恢复旧二进制，上一成功核心保留为 `bin/clash.previous`。首次安装核心也可执行上面的 install 命令。
 
 刷新完整配置时，`ppg.sh` 调用 `integration/clash_policy.py` 对生成的 `/tmp/clash.yaml` 应用与来源匹配的旧覆盖并校验最终配置，保存 `/var/lib/lovestgw/admin/clash.last-good.yaml`，同时更新 `policy-status.json`。相同来源的无效候选可使用最后成功版本。“恢复订阅原策略”会备份本地覆盖，再撤销并重新加载，失败时恢复覆盖。runtime API 分别提供源订阅、本地策略和最终配置摘要。
 
@@ -104,4 +104,11 @@ sudo systemctl enable --now lovestgw lovestgw-subscription lovestgw-settings
 ```
 
 
-首次交互安装支持手动设置并确认管理密码（至少 8 个字符，隐藏输入）；留空或 `--yes` 则生成 8 位随机密码。升级沿用原密码。安装完成后可在“网关设置 → 访问与统计 → 修改管理密码”修改，提交前再次确认，应用后重新登录。密码不作为命令行参数传递，也不出现在安装计划中。
+首次交互安装支持手动设置并确认管理密码（至少 8 个字符，隐藏输入）；留空或 `--yes` 则生成 8 位随机密码。升级沿用原密码。安装完成后可在「系统设置 → 访问与统计 → 修改管理密码」修改，提交前再次确认，应用后重新登录。密码不作为命令行参数传递，也不出现在安装计划中。
+
+## 内部管理接口、轮询与控制日志
+
+- **设置服务与安全边界**：`lovestgw-settings.service` 仅监听 `127.0.0.1:8790`，经现有管理员认证的固定 `/sniffbox/settings/` 路由转发（使用低层安装入口时需手动 `sudo systemctl enable --now lovestgw-settings.service`）。设置和订阅入口在 loopback 转发前核对浏览器 `Origin` 与 `Host`，拒绝外站、空来源值和重复来源头；不发送 `Origin` 的已认证命令行客户端仍可使用。输入凭据不持久保存到任务元数据，维护状态保存在 `/var/lib/lovestgw/maintenance/operation.json`。
+- **轻量状态轮询与统一任务**：`GET /sniffbox/settings/status` 返回运行采样、事务恢复标记及最近 100 条统一任务历史（含 `status`、`phase`、`result`、`recovery` 字段，绑定执行服务、systemd invocation、boot ID 与进程启动时间），每轮仅请求一次核心信息；配置内容摘要按文件元数据（mtime/ctime/size/inode）缓存并至多每 60 秒强制重算一次。`GET /sniffbox/subscription/providers` 仅返回提供商更新时间、节点数、计划与脱敏结果，页面空闲时每 5 秒刷新且不访问核心。维护操作使用独立 systemd oneshot，排队身份仅由对应 action/unit 的新 invocation 领取。
+- **只读运行核对**：`POST /sniffbox/settings/recheck` 只接受空 JSON 对象，拒绝越过待恢复事务，但不占用管理写入锁；核对前后校验保存版本、事务状态和核心身份，变化时不签发新的成功记录。
+- **控制循环日志与等价订阅**：控制循环默认每 10 分钟输出一次运行摘要，配置变化、故障和恢复即时记录；可用服务环境变量 `PPGW_LOG_VERBOSE=1` 开启详细轮询日志。订阅刷新仅在完整候选与当前运行 YAML 语义一致且进程未变化时跳过一次重启，其余情况继续按事务重启。
