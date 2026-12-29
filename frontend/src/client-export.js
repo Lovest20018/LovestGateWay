@@ -1,144 +1,53 @@
 import {confirmAction} from './dialog.js';
+import {NO_RESOLVE_TYPES} from './editor-rules.js';
+import {
+  BUILTIN_CLIENT_TARGETS,
+  CLIENT_RULE_TYPES,
+  DEFAULT_EXCLUDE_REGEX,
+  ICON_PRESETS,
+  MRS_CATALOG,
+  POLICY_PRESETS,
+  REGION_PRESETS,
+  addCustomRule,
+  addCustomRuleSet,
+  addFakeIpFilters,
+  addPolicyGroup,
+  addRegionGroup,
+  applyModeAndIcons,
+  batchAddCustomRules,
+  buildBettboxTsOverride,
+  classifyGroups,
+  computeBypassCidrs,
+  countRulesTargeting,
+  deleteGroup,
+  deleteRuleAt,
+  enableCatalogRuleSet,
+  inferPresetOptions,
+  mergeRecommendedFakeIpFilters,
+  mergeSources,
+  moveRuleInPartition,
+  moveSource,
+  moveVisibleGroup,
+  normalizeGroupProbeFields,
+  parseTemplate,
+  partitionRules,
+  removeFakeIpFilter,
+  renameGroup,
+  setMatchTarget,
+  splitCsv,
+  syncRegionGroup,
+  updateRuleTargetAt,
+  validateExportConfig,
+  visibleGroupNames,
+} from './client-export-model.js';
 
-const TS_GROUP_ICON = 'https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Server.png';
+export {parseTemplate, inferPresetOptions, computeBypassCidrs, buildBettboxTsOverride};
 
-export function parseTemplate(text) {
-  const value=JSON.parse(text);
-  if(!value || typeof value!=='object'||!Array.isArray(value.proxy_groups)||!Array.isArray(value.rules)||
-    !value.rules.every(rule=>typeof rule==='string')||!value.rule_providers||Array.isArray(value.rule_providers)||
-    typeof value.rule_providers!=='object'||!value.dns||typeof value.dns!=='object'||Array.isArray(value.dns))
-    throw Error('请检查 dns、proxy_groups、rule_providers 和 rules 的类型。');
-  if(value.proxy_groups.some(g=>!g?.name||!['select','fallback','url-test'].includes(g.type)))
-    throw Error('策略组需要名称，类型可选 select、fallback 或 url-test。');
-  return value;
-}
-
-export function inferPresetOptions(config) {
-  const groups = Array.isArray(config?.proxy_groups) ? config.proxy_groups : [];
-  const subGroup = groups.find(g => g?.hidden && g?.source_filter);
-  const regionGroup = groups.find(g => g?.optional && !g?.hidden && !g?.source_filter);
-  const interval = [subGroup?.interval, regionGroup?.interval].find(v => Number.isInteger(v) && v >= 30) ?? 300;
-  const tolerance = [subGroup?.tolerance, regionGroup?.tolerance].find(v => Number.isInteger(v) && v >= 0) ?? 50;
-  return {
-    region_mode: ['fallback','url-test','select'].includes(regionGroup?.type) ? regionGroup.type : 'fallback',
-    sub_mode: ['url-test','fallback','select'].includes(subGroup?.type) ? subGroup.type : 'url-test',
-    interval,
-    tolerance,
-    include_icons: groups.length ? groups.some(g => typeof g?.icon === 'string' && g.icon.trim() !== '') : true,
-  };
-}
-
-function splitCsv(text) {
-  return String(text||'').split(/[,，\n]+/).map(s=>s.trim()).filter(Boolean);
-}
-
-function parseIpv4Cidr(text) {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(String(text || '').trim());
-  if (!m) return null;
-  const octets = m.slice(1, 5).map(Number);
-  const prefix = Number(m[5]);
-  if (octets.some(n => n < 0 || n > 255) || prefix < 0 || prefix > 32) return null;
-  const raw = (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0);
-  const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
-  return [(raw & mask) >>> 0, prefix];
-}
-
-function formatIpv4Cidr([start, prefix]) {
-  return `${(start >>> 24) & 255}.${(start >>> 16) & 255}.${(start >>> 8) & 255}.${start & 255}/${prefix}`;
-}
-
-function subtractCidr([baseStart, basePrefix], [cutStart, cutPrefix]) {
-  const baseSize = 2 ** (32 - basePrefix);
-  const baseEnd = baseStart + baseSize - 1;
-  const cutSize = 2 ** (32 - cutPrefix);
-  const cutEnd = cutStart + cutSize - 1;
-  if (cutEnd < baseStart || cutStart > baseEnd) return [[baseStart, basePrefix]];
-  if (cutStart <= baseStart && cutEnd >= baseEnd) return [];
-  const nextPrefix = basePrefix + 1;
-  const half = baseSize / 2;
-  return [
-    ...subtractCidr([baseStart, nextPrefix], [cutStart, cutPrefix]),
-    ...subtractCidr([baseStart + half, nextPrefix], [cutStart, cutPrefix]),
-  ];
-}
-
-export function computeBypassCidrs(homeSubnetsText) {
-  const cuts = splitCsv(homeSubnetsText).map(parseIpv4Cidr).filter(Boolean);
-  const privateBases = [
-    ['10.0.0.0/8', parseIpv4Cidr('10.0.0.0/8')],
-    ['172.16.0.0/12', parseIpv4Cidr('172.16.0.0/12')],
-    ['192.168.0.0/16', parseIpv4Cidr('192.168.0.0/16')],
-  ];
-  const replacements = [];
-  for (const [label, base] of privateBases) {
-    let remaining = [base];
-    for (const cut of cuts) {
-      remaining = remaining.flatMap(item => subtractCidr(item, cut));
-    }
-    if (remaining.length !== 1 || remaining[0][0] !== base[0] || remaining[0][1] !== base[1]) {
-      replacements.push({replaced: label, cidrs: remaining.map(formatIpv4Cidr)});
-    }
-  }
-  return replacements;
-}
-
-export function buildBettboxTsOverride({mode='oauth',tag='tag:bettbox',subnets='',derpDomains='',derpIps=''}={}) {
-  const authKey=mode==='oauth'
-    ? 'tskey-client-REPLACE_ME?ephemeral=false&preauthorized=true'
-    : mode==='auth' ? 'tskey-auth-REPLACE_ME' : '';
-  const tags=mode==='oauth' ? splitCsv(tag||'tag:bettbox') : [];
-  const homeSubnets=splitCsv(subnets);
-  const domains=splitCsv(derpDomains);
-  const ips=splitCsv(derpIps);
-  const authComment=mode==='oauth'
-    ? '// 替换为 Tailscale 后台 OAuth Client Secret（永不过期，需在 ACL 配置 tagOwners）'
-    : mode==='auth'
-      ? '// 替换为 Tailscale 后台生成的 Reusable Auth Key'
-      : '// 留空时首次访问内网会在 Bettbox 日志打印交互登录链接';
-  return [
-    'function main(config) {',
-    `  ${authComment}`,
-    `  const TS_AUTH_KEY = ${JSON.stringify(authKey)};`,
-    `  const TS_TAGS = ${JSON.stringify(tags)};`,
-    `  const DERP_DOMAINS = ${JSON.stringify(domains)};`,
-    `  const DERP_IPS = ${JSON.stringify(ips)};`,
-    `  const HOME_SUBNETS = ${JSON.stringify(homeSubnets)};`,
-    '',
-    '  const tsNode = {',
-    '    name: "tailscale",',
-    '    type: "tailscale",',
-    '    "state-dir": "./tailscale",',
-    '    ephemeral: false,',
-    '    udp: true,',
-    '    "accept-routes": true,',
-    '  };',
-    '  if (TS_AUTH_KEY) tsNode["auth-key"] = TS_AUTH_KEY;',
-    '  if (TS_TAGS.length) tsNode["advertise-tags"] = TS_TAGS;',
-    '',
-    '  config.proxies = [tsNode, ...(config.proxies || []).filter((p) => p?.name !== "tailscale")];',
-    '',
-    `  const tsGroup = { name: "内网·TS", type: "select", icon: ${JSON.stringify(TS_GROUP_ICON)}, proxies: ["tailscale", "DIRECT"] };`,
-    '  const groups = (config["proxy-groups"] || []).filter((g) => g?.name !== "内网·TS" && g?.name !== "🏠 内网·TS");',
-    '  groups.splice(Math.min(1, groups.length), 0, tsGroup);',
-    '  config["proxy-groups"] = groups;',
-    '',
-    '  config.dns = config.dns || {};',
-    '  const extraFilters = ["tailscale.com", "+.tailscale.com", "+.tailscale.io", ...DERP_DOMAINS];',
-    '  config.dns["fake-ip-filter"] = Array.from(new Set([...(config.dns["fake-ip-filter"] || []), ...extraFilters]));',
-    '',
-    '  const tsRules = [',
-    '    ...DERP_DOMAINS.map((d) => `DOMAIN,${d},DIRECT`),',
-    '    ...DERP_IPS.map((ip) => `IP-CIDR,${ip},DIRECT,no-resolve`),',
-    '    "IP-CIDR,100.64.0.0/10,内网·TS,no-resolve",',
-    '    "IP-CIDR6,fd7a:115c:a1e0::/48,内网·TS,no-resolve",',
-    '    "DOMAIN-SUFFIX,ts.net,内网·TS",',
-    '    ...HOME_SUBNETS.map((cidr) => `IP-CIDR,${cidr},内网·TS,no-resolve`),',
-    '  ];',
-    '  config.rules = [...tsRules, ...(config.rules || [])];',
-    '  return config;',
-    '}',
-  ].join('\n');
-}
+const MODE_LABELS = {
+  select: '手动选择',
+  fallback: '故障转移',
+  'url-test': '自动测速',
+};
 
 function makeEl(tag, attrs = {}, children = []) {
   const node = document.createElement(tag);
@@ -166,22 +75,62 @@ function makeButton(text, onclick, attrs = {}) {
   });
 }
 
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function templatePart(config) {
+  return {
+    dns: config.dns,
+    proxy_groups: config.proxy_groups,
+    rule_providers: config.rule_providers,
+    rules: config.rules,
+  };
+}
+
+function targetOptions(config, {includeReject = true, exclude = ''} = {}) {
+  const groups = visibleGroupNames(config).filter(name => name !== exclude);
+  const builtins = includeReject ? ['DIRECT', 'REJECT'] : ['DIRECT'];
+  return [...builtins, ...groups];
+}
+
+function fillSelectOptions(select, options, current) {
+  select.replaceChildren();
+  const list = [...options];
+  if (current && !list.includes(current)) list.unshift(current);
+  for (const value of list) {
+    const label = value === 'DIRECT' ? 'DIRECT（直连）' : value === 'REJECT' ? 'REJECT（拦截）' : value;
+    select.append(makeEl('option', {value, text: label}));
+  }
+  select.value = current || list[0] || 'DIRECT';
+}
+
+function iconThumb(url) {
+  if (!url) return makeEl('span', {class: 'export-icon-placeholder', 'aria-hidden': 'true', text: '●'});
+  const img = makeEl('img', {class: 'export-icon-img', src: url, alt: '', loading: 'lazy', width: 18, height: 18});
+  img.onerror = () => { img.replaceWith(makeEl('span', {class: 'export-icon-placeholder', 'aria-hidden': 'true', text: '●'})); };
+  return img;
+}
+
 export function clientExportCard({request, currentSources = () => []}) {
   const el = makeEl;
   const button = makeButton;
   const card = el('section', {class: 'card glass client-export', 'aria-label': '客户端订阅导出'});
   const message = el('p', {class: 'export-msg', role: 'status'});
   const statusBar = el('div', {class: 'export-status-bar'});
+  const dirtyBadge = el('span', {class: 'badge export-dirty-badge', hidden: true, text: '有未保存修改'});
   const content = el('fieldset', {hidden: true});
-  const sources = el('div', {class: 'export-sources'});
+
   const input = (type, attrs = {}) => el('input', {class: type === 'checkbox' ? 'ui-switch' : 'input', type, ...attrs});
   const field = (text, control) => el('label', {class: 'editor-field'}, [el('span', {text}), control]);
+
   const enabled = input('checkbox', {role: 'switch'});
   const enabledLabel = el('label', {class: 'editor-field editor-check'}, [el('span', {text: '启用导出'}), enabled]);
   const profile = input('text', {maxlength: 100, placeholder: 'Bettbox.yaml'});
   const interval = input('number', {min: 1, max: 168});
   const ruleProxy = input('text', {placeholder: '留空直连下载，如 节点选择 或 DIRECT'});
   const rulePrefix = input('url', {placeholder: '留空使用原规则链接，如 https://gh-proxy.example/'});
+
   const regionMode = el('select', {class: 'input', 'aria-label': '地区组模式'}, [
     el('option', {value: 'fallback', text: '故障转移（fallback，优先主力订阅）'}),
     el('option', {value: 'url-test', text: '自动测速（url-test，全订阅延迟优选）'}),
@@ -197,9 +146,10 @@ export function clientExportCard({request, currentSources = () => []}) {
   const includeIcons = input('checkbox', {role: 'switch'});
   includeIcons.checked = true;
   const includeIconsLabel = el('label', {class: 'editor-field editor-check'}, [
-    el('span', {text: '策略组彩色图标（Mihomo / Bettbox 图标）'}),
+    el('span', {text: '策略组彩色图标（Mihomo / Bettbox icon）'}),
     includeIcons,
   ]);
+
   const area = el('textarea', {class: 'input', rows: 14, spellcheck: 'false', 'aria-label': '客户端模板 JSON'});
   const valid = el('span', {class: 'export-valid', 'aria-live': 'polite'});
   const link = input('password', {
@@ -208,7 +158,30 @@ export function clientExportCard({request, currentSources = () => []}) {
     'aria-label': '只读订阅链接',
     placeholder: '开启“启用导出”并点击“保存并重建”后生成',
   });
-  let rows = [], busy = false, loaded = false;
+
+  // Dynamic section hosts
+  const sourcesHost = el('div', {class: 'export-sources'});
+  const groupsCountBadge = el('span', {class: 'badge'});
+  const regionGroupsHost = el('div', {class: 'export-group-list'});
+  const policyGroupsHost = el('div', {class: 'export-group-list'});
+  const rulesCountBadge = el('span', {class: 'badge'});
+  const customRulesHost = el('div', {class: 'export-rules-wrap'});
+  const mrsRulesHost = el('div', {class: 'export-mrs-wrap'});
+  const matchRuleHost = el('div', {class: 'export-match-row'});
+  const dnsCountBadge = el('span', {class: 'badge'});
+  const dnsHost = el('div', {class: 'export-dns-wrap'});
+
+  let state = null;
+  let savedSnapshot = '';
+  let availableSourceNames = [];
+  let editingGroup = '';
+  let expandedSourceRegex = new Set();
+  let ruleFilter = 'all';
+  let customMrsOpen = false;
+  let busy = false;
+  let loaded = false;
+  let rawJsonInvalid = false;
+
   const save = button('保存并重建', () => run('save'), {class: 'btn btn-brand'});
   const show = button('显示', () => {
     link.type = link.type === 'text' ? 'password' : 'text';
@@ -229,21 +202,8 @@ export function clientExportCard({request, currentSources = () => []}) {
     message.textContent = text;
     message.dataset.error = failed ? 'true' : 'false';
   }
-  function check() {
-    try {
-      parseTemplate(area.value);
-      valid.textContent = 'JSON 格式有效';
-      valid.dataset.invalid = 'false';
-      save.disabled = false;
-    } catch (error) {
-      valid.textContent = error instanceof SyntaxError ? 'JSON 格式错误，请检查引号、逗号和括号。' : error.message;
-      valid.dataset.invalid = 'true';
-      save.disabled = true;
-    }
-  }
-  area.oninput = check;
 
-  function presetOptions() {
+  function currentPresetOptions() {
     const intVal = Math.max(30, Math.min(86400, Math.round(Number(probeInterval.value) || 300)));
     const tolVal = Math.max(0, Math.min(5000, Math.round(Number(probeTolerance.value) || 0)));
     probeInterval.value = intVal;
@@ -266,57 +226,811 @@ export function clientExportCard({request, currentSources = () => []}) {
     includeIcons.checked = opts.include_icons;
   }
 
-  function fill(config, availableSources = [], {preserveMeta = false} = {}) {
-    const {
-      schema, enabled: on, profile_name, update_interval_hours,
-      rule_provider_proxy, rule_provider_url_prefix, sources: entries = [], ...template
-    } = config;
-    const prevRows = preserveMeta ? new Map(rows.map(read => { const item = read(); return [item.name, item]; })) : new Map();
-    if (!preserveMeta) {
-      enabled.checked = Boolean(on);
-      profile.value = profile_name || 'Bettbox.yaml';
-      interval.value = update_interval_hours ?? 12;
-      ruleProxy.value = rule_provider_proxy || '';
-      rulePrefix.value = rule_provider_url_prefix || '';
-      syncModeControls(config);
+  function refreshValidationAndDirty({syncJson = true} = {}) {
+    if (!state) return;
+    if (syncJson) {
+      area.value = JSON.stringify(templatePart(state), null, 2);
+      rawJsonInvalid = false;
     }
-    area.value = JSON.stringify(template, null, 2);
-    check();
-    const merged = entries.map(item => prevRows.get(item?.name) || item);
-    const known = new Set(merged.map(item => item?.name));
-    for (const name of [...availableSources, ...currentSources()]) {
-      if (name && !known.has(name)) {
-        known.add(name);
-        const existing = prevRows.get(name);
-        merged.push(existing || {
-          name, enabled: false, prefix: name + '_', order: merged.length, min_nodes: 1,
-          exclude_regex: '(?i)剩余流量|到期|官网|Traffic|Expire|Reset',
-        });
+    if (rawJsonInvalid) {
+      save.disabled = true;
+      dirtyBadge.hidden = false;
+      return;
+    }
+    const issues = validateExportConfig(state);
+    if (issues.length) {
+      valid.textContent = issues[0] + (issues.length > 1 ? `（共 ${issues.length} 项待修正）` : '');
+      valid.dataset.invalid = 'true';
+      save.disabled = true;
+    } else {
+      valid.textContent = '配置校验通过';
+      valid.dataset.invalid = 'false';
+      save.disabled = false;
+    }
+    const changed = loaded && savedSnapshot !== JSON.stringify(state);
+    dirtyBadge.hidden = !changed;
+  }
+
+  function commitVisualChange({rerender = true} = {}) {
+    refreshValidationAndDirty({syncJson: true});
+    if (rerender) renderVisualSections();
+  }
+
+  // Bind top-level metadata controls directly to state
+  enabled.onchange = () => { if (!state) return; state.enabled = enabled.checked; refreshValidationAndDirty({syncJson: false}); };
+  profile.oninput = () => { if (!state) return; state.profile_name = profile.value.trim(); refreshValidationAndDirty({syncJson: false}); };
+  interval.oninput = () => { if (!state) return; state.update_interval_hours = Number(interval.value) || 12; refreshValidationAndDirty({syncJson: false}); };
+  ruleProxy.oninput = () => { if (!state) return; state.rule_provider_proxy = ruleProxy.value.trim(); refreshValidationAndDirty({syncJson: false}); };
+  rulePrefix.oninput = () => { if (!state) return; state.rule_provider_url_prefix = rulePrefix.value.trim(); refreshValidationAndDirty({syncJson: false}); };
+
+  area.oninput = () => {
+    try {
+      const parsed = parseTemplate(area.value);
+      rawJsonInvalid = false;
+      if (state) {
+        state.dns = parsed.dns;
+        state.proxy_groups = parsed.proxy_groups;
+        state.rule_providers = parsed.rule_providers;
+        state.rules = parsed.rules;
+        syncModeControls(state);
+        renderVisualSections();
       }
+      refreshValidationAndDirty({syncJson: false});
+    } catch (error) {
+      rawJsonInvalid = true;
+      valid.textContent = error instanceof SyntaxError ? 'JSON 格式错误，请检查引号、逗号和括号。' : error.message;
+      valid.dataset.invalid = 'true';
+      save.disabled = true;
     }
-    sources.replaceChildren();
-    if (merged.length) {
-      sources.append(el('div', {class: 'export-row export-row-head'}, [
-        el('span', {text: '参与导出的订阅源'}),
-        el('span', {text: '节点前缀'}),
-        el('span', {text: '最少节点阈值'}),
-      ]));
+  };
+
+  function buildIconPicker(currentUrl, onSelect) {
+    const wrap = el('div', {class: 'export-icon-picker'});
+    const urlInput = input('url', {value: currentUrl || '', placeholder: '留空不显示图标，或点击下方常用图标'});
+    urlInput.onchange = () => onSelect(urlInput.value.trim());
+    const topRow = el('div', {class: 'export-icon-input-row'}, [
+      iconThumb(currentUrl),
+      urlInput,
+      button('清除', () => { urlInput.value = ''; onSelect(''); }, {class: 'btn btn-ghost btn-sm'}),
+    ]);
+    const palette = el('details', {class: 'export-icon-palette'}, [
+      el('summary', {text: '从常用图标选择'}),
+      el('div', {class: 'export-icon-grid'}, ICON_PRESETS.map(item => {
+        const active = item.url === currentUrl;
+        return el('button', {
+          type: 'button',
+          class: 'export-icon-choice' + (active ? ' is-active' : ''),
+          title: item.label,
+          onclick: () => { urlInput.value = item.url; onSelect(item.url); },
+        }, [iconThumb(item.url), el('span', {text: item.label})]);
+      })),
+    ]);
+    wrap.append(topRow, palette);
+    return wrap;
+  }
+
+  function renderSources() {
+    sourcesHost.replaceChildren();
+    const list = state.sources || [];
+    if (!list.length) {
+      sourcesHost.hidden = true;
+      return;
     }
-    rows = merged.map(row => {
+    sourcesHost.hidden = false;
+    sourcesHost.append(el('div', {class: 'export-row export-row-head'}, [
+      el('span', {text: '参与导出的订阅源（顺序即故障转移优先级）'}),
+      el('span', {text: '节点前缀'}),
+      el('span', {text: '最少节点'}),
+      el('span', {text: '优先级 / 过滤'}),
+    ]));
+    list.forEach((row, index) => {
       const active = input('checkbox', {'aria-label': '使用 ' + row.name});
-      const prefix = input('text');
-      const min = input('number', {min: 1});
       active.checked = row.enabled !== false;
-      prefix.value = row.prefix ?? '';
-      min.value = row.min_nodes ?? 1;
-      sources.append(el('div', {class: 'export-row'}, [
+      active.onchange = () => { row.enabled = active.checked; commitVisualChange({rerender: false}); };
+      const prefix = input('text', {value: row.prefix ?? ''});
+      prefix.oninput = () => { row.prefix = prefix.value; commitVisualChange({rerender: false}); };
+      const min = input('number', {min: 1, value: row.min_nodes ?? 1});
+      min.oninput = () => { row.min_nodes = Math.max(1, Number(min.value) || 1); commitVisualChange({rerender: false}); };
+      const showRegex = expandedSourceRegex.has(row.name);
+      const regexBtn = button(showRegex ? '收起过滤' : '排除正则', () => {
+        if (expandedSourceRegex.has(row.name)) expandedSourceRegex.delete(row.name);
+        else expandedSourceRegex.add(row.name);
+        renderSources();
+      }, {class: 'btn btn-ghost btn-sm'});
+      const tools = el('div', {class: 'export-mini-tools'}, [
+        button('↑', () => { if (moveSource(state, index, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0, title: '提高优先级'}),
+        button('↓', () => { if (moveSource(state, index, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === list.length - 1, title: '降低优先级'}),
+        regexBtn,
+      ]);
+      const rowEl = el('div', {class: 'export-row'}, [
         el('label', {}, [active, document.createTextNode(row.name)]),
         field('前缀', prefix),
         field('最少节点', min),
-      ]));
-      return () => ({...row, enabled: active.checked, prefix: prefix.value, min_nodes: Number(min.value)});
+        tools,
+      ]);
+      sourcesHost.append(rowEl);
+      if (showRegex) {
+        const rxInput = input('text', {value: row.exclude_regex ?? DEFAULT_EXCLUDE_REGEX, placeholder: '留空不过滤节点'});
+        rxInput.oninput = () => { row.exclude_regex = rxInput.value; commitVisualChange({rerender: false}); };
+        sourcesHost.append(el('div', {class: 'export-source-regex'}, [
+          field(`${row.name} 节点排除正则`, rxInput),
+        ]));
+      }
     });
-    sources.hidden = !merged.length;
+  }
+
+  function renderRegionEditor(entry) {
+    const {group, splitBySource, children} = entry;
+    const isAllNodes = group.name === '所有节点';
+    const editorBox = el('div', {class: 'export-group-editor'});
+    const nameInput = input('text', {value: group.name, placeholder: '地区组名称'});
+    const renameBtn = button('应用改名', () => {
+      const res = renameGroup(state, group.name, nameInput.value);
+      if (!res.ok) { showMessage(res.error, true); return; }
+      editingGroup = nameInput.value.trim();
+      showMessage(`已重命名为「${editingGroup}」并同步所有引用。`);
+      commitVisualChange();
+    }, {class: 'btn btn-sm'});
+    const modeSelect = el('select', {class: 'input'}, [
+      el('option', {value: 'fallback', text: '故障转移 (fallback)'}),
+      el('option', {value: 'url-test', text: '自动测速 (url-test)'}),
+      el('option', {value: 'select', text: '手动选择 (select)'}),
+    ]);
+    modeSelect.value = group.type;
+    const intInput = input('number', {min: 30, max: 86400, value: group.interval ?? 300});
+    const tolInput = input('number', {min: 0, max: 5000, value: group.tolerance ?? 50});
+    const splitSwitch = input('checkbox', {role: 'switch'});
+    splitSwitch.checked = splitBySource;
+    const subModeSelect = el('select', {class: 'input'}, [
+      el('option', {value: 'url-test', text: '自动测速 (url-test)'}),
+      el('option', {value: 'fallback', text: '故障转移 (fallback)'}),
+      el('option', {value: 'select', text: '手动选择 (select)'}),
+    ]);
+    subModeSelect.value = children[0]?.type || subMode.value || 'url-test';
+    const subIntInput = input('number', {min: 30, max: 86400, value: children[0]?.interval ?? Number(probeInterval.value) ?? 300});
+    const subTolInput = input('number', {min: 0, max: 5000, value: children[0]?.tolerance ?? Number(probeTolerance.value) ?? 50});
+
+    const sampleFilter = splitBySource ? (children[0]?.source_filter || {}) : (group.source_filter || {});
+    const includeInput = input('text', {value: sampleFilter.include_regex || '', placeholder: '如 (?i)香港|HK'});
+    const excludeInput = input('text', {value: sampleFilter.exclude_regex || '', placeholder: '可选，排除关键词正则'});
+
+    const selectedSources = new Set(
+      splitBySource
+        ? children.flatMap(c => c.source_filter?.sources || [])
+        : (group.source_filter?.sources || [])
+    );
+    const allSrcNames = (state.sources || []).map(s => s.name);
+    const sourceChips = el('div', {class: 'export-chip-bar'});
+    for (const srcName of allSrcNames) {
+      const checked = selectedSources.size === 0 || selectedSources.has(srcName);
+      const cb = el('input', {type: 'checkbox', checked});
+      cb.onchange = () => {
+        if (selectedSources.size === 0) allSrcNames.forEach(n => selectedSources.add(n));
+        if (cb.checked) selectedSources.add(srcName);
+        else selectedSources.delete(srcName);
+        applyRegionEdits();
+      };
+      sourceChips.append(el('label', {class: 'export-chip-check'}, [cb, el('span', {text: srcName})]));
+    }
+
+    let currentIcon = group.icon || '';
+    const applyRegionEdits = ({rerender = false} = {}) => {
+      const chosen = selectedSources.size && selectedSources.size < allSrcNames.length ? [...selectedSources] : [];
+      syncRegionGroup(state, group.name, {
+        type: modeSelect.value,
+        icon: currentIcon,
+        splitBySource: !isAllNodes && splitSwitch.checked,
+        sources: chosen,
+        includeRegex: includeInput.value.trim(),
+        excludeRegex: excludeInput.value.trim(),
+        sortRegions: isAllNodes || Boolean(group.source_filter?.sort_regions),
+        interval: Math.max(30, Number(intInput.value) || 300),
+        tolerance: Math.max(0, Number(tolInput.value) || 0),
+        subMode: subModeSelect.value,
+        subInterval: Math.max(30, Number(subIntInput.value) || 300),
+        subTolerance: Math.max(0, Number(subTolInput.value) || 0),
+      });
+      commitVisualChange({rerender});
+    };
+
+    modeSelect.onchange = () => applyRegionEdits({rerender: true});
+    intInput.onchange = () => applyRegionEdits();
+    tolInput.onchange = () => applyRegionEdits();
+    splitSwitch.onchange = () => applyRegionEdits({rerender: true});
+    subModeSelect.onchange = () => applyRegionEdits({rerender: true});
+    subIntInput.onchange = () => applyRegionEdits();
+    subTolInput.onchange = () => applyRegionEdits();
+    includeInput.onchange = () => applyRegionEdits();
+    excludeInput.onchange = () => applyRegionEdits();
+
+    editorBox.append(
+      el('div', {class: 'export-rename-row'}, [field('组名称', nameInput), renameBtn]),
+      el('div', {class: 'editor-field'}, [
+        el('span', {text: '策略组图标'}),
+        buildIconPicker(currentIcon, nextUrl => { currentIcon = nextUrl; applyRegionEdits({rerender: true}); }),
+      ]),
+    );
+    const gridItems = [field('外层模式', modeSelect)];
+    if (modeSelect.value !== 'select') gridItems.push(field('测速间隔（秒）', intInput));
+    if (modeSelect.value === 'url-test') gridItems.push(field('测速容差（ms）', tolInput));
+    if (!isAllNodes) {
+      gridItems.push(field('节点包含正则', includeInput), field('节点排除正则（可选）', excludeInput));
+    }
+    editorBox.append(el('div', {class: 'export-grid'}, gridItems));
+
+    if (!isAllNodes) {
+      editorBox.append(el('label', {class: 'editor-field editor-check'}, [
+        el('span', {text: '按订阅自动拆分隐藏子组（每机场独立测速，适配外层故障转移与 Bettbox 智能接管）'}),
+        splitSwitch,
+      ]));
+      if (splitSwitch.checked) {
+        const subItems = [field('子组模式', subModeSelect)];
+        if (subModeSelect.value !== 'select') subItems.push(field('子组间隔（秒）', subIntInput));
+        if (subModeSelect.value === 'url-test') subItems.push(field('子组容差（ms）', subTolInput));
+        editorBox.append(el('div', {class: 'export-grid'}, subItems));
+      }
+      if (allSrcNames.length) {
+        editorBox.append(el('div', {class: 'editor-field'}, [
+          el('span', {text: '参与筛选的订阅源（全选或留空表示全部已启用订阅）'}),
+          sourceChips,
+        ]));
+      }
+    }
+    return editorBox;
+  }
+
+  function renderPolicyEditor(group) {
+    const editorBox = el('div', {class: 'export-group-editor'});
+    const nameInput = input('text', {value: group.name, placeholder: '策略组名称'});
+    const renameBtn = button('应用改名', () => {
+      const res = renameGroup(state, group.name, nameInput.value);
+      if (!res.ok) { showMessage(res.error, true); return; }
+      editingGroup = nameInput.value.trim();
+      showMessage(`已重命名为「${editingGroup}」并同步所有引用。`);
+      commitVisualChange();
+    }, {class: 'btn btn-sm'});
+    const modeSelect = el('select', {class: 'input'}, [
+      el('option', {value: 'select', text: '手动选择 (select)'}),
+      el('option', {value: 'fallback', text: '故障转移 (fallback)'}),
+      el('option', {value: 'url-test', text: '自动测速 (url-test)'}),
+    ]);
+    modeSelect.value = group.type;
+    modeSelect.onchange = () => {
+      group.type = modeSelect.value;
+      normalizeGroupProbeFields(group, {interval: Number(probeInterval.value) || 300, tolerance: Number(probeTolerance.value) || 50});
+      commitVisualChange();
+    };
+
+    const currentMembers = Array.isArray(group.proxies) ? [...group.proxies] : [];
+    const candidateNames = targetOptions(state, {includeReject: true, exclude: group.name});
+    const memberOrderList = el('div', {class: 'export-member-order'});
+    currentMembers.forEach((m, idx) => {
+      memberOrderList.append(el('span', {class: 'export-member-pill'}, [
+        el('span', {text: m}),
+        button('←', () => {
+          [group.proxies[idx - 1], group.proxies[idx]] = [group.proxies[idx], group.proxies[idx - 1]];
+          commitVisualChange();
+        }, {class: 'export-pill-btn', disabled: idx === 0, title: '前移'}),
+        button('→', () => {
+          [group.proxies[idx + 1], group.proxies[idx]] = [group.proxies[idx], group.proxies[idx + 1]];
+          commitVisualChange();
+        }, {class: 'export-pill-btn', disabled: idx === currentMembers.length - 1, title: '后移'}),
+        button('×', () => {
+          if (group.proxies.length <= 1) { showMessage('策略组至少保留 1 个成员。', true); return; }
+          group.proxies = group.proxies.filter((_, i) => i !== idx);
+          commitVisualChange();
+        }, {class: 'export-pill-btn', title: '移除'}),
+      ]));
+    });
+
+    const addable = candidateNames.filter(name => !currentMembers.includes(name));
+    const addMemberBar = el('div', {class: 'export-chip-bar'});
+    for (const cand of addable) {
+      addMemberBar.append(button('+ ' + cand, () => {
+        group.proxies = [...(group.proxies || []), cand];
+        commitVisualChange();
+      }, {class: 'btn btn-ghost btn-sm'}));
+    }
+
+    editorBox.append(
+      el('div', {class: 'export-rename-row'}, [field('组名称', nameInput), renameBtn]),
+      el('div', {class: 'editor-field'}, [
+        el('span', {text: '策略组图标'}),
+        buildIconPicker(group.icon || '', nextUrl => {
+          if (nextUrl) group.icon = nextUrl; else delete group.icon;
+          commitVisualChange();
+        }),
+      ]),
+      el('div', {class: 'export-grid'}, [field('运行模式', modeSelect)]),
+      el('div', {class: 'editor-field'}, [
+        el('span', {text: '成员优先级顺序（第 1 项为默认选中）'}),
+        memberOrderList,
+      ]),
+    );
+    if (addable.length) {
+      editorBox.append(el('div', {class: 'editor-field'}, [
+        el('span', {text: '点击添加成员'}),
+        addMemberBar,
+      ]));
+    }
+    return editorBox;
+  }
+
+  function renderGroups() {
+    const {regionGroups, policyGroups} = classifyGroups(state);
+    groupsCountBadge.textContent = `地区 ${regionGroups.length} · 业务 ${policyGroups.length}`;
+
+    // Region groups
+    regionGroupsHost.replaceChildren();
+    regionGroups.forEach((entry, index) => {
+      const {group, splitBySource, children} = entry;
+      const isEditing = editingGroup === group.name;
+      const summaryText = group.name === '所有节点'
+        ? '全部节点按地区排序'
+        : splitBySource
+          ? `自动拆分 ${children.length} 个订阅子组（${MODE_LABELS[children[0]?.type] || children[0]?.type || 'url-test'}）`
+          : (group.source_filter?.include_regex ? `匹配 ${group.source_filter.include_regex}` : '直接筛选全部节点');
+      const cardRow = el('div', {class: 'export-group-item' + (isEditing ? ' is-editing' : '')});
+      const head = el('div', {class: 'export-group-head'}, [
+        iconThumb(group.icon),
+        el('strong', {text: group.name}),
+        el('span', {class: 'badge', text: MODE_LABELS[group.type] || group.type}),
+        el('span', {class: 'export-group-meta', text: summaryText}),
+        el('div', {class: 'export-mini-tools'}, [
+          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); }, {class: 'btn btn-sm'}),
+          button('↑', () => { if (moveVisibleGroup(state, 'region', group.name, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0}),
+          button('↓', () => { if (moveVisibleGroup(state, 'region', group.name, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === regionGroups.length - 1}),
+          button('删', async () => {
+            const refCount = countRulesTargeting(state, group.name);
+            const fallback = (state.proxy_groups || []).some(g => g.name === '节点选择') ? '节点选择' : 'DIRECT';
+            const ok = await confirmAction(
+              refCount ? `「${group.name}」被 ${refCount} 条规则引用，删除后将迁移到「${fallback}」。确定删除？` : `确定删除地区组「${group.name}」？`,
+              {title: '删除地区组', accept: '确认删除'}
+            );
+            if (!ok) return;
+            if (editingGroup === group.name) editingGroup = '';
+            deleteGroup(state, group.name, {migrateTarget: fallback});
+            commitVisualChange();
+          }, {class: 'btn btn-ghost btn-sm'}),
+        ]),
+      ]);
+      cardRow.append(head);
+      if (isEditing) cardRow.append(renderRegionEditor(entry));
+      regionGroupsHost.append(cardRow);
+    });
+
+    // Quick add region bar
+    const existingNames = new Set((state.proxy_groups || []).map(g => g.name));
+    const missingRegions = REGION_PRESETS.filter(p => !existingNames.has(p.name));
+    const regionQuickSelect = el('select', {class: 'input export-inline-select', 'aria-label': '选择常见地区预设'}, [
+      el('option', {value: '', text: missingRegions.length ? '+ 一键添加常见地区…' : '常见地区已全部添加'}),
+      ...missingRegions.map(p => el('option', {value: p.name, text: p.name})),
+    ]);
+    regionQuickSelect.onchange = () => {
+      const preset = REGION_PRESETS.find(p => p.name === regionQuickSelect.value);
+      if (!preset) return;
+      const opts = currentPresetOptions();
+      addRegionGroup(state, {
+        name: preset.name, regex: preset.regex, icon: preset.icon, splitBySource: true,
+        regionMode: opts.region_mode, subMode: opts.sub_mode, interval: opts.interval,
+        tolerance: opts.tolerance, includeIcons: opts.include_icons,
+      });
+      editingGroup = preset.name;
+      commitVisualChange();
+    };
+    const customRegionName = input('text', {class: 'input export-inline-input', placeholder: '自定义地区组名，如 澳洲'});
+    const addCustomRegionBtn = button('新建地区组', () => {
+      const opts = currentPresetOptions();
+      const res = addRegionGroup(state, {
+        name: customRegionName.value, regex: '', splitBySource: true,
+        regionMode: opts.region_mode, subMode: opts.sub_mode, interval: opts.interval,
+        tolerance: opts.tolerance, includeIcons: opts.include_icons,
+      });
+      if (!res.ok) { showMessage(res.error, true); return; }
+      editingGroup = customRegionName.value.trim();
+      customRegionName.value = '';
+      commitVisualChange();
+    }, {class: 'btn btn-sm'});
+    regionGroupsHost.append(el('div', {class: 'export-add-bar'}, [regionQuickSelect, customRegionName, addCustomRegionBtn]));
+
+    // Policy groups
+    policyGroupsHost.replaceChildren();
+    policyGroups.forEach((group, index) => {
+      const isEditing = editingGroup === group.name;
+      const ruleCount = countRulesTargeting(state, group.name);
+      const preview = (group.proxies || []).slice(0, 4).join(' › ') + ((group.proxies || []).length > 4 ? ' …' : '');
+      const cardRow = el('div', {class: 'export-group-item' + (isEditing ? ' is-editing' : '')});
+      const head = el('div', {class: 'export-group-head'}, [
+        iconThumb(group.icon),
+        el('strong', {text: group.name}),
+        el('span', {class: 'badge', text: MODE_LABELS[group.type] || group.type}),
+        el('span', {class: 'badge', text: `${ruleCount} 条规则`}),
+        el('span', {class: 'export-group-meta', text: preview}),
+        el('div', {class: 'export-mini-tools'}, [
+          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); }, {class: 'btn btn-sm'}),
+          button('↑', () => { if (moveVisibleGroup(state, 'policy', group.name, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0}),
+          button('↓', () => { if (moveVisibleGroup(state, 'policy', group.name, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === policyGroups.length - 1}),
+          button('删', async () => {
+            const fallback = group.name !== '节点选择' && (state.proxy_groups || []).some(g => g.name === '节点选择') ? '节点选择' : 'DIRECT';
+            const ok = await confirmAction(
+              ruleCount ? `「${group.name}」当前关联 ${ruleCount} 条规则，删除后这些规则将自动迁移到「${fallback}」。确定删除？` : `确定删除策略组「${group.name}」？`,
+              {title: '删除策略组', accept: '确认删除'}
+            );
+            if (!ok) return;
+            if (editingGroup === group.name) editingGroup = '';
+            deleteGroup(state, group.name, {migrateTarget: fallback});
+            commitVisualChange();
+          }, {class: 'btn btn-ghost btn-sm'}),
+        ]),
+      ]);
+      cardRow.append(head);
+      if (isEditing) cardRow.append(renderPolicyEditor(group));
+      policyGroupsHost.append(cardRow);
+    });
+
+    const missingPolicies = POLICY_PRESETS.filter(p => !existingNames.has(p.name));
+    const policyQuickSelect = el('select', {class: 'input export-inline-select', 'aria-label': '选择常用业务组预设'}, [
+      el('option', {value: '', text: missingPolicies.length ? '+ 一键添加常用业务组（含规则集）…' : '常用业务组已全部添加'}),
+      ...missingPolicies.map(p => el('option', {value: p.name, text: p.name})),
+    ]);
+    policyQuickSelect.onchange = () => {
+      const preset = POLICY_PRESETS.find(p => p.name === policyQuickSelect.value);
+      if (!preset) return;
+      const opts = currentPresetOptions();
+      const {regionGroups: rgs} = classifyGroups(state);
+      const rNames = rgs.map(r => r.group.name).filter(n => n !== '所有节点');
+      const hasMain = existingNames.has('节点选择');
+      const hasAll = existingNames.has('所有节点');
+      const defaultProxies = preset.preferDirect
+        ? ['DIRECT', ...(hasMain ? ['节点选择'] : []), ...rNames, ...(hasAll ? ['所有节点'] : [])]
+        : [...(hasMain ? ['节点选择'] : []), ...rNames, ...(hasAll ? ['所有节点'] : []), 'DIRECT'];
+      addPolicyGroup(state, {
+        name: preset.name, icon: preset.icon, proxies: defaultProxies,
+        includeIcons: opts.include_icons, mrsKeys: preset.mrsKeys,
+      });
+      editingGroup = preset.name;
+      commitVisualChange();
+    };
+    const customPolicyName = input('text', {class: 'input export-inline-input', placeholder: '自定义策略组名，如 公司办公'});
+    const addCustomPolicyBtn = button('新建策略组', () => {
+      const opts = currentPresetOptions();
+      const res = addPolicyGroup(state, {name: customPolicyName.value, includeIcons: opts.include_icons});
+      if (!res.ok) { showMessage(res.error, true); return; }
+      editingGroup = customPolicyName.value.trim();
+      customPolicyName.value = '';
+      commitVisualChange();
+    }, {class: 'btn btn-sm'});
+    policyGroupsHost.append(el('div', {class: 'export-add-bar'}, [policyQuickSelect, customPolicyName, addCustomPolicyBtn]));
+  }
+
+  function openBatchRuleDialog(trigger) {
+    const dialog = el('dialog', {class: 'ui-dialog application-dialog export-batch-dialog', 'aria-labelledby': 'export-batch-title'});
+    const targetSelect = el('select', {class: 'input'});
+    fillSelectOptions(targetSelect, targetOptions(state), 'DIRECT');
+    const skipFakeIp = input('checkbox', {role: 'switch'});
+    skipFakeIp.checked = true;
+    const pasteArea = el('textarea', {
+      class: 'input',
+      rows: 8,
+      spellcheck: 'false',
+      placeholder: '每行一条，支持直接粘贴域名、IP/CIDR 或完整 Clash 规则，例如：\ncompany.internal\n10.20.0.0/16\nDOMAIN-SUFFIX,my-nas.example,DIRECT',
+    });
+    const previewNote = el('p', {class: 'export-hint', text: '粘贴域名或网段后将自动识别类型，并插入到所有 .mrs 规则集之前（最高优先级）。'});
+    const submitBtn = button('批量添加规则', () => {
+      const result = batchAddCustomRules(state, pasteArea.value, {
+        target: targetSelect.value,
+        alsoFakeIpFilter: skipFakeIp.checked && targetSelect.value === 'DIRECT',
+      });
+      dialog.close();
+      showMessage(`批量导入完成：新增 ${result.added} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}${result.invalid ? `，忽略无效 ${result.invalid} 条` : ''}。`);
+      commitVisualChange();
+    }, {class: 'btn btn-brand'});
+    dialog.append(
+      el('h2', {id: 'export-batch-title', text: '批量粘贴直连 / 自定义规则'}),
+      el('div', {class: 'ui-dialog-body export-batch-body'}, [
+        el('div', {class: 'export-grid'}, [
+          field('默认目标策略（若粘贴行未指定目标）', targetSelect),
+          el('label', {class: 'editor-field editor-check'}, [el('span', {text: '直连域名同时加入 Fake-IP 跳过名单'}), skipFakeIp]),
+        ]),
+        pasteArea,
+        previewNote,
+      ]),
+      el('div', {class: 'ui-dialog-footer dialog-actions'}, [
+        button('取消', () => dialog.close()),
+        submitBtn,
+      ]),
+    );
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (trigger?.isConnected) trigger.focus({preventScroll: true});
+    }, {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
+    pasteArea.focus({preventScroll: true});
+  }
+
+  function renderRules() {
+    const {customRules, ruleSetRules, matchTarget} = partitionRules(state);
+    const directCount = customRules.filter(r => r.target === 'DIRECT').length;
+    const rejectCount = customRules.filter(r => r.target === 'REJECT').length;
+    const proxyCount = customRules.length - directCount - rejectCount;
+    rulesCountBadge.textContent = `自定义 ${customRules.length}（直连 ${directCount}）· 规则集 ${ruleSetRules.length}`;
+
+    const targets = targetOptions(state);
+
+    // 1. Custom priority rules (top)
+    customRulesHost.replaceChildren();
+    const filterBar = el('div', {class: 'export-rule-filter-bar'}, [
+      ...[
+        ['all', `全部 (${customRules.length})`],
+        ['direct', `直连 DIRECT (${directCount})`],
+        ['reject', `拦截 REJECT (${rejectCount})`],
+        ['proxy', `指定代理 (${proxyCount})`],
+      ].map(([key, label]) => button(label, () => { ruleFilter = key; renderRules(); }, {
+        class: 'btn btn-sm' + (ruleFilter === key ? ' is-active-pill' : ' btn-ghost'),
+      })),
+      button('批量粘贴域名 / IP', event => openBatchRuleDialog(event.currentTarget), {class: 'btn btn-sm export-push-right'}),
+    ]);
+
+    const kindSelect = el('select', {class: 'input export-rule-kind', 'aria-label': '规则类型'},
+      CLIENT_RULE_TYPES.map(t => el('option', {value: t.value, text: `${t.label} (${t.value})`}))
+    );
+    const payloadInput = input('text', {class: 'input export-rule-payload', placeholder: CLIENT_RULE_TYPES[0].placeholder, 'aria-label': '匹配内容'});
+    const targetSelect = el('select', {class: 'input export-rule-target', 'aria-label': '目标策略'});
+    fillSelectOptions(targetSelect, targets, 'DIRECT');
+    const noResolveCb = el('input', {type: 'checkbox'});
+    const noResolveWrap = el('label', {class: 'export-inline-check', hidden: true}, [noResolveCb, el('span', {text: 'no-resolve'})]);
+    const fakeIpCb = el('input', {type: 'checkbox', checked: true});
+    const fakeIpWrap = el('label', {class: 'export-inline-check'}, [fakeIpCb, el('span', {text: '同时跳过 Fake-IP'})]);
+
+    const syncAddToggles = () => {
+      const spec = CLIENT_RULE_TYPES.find(t => t.value === kindSelect.value);
+      payloadInput.placeholder = spec?.placeholder || '';
+      const isIp = NO_RESOLVE_TYPES.has(kindSelect.value);
+      noResolveWrap.hidden = !isIp;
+      if (isIp) noResolveCb.checked = true;
+      const isDomain = ['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-WILDCARD'].includes(kindSelect.value);
+      fakeIpWrap.hidden = !isDomain || targetSelect.value !== 'DIRECT';
+    };
+    kindSelect.onchange = syncAddToggles;
+    targetSelect.onchange = syncAddToggles;
+    syncAddToggles();
+
+    const doAddRule = () => {
+      const res = addCustomRule(state, {
+        kind: kindSelect.value,
+        payload: payloadInput.value,
+        target: targetSelect.value,
+        noResolve: noResolveCb.checked,
+        alsoFakeIpFilter: !fakeIpWrap.hidden && fakeIpCb.checked,
+      });
+      if (!res.ok) { showMessage(res.error, true); return; }
+      payloadInput.value = '';
+      showMessage(`已添加优先规则：${res.line}`);
+      commitVisualChange();
+    };
+    payloadInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doAddRule(); } };
+
+    const addRow = el('div', {class: 'export-rule-add'}, [
+      kindSelect, payloadInput, targetSelect, noResolveWrap, fakeIpWrap,
+      button('添加规则', doAddRule, {class: 'btn btn-sm btn-brand'}),
+    ]);
+
+    const filtered = customRules.filter(r => {
+      if (ruleFilter === 'direct') return r.target === 'DIRECT';
+      if (ruleFilter === 'reject') return r.target === 'REJECT';
+      if (ruleFilter === 'proxy') return r.target !== 'DIRECT' && r.target !== 'REJECT';
+      return true;
+    });
+    const listWrap = el('div', {class: 'export-rule-list'});
+    if (!filtered.length) {
+      listWrap.append(el('p', {class: 'export-hint', text: customRules.length ? '当前筛选条件下无规则。' : '暂无自定义优先规则。可在此添加需要直连的域名/网段（如公司内网、NAS、自建服务），它们将优先于下方所有规则集生效。'}));
+    } else {
+      const allCustomIndices = customRules.map(r => r.index);
+      filtered.forEach(item => {
+        const pos = allCustomIndices.indexOf(item.index);
+        const inlineTarget = el('select', {class: 'input export-rule-target-sm', 'aria-label': `修改规则 ${item.raw} 目标`});
+        fillSelectOptions(inlineTarget, targets, item.target);
+        inlineTarget.onchange = () => {
+          if (updateRuleTargetAt(state, item.index, inlineTarget.value)) commitVisualChange();
+        };
+        listWrap.append(el('div', {class: 'export-rule-row'}, [
+          el('span', {class: 'badge export-rule-kind-badge', text: item.kind}),
+          el('span', {class: 'export-rule-value mono', text: item.structured ? item.payload + (item.noResolve ? ' · no-resolve' : '') : item.raw}),
+          inlineTarget,
+          el('div', {class: 'export-mini-tools'}, [
+            button('↑', () => { if (moveRuleInPartition(state, allCustomIndices, pos, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos <= 0}),
+            button('↓', () => { if (moveRuleInPartition(state, allCustomIndices, pos, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos >= allCustomIndices.length - 1}),
+            button('删', () => { if (deleteRuleAt(state, item.index)) commitVisualChange(); }, {class: 'btn btn-ghost btn-sm'}),
+          ]),
+        ]));
+      });
+    }
+    customRulesHost.append(filterBar, addRow, listWrap);
+
+    // 2. MRS rule-sets
+    mrsRulesHost.replaceChildren();
+    const mrsIndices = ruleSetRules.map(r => r.index);
+    const mrsList = el('div', {class: 'export-rule-list'});
+    if (!ruleSetRules.length) {
+      mrsList.append(el('p', {class: 'export-hint', text: '当前未配置 .mrs 规则集。'}));
+    } else {
+      ruleSetRules.forEach((item, pos) => {
+        const meta = MRS_CATALOG.find(c => c.key === item.key);
+        const inlineTarget = el('select', {class: 'input export-rule-target-sm', 'aria-label': `修改规则集 ${item.key} 目标`});
+        fillSelectOptions(inlineTarget, targets, item.target);
+        inlineTarget.onchange = () => {
+          if (updateRuleTargetAt(state, item.index, inlineTarget.value)) commitVisualChange();
+        };
+        mrsList.append(el('div', {class: 'export-rule-row'}, [
+          el('span', {class: 'badge export-rule-kind-badge', text: item.provider?.behavior === 'ipcidr' ? 'IP' : '域名'}),
+          el('span', {class: 'export-rule-value'}, [
+            el('strong', {text: meta ? `${meta.label} (${item.key})` : item.key}),
+            item.provider?.url ? el('small', {class: 'export-mrs-url', text: item.provider.url}) : '',
+          ]),
+          inlineTarget,
+          el('div', {class: 'export-mini-tools'}, [
+            button('↑', () => { if (moveRuleInPartition(state, mrsIndices, pos, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos === 0}),
+            button('↓', () => { if (moveRuleInPartition(state, mrsIndices, pos, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos === mrsIndices.length - 1}),
+            button('删', () => { if (deleteRuleAt(state, item.index)) commitVisualChange(); }, {class: 'btn btn-ghost btn-sm'}),
+          ]),
+        ]));
+      });
+    }
+
+    const activeKeys = new Set(ruleSetRules.map(r => r.key));
+    const availableMrs = MRS_CATALOG.filter(c => !activeKeys.has(c.key));
+    const mrsQuickSelect = el('select', {class: 'input export-inline-select', 'aria-label': '添加常用规则集'}, [
+      el('option', {value: '', text: availableMrs.length ? '+ 添加常用 .mrs 规则集…' : '内置规则集已全部启用'}),
+      ...availableMrs.map(c => el('option', {value: c.key, text: `${c.label} (${c.key}) → ${c.defaultTarget}`})),
+    ]);
+    mrsQuickSelect.onchange = () => {
+      const spec = MRS_CATALOG.find(c => c.key === mrsQuickSelect.value);
+      if (!spec) return;
+      enableCatalogRuleSet(state, spec);
+      commitVisualChange();
+    };
+    const toggleCustomMrsBtn = button(customMrsOpen ? '收起自定义 .mrs' : '+ 自定义 .mrs 链接', () => {
+      customMrsOpen = !customMrsOpen;
+      renderRules();
+    }, {class: 'btn btn-ghost btn-sm'});
+    mrsRulesHost.append(mrsList, el('div', {class: 'export-add-bar'}, [mrsQuickSelect, toggleCustomMrsBtn]));
+
+    if (customMrsOpen) {
+      const kInput = input('text', {placeholder: '名称，如 custom_direct'});
+      const uInput = input('url', {placeholder: 'https://.../xxx.mrs'});
+      const bSelect = el('select', {class: 'input'}, [
+        el('option', {value: 'domain', text: '域名集 (domain)'}),
+        el('option', {value: 'ipcidr', text: 'IP 集 (ipcidr)'}),
+      ]);
+      const tSelect = el('select', {class: 'input'});
+      fillSelectOptions(tSelect, targets, 'DIRECT');
+      const addBtn = button('确认添加', () => {
+        const res = addCustomRuleSet(state, {key: kInput.value, url: uInput.value, behavior: bSelect.value, target: tSelect.value});
+        if (!res.ok) { showMessage(res.error, true); return; }
+        customMrsOpen = false;
+        showMessage(`已添加规则集「${kInput.value.trim()}」。`);
+        commitVisualChange();
+      }, {class: 'btn btn-sm btn-brand'});
+      mrsRulesHost.append(el('div', {class: 'export-group-editor'}, [
+        el('div', {class: 'export-grid'}, [
+          field('规则集标识', kInput), field('类型', bSelect),
+          field('.mrs 链接', uInput), field('目标策略', tSelect),
+        ]),
+        el('div', {class: 'export-actions'}, [addBtn]),
+      ]));
+    }
+
+    // 3. Bottom MATCH
+    matchRuleHost.replaceChildren();
+    const matchSelect = el('select', {class: 'input export-rule-target', 'aria-label': '兜底匹配目标'});
+    fillSelectOptions(matchSelect, targets, matchTarget);
+    matchSelect.onchange = () => {
+      setMatchTarget(state, matchSelect.value);
+      commitVisualChange();
+    };
+    matchRuleHost.append(
+      el('span', {class: 'badge export-rule-kind-badge', text: 'MATCH'}),
+      el('span', {class: 'export-rule-value', text: '兜底规则（未命中以上任何规则的剩余流量）'}),
+      matchSelect,
+    );
+  }
+
+  function renderDns() {
+    dnsHost.replaceChildren();
+    const dns = state.dns || {};
+    const filters = Array.isArray(dns.fake_ip_filter) ? dns.fake_ip_filter : [];
+    dnsCountBadge.textContent = `Fake-IP 跳过 ${filters.length} 项`;
+
+    const chipBox = el('div', {class: 'export-filter-chips'});
+    for (const item of filters) {
+      chipBox.append(el('span', {class: 'export-member-pill'}, [
+        el('span', {class: 'mono', text: item}),
+        button('×', () => { removeFakeIpFilter(state, item); commitVisualChange(); }, {class: 'export-pill-btn', title: '移除'}),
+      ]));
+    }
+    const addFilterInput = input('text', {class: 'input export-inline-input', placeholder: '新增域名，如 +.corp.example（多个逗号分隔）'});
+    const doAddFilter = () => {
+      const n = addFakeIpFilters(state, addFilterInput.value);
+      addFilterInput.value = '';
+      if (n > 0) { showMessage(`已新增 ${n} 条 Fake-IP 跳过项。`); commitVisualChange(); }
+    };
+    addFilterInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doAddFilter(); } };
+    const addFilterBtn = button('添加跳过域名', doAddFilter, {class: 'btn btn-sm'});
+    const restoreBtn = button('补齐推荐白名单（安卓/三星/Tailscale）', () => {
+      const n = mergeRecommendedFakeIpFilters(state);
+      showMessage(n ? `已补齐 ${n} 条推荐跳过域名。` : '推荐白名单已完整包含。');
+      commitVisualChange();
+    }, {class: 'btn btn-ghost btn-sm'});
+
+    const csvField = (label, key, placeholder) => {
+      const inp = input('text', {value: (dns[key] || []).join(', '), placeholder});
+      inp.onchange = () => {
+        const vals = splitCsv(inp.value);
+        if (vals.length) {
+          state.dns[key] = vals;
+          commitVisualChange({rerender: false});
+        }
+      };
+      return field(label, inp);
+    };
+
+    dnsHost.append(
+      el('div', {class: 'export-add-bar'}, [addFilterInput, addFilterBtn, restoreBtn]),
+      chipBox,
+      el('div', {class: 'export-grid'}, [
+        csvField('Bootstrap IPv4 DNS（default_nameserver）', 'default_nameserver', '223.5.5.5, 119.29.29.29'),
+        csvField('直连域名 IPv4 DNS（direct_nameserver）', 'direct_nameserver', '223.5.5.5, 119.29.29.29'),
+        csvField('节点解析 IPv4 DNS（proxy_server_nameserver）', 'proxy_server_nameserver', '223.5.5.5, 119.29.29.29'),
+        csvField('主解析 DoH / DoT（nameserver）', 'nameserver', 'https://dns.alidns.com/dns-query, https://doh.pub/dns-query'),
+      ]),
+    );
+  }
+
+  function renderVisualSections() {
+    if (!state) return;
+    renderSources();
+    renderGroups();
+    renderRules();
+    renderDns();
+  }
+
+  function fill(config, availableSources = [], {preserveMeta = false, markSaved = true} = {}) {
+    availableSourceNames = availableSources.length ? availableSources : availableSourceNames;
+    const incoming = cloneJson(config);
+    const mergedSources = mergeSources(incoming.sources || [], [...availableSourceNames, ...currentSources()]);
+    if (preserveMeta && state) {
+      const prevMap = new Map((state.sources || []).map(s => [s.name, s]));
+      state.dns = incoming.dns;
+      state.proxy_groups = incoming.proxy_groups;
+      state.rule_providers = incoming.rule_providers;
+      state.rules = incoming.rules;
+      state.sources = mergedSources.map(s => prevMap.get(s.name) || s);
+    } else {
+      state = {
+        schema: 1,
+        enabled: Boolean(incoming.enabled),
+        profile_name: incoming.profile_name || 'Bettbox.yaml',
+        update_interval_hours: incoming.update_interval_hours ?? 12,
+        rule_provider_proxy: incoming.rule_provider_proxy || '',
+        rule_provider_url_prefix: incoming.rule_provider_url_prefix || '',
+        sources: mergedSources,
+        dns: incoming.dns,
+        proxy_groups: incoming.proxy_groups,
+        rule_providers: incoming.rule_providers,
+        rules: incoming.rules,
+      };
+      enabled.checked = state.enabled;
+      profile.value = state.profile_name;
+      interval.value = state.update_interval_hours;
+      ruleProxy.value = state.rule_provider_proxy;
+      rulePrefix.value = state.rule_provider_url_prefix;
+      syncModeControls(state);
+    }
+    if (markSaved) savedSnapshot = JSON.stringify(state);
+    editingGroup = '';
+    refreshValidationAndDirty({syncJson: true});
+    renderVisualSections();
   }
 
   function report(data) {
@@ -335,19 +1049,38 @@ export function clientExportCard({request, currentSources = () => []}) {
     if (busy) return;
     busy = true; content.disabled = true; showMessage('正在处理…');
     try {
-      const payload = action === 'save' ? {
-        ...parseTemplate(area.value), schema: 1, enabled: enabled.checked,
-        profile_name: profile.value.trim(), update_interval_hours: Number(interval.value),
-        rule_provider_proxy: ruleProxy.value.trim(), rule_provider_url_prefix: rulePrefix.value.trim(),
-        sources: rows.map(read => read()),
-      } : action === 'preset' ? presetOptions() : action ? {} : undefined;
+      let payload;
+      if (action === 'save') {
+        const parsed = parseTemplate(area.value);
+        payload = {
+          ...parsed,
+          schema: 1,
+          enabled: enabled.checked,
+          profile_name: profile.value.trim(),
+          update_interval_hours: Number(interval.value),
+          rule_provider_proxy: ruleProxy.value.trim(),
+          rule_provider_url_prefix: rulePrefix.value.trim(),
+          sources: (state?.sources || []).map((row, idx) => ({
+            ...row,
+            order: idx,
+            min_nodes: Number(row.min_nodes) || 1,
+          })),
+        };
+      } else if (action === 'preset') {
+        payload = currentPresetOptions();
+      } else if (action) {
+        payload = {};
+      }
       const data = await request('client-export' + (action && action !== 'save' ? '/' + action : ''), payload);
       if (!action || action === 'preset' || action === 'save') {
-        fill(data.config, data.available_sources || [], {preserveMeta: action === 'preset' && loaded});
+        fill(data.config, data.available_sources || [], {
+          preserveMeta: action === 'preset' && loaded,
+          markSaved: action !== 'preset',
+        });
       }
       if (action !== 'preset') report(data);
       loaded = true; content.hidden = false;
-      showMessage(action === 'preset' ? '已按当前模式与图标选项载入推荐模板，点击“保存并重建”生效。' : action ? '操作完成。' : '');
+      showMessage(action === 'preset' ? '已重置为推荐模板，点击“保存并重建”生效。' : action ? '操作完成。' : '');
     } catch (error) {
       showMessage(error.message + (error.code ? ' (' + error.code + ')' : ''), true);
       if (action === 'save' || action === 'build') {
@@ -443,12 +1176,27 @@ export function clientExportCard({request, currentSources = () => []}) {
     ]),
     actions(link, show, copy, rotate),
   ]);
-  const modePanel = el('div', {class: 'export-mode-panel'}, [
+
+  const applyModeOnlyBtn = button('更新模式与图标（保留自定义）', () => {
+    if (!state) return;
+    applyModeAndIcons(state, currentPresetOptions());
+    showMessage('已按当前选项更新各地区与策略组模式/图标，并保留全部自定义规则与分组；点击“保存并重建”生效。');
+    commitVisualChange();
+  }, {class: 'btn btn-sm'});
+
+  const resetPresetBtn = button('重置为默认模板', async () => {
+    const ok = await confirmAction('将以默认推荐预设替换当前策略组、规则与 DNS（会清除未导出的自定义规则），确认重置吗？', {
+      title: '重置客户端模板', accept: '确认重置', trigger: resetPresetBtn,
+    });
+    if (ok) run('preset');
+  }, {class: 'btn btn-ghost'});
+
+  const modeBar = el('div', {class: 'export-mode-panel'}, [
     el('div', {class: 'export-mode-head'}, [
-      el('strong', {text: '测速与分组模式'}),
-      button('按此选项生成模板', () => run('preset'), {class: 'btn btn-sm'}),
+      el('strong', {text: '一键测速模式与图标设置'}),
+      applyModeOnlyBtn,
     ]),
-    el('p', {class: 'export-hint', text: '标准 Mihomo 客户端不带网关智能测速；将单订阅子组设为「自动测速（url-test）」后，Bettbox 的「智能接管」会自动接管优选与故障切换。'}),
+    el('p', {class: 'export-hint', text: '标准 Mihomo 客户端不含网关智能测速；单订阅子组设为「自动测速（url-test）」后，Bettbox「智能接管」会自动接管优选与故障切换。点击右侧按钮只更新模式与图标，不会覆盖你的自定义直连规则。'}),
     el('div', {class: 'export-grid'}, [
       field('地区组模式', regionMode),
       field('单订阅子组模式', subMode),
@@ -458,26 +1206,63 @@ export function clientExportCard({request, currentSources = () => []}) {
     includeIconsLabel,
   ]);
 
+  const deliveryPanel = el('details', {class: 'export-panel', open: true}, [
+    el('summary', {}, [el('span', {text: '订阅源与基础下发'})]),
+    el('div', {class: 'export-panel-body'}, [
+      el('div', {class: 'export-grid'}, [
+        field('配置文件名', profile), field('刷新间隔（小时）', interval),
+        field('规则集下载代理（可选）', ruleProxy), field('规则集镜像前缀（可选）', rulePrefix),
+      ]),
+      sourcesHost,
+    ]),
+  ]);
+
+  const groupsPanel = el('details', {class: 'export-panel', open: true}, [
+    el('summary', {}, [el('span', {text: '策略组管理'}), groupsCountBadge]),
+    el('div', {class: 'export-panel-body'}, [
+      modeBar,
+      el('h3', {class: 'export-subhead', text: '地区节点组'}),
+      regionGroupsHost,
+      el('h3', {class: 'export-subhead', text: '业务策略组'}),
+      policyGroupsHost,
+    ]),
+  ]);
+
+  const rulesPanel = el('details', {class: 'export-panel', open: true}, [
+    el('summary', {}, [el('span', {text: '分流规则与直连白名单'}), rulesCountBadge]),
+    el('div', {class: 'export-panel-body'}, [
+      el('h3', {class: 'export-subhead', text: '1. 自定义优先规则（优先于所有规则集，推荐在此配置直连白名单）'}),
+      customRulesHost,
+      el('h3', {class: 'export-subhead', text: '2. .mrs 规则集分流映射'}),
+      mrsRulesHost,
+      el('h3', {class: 'export-subhead', text: '3. 兜底匹配'}),
+      matchRuleHost,
+    ]),
+  ]);
+
+  const dnsPanel = el('details', {class: 'export-panel'}, [
+    el('summary', {}, [el('span', {text: 'DNS 与 Fake-IP 跳过名单'}), dnsCountBadge]),
+    el('div', {class: 'export-panel-body'}, [dnsHost]),
+  ]);
+
   const head = el('div', {class: 'export-head'}, [
     el('div', {}, [
       el('h2', {text: '客户端订阅导出（Bettbox / Mihomo）'}),
-      el('p', {class: 'subtext', text: '复用网关已缓存的订阅节点，自动生成含地区分组、.mrs 分流规则与策略组图标的标准 Mihomo 订阅。'}),
+      el('p', {class: 'subtext', text: '复用网关已缓存的订阅节点，可视化管理客户端分组、直连白名单与 .mrs 分流规则，并通过独立只读链接下发。'}),
     ]),
-    enabledLabel,
+    el('div', {class: 'export-head-controls'}, [dirtyBadge, enabledLabel]),
   ]);
 
   content.append(
     statusBar,
     linkBox,
-    modePanel,
-    el('div', {class: 'export-grid'}, [
-      field('配置文件名', profile), field('刷新间隔（小时）', interval),
-      field('规则集下载代理（可选）', ruleProxy), field('规则集镜像前缀（可选）', rulePrefix),
-    ]),
-    sources,
-    el('details', {class: 'export-template'}, [el('summary', {text: '高级：DNS、策略组与 .mrs 分流模板（JSON）'}), area]),
+    deliveryPanel,
+    groupsPanel,
+    rulesPanel,
+    dnsPanel,
+    el('details', {class: 'export-template'}, [el('summary', {text: '高级：原始模板 JSON（与上方可视化面板双向同步）'}), area]),
     tsGuide,
-    actions(button('套用推荐预设', () => run('preset')), valid, button('立即重建', () => run('build'), {title: '使用已保存的配置重建'}), save),
+    actions(resetPresetBtn, valid, button('立即重建', () => run('build'), {title: '使用已保存的配置重建'}), save),
   );
   card.append(head, message, content);
 
