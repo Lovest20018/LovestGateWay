@@ -11,6 +11,68 @@ export function parseTemplate(text) {
   return value;
 }
 
+function splitCsv(text) {
+  return String(text||'').split(/[,，\n]+/).map(s=>s.trim()).filter(Boolean);
+}
+
+export function buildBettboxTsOverride({mode='oauth',tag='tag:bettbox',subnets='',derpDomains='',derpIps=''}={}) {
+  const authKey=mode==='oauth'
+    ? 'tskey-client-REPLACE_ME?ephemeral=false&preauthorized=true'
+    : mode==='auth' ? 'tskey-auth-REPLACE_ME' : '';
+  const tags=mode==='oauth' ? splitCsv(tag||'tag:bettbox') : [];
+  const homeSubnets=splitCsv(subnets);
+  const domains=splitCsv(derpDomains);
+  const ips=splitCsv(derpIps);
+  const authComment=mode==='oauth'
+    ? '// 替换为 Tailscale 后台 OAuth Client Secret（永不过期，需在 ACL 配置 tagOwners）'
+    : mode==='auth'
+      ? '// 替换为 Tailscale 后台生成的 Reusable Auth Key'
+      : '// 留空时首次访问内网会在 Bettbox 日志打印交互登录链接';
+  return [
+    'function main(config) {',
+    `  ${authComment}`,
+    `  const TS_AUTH_KEY = ${JSON.stringify(authKey)};`,
+    `  const TS_TAGS = ${JSON.stringify(tags)};`,
+    `  const DERP_DOMAINS = ${JSON.stringify(domains)};`,
+    `  const DERP_IPS = ${JSON.stringify(ips)};`,
+    `  const HOME_SUBNETS = ${JSON.stringify(homeSubnets)};`,
+    '',
+    '  const tsNode = {',
+    '    name: "tailscale",',
+    '    type: "tailscale",',
+    '    "state-dir": "./tailscale",',
+    '    ephemeral: false,',
+    '    udp: true,',
+    '    "accept-routes": true,',
+    '  };',
+    '  if (TS_AUTH_KEY) tsNode["auth-key"] = TS_AUTH_KEY;',
+    '  if (TS_TAGS.length) tsNode["advertise-tags"] = TS_TAGS;',
+    '',
+    '  config.proxies = [tsNode, ...(config.proxies || []).filter((p) => p?.name !== "tailscale")];',
+    '',
+    '  const tsGroup = { name: "🏠 内网·TS", type: "select", proxies: ["tailscale", "DIRECT"] };',
+    '  const groups = (config["proxy-groups"] || []).filter((g) => g?.name !== "🏠 内网·TS");',
+    '  groups.splice(Math.min(1, groups.length), 0, tsGroup);',
+    '  config["proxy-groups"] = groups;',
+    '',
+    '  config.dns = config.dns || {};',
+    '  const extraFilters = ["tailscale.com", "+.tailscale.com", "+.tailscale.io", ...DERP_DOMAINS];',
+    '  config.dns["fake-ip-filter"] = Array.from(new Set([...(config.dns["fake-ip-filter"] || []), ...extraFilters]));',
+    '',
+    '  const tsRules = [',
+    '    ...DERP_DOMAINS.map((d) => `DOMAIN,${d},DIRECT`),',
+    '    ...DERP_IPS.map((ip) => `IP-CIDR,${ip},DIRECT,no-resolve`),',
+    '    "IP-CIDR,100.64.0.0/10,🏠 内网·TS,no-resolve",',
+    '    "IP-CIDR6,fd7a:115c:a1e0::/48,🏠 内网·TS,no-resolve",',
+    '    "DOMAIN-SUFFIX,ts.net,🏠 内网·TS",',
+    '    ...HOME_SUBNETS.map((cidr) => `IP-CIDR,${cidr},🏠 内网·TS,no-resolve`),',
+    '  ];',
+    '  config.rules = [...tsRules, ...(config.rules || [])];',
+    '  return config;',
+    '}',
+  ].join('\n');
+}
+
 export function clientExportCard(el,button,request,currentSources=()=>[]) {
   const card=el('details',{class:'editor-section client-export'});
   const message=el('p',{class:'export-msg',role:'status'});
@@ -33,11 +95,12 @@ export function clientExportCard(el,button,request,currentSources=()=>[]) {
     link.type=link.type==='text'?'password':'text';
     show.textContent=link.type==='text'?'隐藏':'显示';
   });
-  const copy=button('复制链接',async()=>{
-    if(!link.value)return;
-    try { await navigator.clipboard.writeText(link.value);showMessage('只读链接已复制。'); }
-    catch { link.focus();link.select();showMessage(document.execCommand('copy')?'只读链接已复制。':'请手动复制所选链接。'); }
-  });
+  const copyText=async(target,okText)=>{
+    if(!target.value)return;
+    try { await navigator.clipboard.writeText(target.value);showMessage(okText); }
+    catch { target.focus();target.select();showMessage(document.execCommand('copy')?okText:'请手动复制所选内容。'); }
+  };
+  const copy=button('复制链接',()=>copyText(link,'只读链接已复制。'));
   const rotate=button('轮换 Token',async()=>{
     if(await confirmAction('旧链接将立即失效，已连接的客户端需要换用新链接。',{title:'轮换只读 Token',accept:'确认轮换',trigger:rotate}))
       run('rotate-token');
@@ -128,9 +191,72 @@ export function clientExportCard(el,button,request,currentSources=()=>[]) {
       }
     }finally{busy=false;content.disabled=false;}
   }
+
+  // Local-only Bettbox Tailscale override helper (never sent to gateway)
+  const tsMode=el('select',{class:'input','aria-label':'Tailscale 认证方式'},[
+    el('option',{value:'oauth',text:'OAuth Key（永不过期，双端恢复推荐）'}),
+    el('option',{value:'auth',text:'普通 Auth Key（90 天）'}),
+    el('option',{value:'interactive',text:'留空（首次日志登录）'}),
+  ]);
+  const tsTag=input('text',{value:'tag:bettbox',placeholder:'tag:bettbox'});
+  const tsTagField=field('OAuth Tag（advertise-tags）',tsTag);
+  const tsSubnets=input('text',{placeholder:'可选，如 192.168.50.0/24（多个逗号分隔）'});
+  const tsDerpDomains=input('text',{placeholder:'可选，如 derp.example.com'});
+  const tsDerpIps=input('text',{placeholder:'可选，如 203.0.113.10/32'});
+  const tsScript=el('pre',{class:'export-code','aria-label':'Bettbox Tailscale 全局覆写脚本'});
+  const refreshTsScript=()=>{
+    tsTagField.hidden=tsMode.value!=='oauth';
+    tsScript.textContent=buildBettboxTsOverride({
+      mode:tsMode.value,tag:tsTag.value,subnets:tsSubnets.value,
+      derpDomains:tsDerpDomains.value,derpIps:tsDerpIps.value,
+    });
+  };
+  for(const ctrl of [tsMode,tsTag,tsSubnets,tsDerpDomains,tsDerpIps]){
+    ctrl.addEventListener('input',refreshTsScript);
+    ctrl.addEventListener('change',refreshTsScript);
+  }
+  refreshTsScript();
+  const tsCopyNote=el('span',{role:'status'});
+  const copyTsScript=button('复制覆写脚本',async()=>{
+    try { await navigator.clipboard.writeText(tsScript.textContent);tsCopyNote.textContent='覆写脚本已复制。'; }
+    catch {
+      const range=document.createRange();range.selectNodeContents(tsScript);
+      const sel=window.getSelection();sel.removeAllRanges();sel.addRange(range);
+      tsCopyNote.textContent=document.execCommand('copy')?'覆写脚本已复制。':'请手动复制所选脚本。';
+      sel.removeAllRanges();
+    }
+  });
+  const tsSteps=el('ol',{class:'export-steps'},[
+    el('li',{text:'客户端安装 Bettbox Standard 版，导入上方只读订阅链接（订阅中不含 Tailscale 私钥）。'}),
+    el('li',{text:'在 Bettbox「覆写脚本（JavaScript）」中新建全局覆写并粘贴下方脚本，按注释替换为自己的 Tailscale Key（下方参数仅在浏览器本地生成脚本，不上传也不保存到网关）。'}),
+    el('li',{text:'Windows 与 Android 均开启 TUN；如需访问家里内网段，在 Bettbox「绕过局域网」中移除对应网段（如 192.168.0.0/16），最后用 WebDAV 备份即可双端一键恢复。'}),
+  ]);
+  const tsGuide=el('details',{class:'export-ts-guide'},[
+    el('summary',{text:'Bettbox 接入说明与 Tailscale 全局覆写脚本'}),
+    tsSteps,
+    el('div',{class:'export-grid'},[
+      field('认证方式',tsMode),tsTagField,
+      field('家里内网网段（可选）',tsSubnets),
+      field('自建 DERP 域名（可选）',tsDerpDomains),
+      field('自建 DERP 公网 IP（可选）',tsDerpIps),
+    ]),
+    tsScript,
+    el('div',{class:'export-actions'},[copyTsScript,tsCopyNote]),
+  ]);
+
   const actions=(...items)=>el('div',{class:'export-actions'},items);
-  const linkBox=el('div',{class:'export-link-box'},[
+  const jumpTs=button('Bettbox 接入与 TS 覆写说明 →',()=>{
+    tsGuide.open=true;
+    tsGuide.setAttribute('tabindex','-1');
+    tsGuide.focus({preventScroll:true});
+    tsGuide.scrollIntoView({block:'nearest'});
+  },{class:'btn btn-ghost btn-sm'});
+  const linkHead=el('div',{class:'export-link-head'},[
     el('span',{text:'只读订阅链接（填到 Bettbox / Mihomo 客户端，仅允许读取快照）'}),
+    jumpTs,
+  ]);
+  const linkBox=el('div',{class:'export-link-box'},[
+    linkHead,
     actions(link,show,copy,rotate),
   ]);
   content.append(
@@ -143,6 +269,7 @@ export function clientExportCard(el,button,request,currentSources=()=>[]) {
     linkBox,
     sources,
     el('details',{class:'export-template'},[el('summary',{text:'DNS、策略组与 .mrs 分流模板（JSON）'}),area]),
+    tsGuide,
     actions(button('套用推荐预设',()=>run('preset')),valid,button('立即重建',()=>run('build'),{title:'使用已保存的配置重建'}),save),
   );
   card.append(el('summary',{text:'客户端订阅导出（Bettbox / Mihomo）'}),message,content);
