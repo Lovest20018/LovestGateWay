@@ -22,6 +22,8 @@ import {
   deleteGroup,
   deleteRuleAt,
   enableCatalogRuleSet,
+  followsSources,
+  setSourceEnabled,
   inferPresetOptions,
   mergeRecommendedFakeIpFilters,
   mergeSources,
@@ -228,7 +230,7 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   function refreshValidationAndDirty({syncJson = true} = {}) {
     if (!state) return;
-    if (syncJson) {
+    if (syncJson && !rawJsonInvalid) {
       area.value = JSON.stringify(templatePart(state), null, 2);
       rawJsonInvalid = false;
     }
@@ -252,6 +254,7 @@ export function clientExportCard({request, currentSources = () => []}) {
   }
 
   function commitVisualChange({rerender = true} = {}) {
+    ruleProxy.value = state.rule_provider_proxy;
     refreshValidationAndDirty({syncJson: true});
     if (rerender) renderVisualSections();
   }
@@ -263,11 +266,19 @@ export function clientExportCard({request, currentSources = () => []}) {
   ruleProxy.oninput = () => { if (!state) return; state.rule_provider_proxy = ruleProxy.value.trim(); refreshValidationAndDirty({syncJson: false}); };
   rulePrefix.oninput = () => { if (!state) return; state.rule_provider_url_prefix = rulePrefix.value.trim(); refreshValidationAndDirty({syncJson: false}); };
 
+  function lockVisualEditors(locked) {
+    for (const panel of [deliveryPanel, groupsPanel, rulesPanel, dnsPanel]) panel.inert = locked;
+    resetPresetBtn.disabled = locked;
+    if (locked) dirtyBadge.hidden = false;
+  }
+
   area.oninput = () => {
+    const previous = state;
     try {
       const parsed = parseTemplate(area.value);
       rawJsonInvalid = false;
       if (state) {
+        state = {...state};
         state.dns = parsed.dns;
         state.proxy_groups = parsed.proxy_groups;
         state.rule_providers = parsed.rule_providers;
@@ -276,7 +287,10 @@ export function clientExportCard({request, currentSources = () => []}) {
         renderVisualSections();
       }
       refreshValidationAndDirty({syncJson: false});
+      lockVisualEditors(false);
     } catch (error) {
+      state = previous;
+      lockVisualEditors(true);
       rawJsonInvalid = true;
       valid.textContent = error instanceof SyntaxError ? 'JSON 格式错误，请检查引号、逗号和括号。' : error.message;
       valid.dataset.invalid = 'true';
@@ -326,7 +340,7 @@ export function clientExportCard({request, currentSources = () => []}) {
     list.forEach((row, index) => {
       const active = input('checkbox', {'aria-label': '使用 ' + row.name});
       active.checked = row.enabled !== false;
-      active.onchange = () => { row.enabled = active.checked; commitVisualChange({rerender: false}); };
+      active.onchange = () => { setSourceEnabled(state, row, active.checked); commitVisualChange(); };
       const prefix = input('text', {value: row.prefix ?? ''});
       prefix.oninput = () => { row.prefix = prefix.value; commitVisualChange({rerender: false}); };
       const min = input('number', {min: 1, value: row.min_nodes ?? 1});
@@ -400,22 +414,31 @@ export function clientExportCard({request, currentSources = () => []}) {
         : (group.source_filter?.sources || [])
     );
     const allSrcNames = (state.sources || []).map(s => s.name);
+    const follow = input('checkbox');
+    follow.checked = splitBySource ? followsSources(state, entry) : !selectedSources.size;
+    follow.onchange = () => {
+      if (follow.checked) selectedSources.clear();
+      else if (!selectedSources.size) allSrcNames.forEach(n => selectedSources.add(n));
+      applyRegionEdits({rerender: true});
+    };
     const sourceChips = el('div', {class: 'export-chip-bar'});
     for (const srcName of allSrcNames) {
-      const checked = selectedSources.size === 0 || selectedSources.has(srcName);
+      const checked = follow.checked || selectedSources.has(srcName);
       const cb = el('input', {type: 'checkbox', checked});
       cb.onchange = () => {
-        if (selectedSources.size === 0) allSrcNames.forEach(n => selectedSources.add(n));
+        if (follow.checked) allSrcNames.forEach(n => selectedSources.add(n));
+        follow.checked = false;
         if (cb.checked) selectedSources.add(srcName);
         else selectedSources.delete(srcName);
-        applyRegionEdits();
+        if (!selectedSources.size) { cb.checked = true; selectedSources.add(srcName); }
+        applyRegionEdits({rerender: true});
       };
       sourceChips.append(el('label', {class: 'export-chip-check'}, [cb, el('span', {text: srcName})]));
     }
 
-    let currentIcon = group.icon || '';
+    const currentIcon = group.icon || '';
     const applyRegionEdits = ({rerender = false} = {}) => {
-      const chosen = selectedSources.size && selectedSources.size < allSrcNames.length ? [...selectedSources] : [];
+      const chosen = follow.checked ? [] : [...selectedSources];
       syncRegionGroup(state, group.name, {
         type: modeSelect.value,
         icon: currentIcon,
@@ -433,21 +456,47 @@ export function clientExportCard({request, currentSources = () => []}) {
       commitVisualChange({rerender});
     };
 
-    modeSelect.onchange = () => applyRegionEdits({rerender: true});
-    intInput.onchange = () => applyRegionEdits();
-    tolInput.onchange = () => applyRegionEdits();
+    modeSelect.onchange = () => {
+      group.type = modeSelect.value;
+      normalizeGroupProbeFields(group);
+      commitVisualChange();
+    };
+    intInput.onchange = () => { group.interval = Math.max(30, Number(intInput.value) || 300); commitVisualChange({rerender:false}); };
+    tolInput.onchange = () => { group.tolerance = Math.max(0, Number(tolInput.value) || 0); commitVisualChange({rerender:false}); };
     splitSwitch.onchange = () => applyRegionEdits({rerender: true});
-    subModeSelect.onchange = () => applyRegionEdits({rerender: true});
-    subIntInput.onchange = () => applyRegionEdits();
-    subTolInput.onchange = () => applyRegionEdits();
-    includeInput.onchange = () => applyRegionEdits();
-    excludeInput.onchange = () => applyRegionEdits();
+    subModeSelect.onchange = () => {
+      for (const child of children) {
+        child.type = subModeSelect.value;
+        normalizeGroupProbeFields(child, {isSub:true});
+      }
+      commitVisualChange();
+    };
+    subIntInput.onchange = () => {
+      for (const child of children) if (child.type !== 'select') child.interval = Math.max(30, Number(subIntInput.value) || 300);
+      commitVisualChange({rerender:false});
+    };
+    subTolInput.onchange = () => {
+      for (const child of children) if (child.type === 'url-test') child.tolerance = Math.max(0, Number(subTolInput.value) || 0);
+      commitVisualChange({rerender:false});
+    };
+    function changeFilter(key, value) {
+      for (const item of splitBySource ? children : [group]) {
+        if (value) item.source_filter[key] = value;
+        else delete item.source_filter[key];
+      }
+      commitVisualChange({rerender:false});
+    }
+    includeInput.onchange = () => changeFilter('include_regex', includeInput.value.trim());
+    excludeInput.onchange = () => changeFilter('exclude_regex', excludeInput.value.trim());
 
     editorBox.append(
       el('div', {class: 'export-rename-row'}, [field('组名称', nameInput), renameBtn]),
       el('div', {class: 'editor-field'}, [
         el('span', {text: '策略组图标'}),
-        buildIconPicker(currentIcon, nextUrl => { currentIcon = nextUrl; applyRegionEdits({rerender: true}); }),
+        buildIconPicker(currentIcon, nextUrl => {
+          if (nextUrl) group.icon = nextUrl; else delete group.icon;
+          commitVisualChange();
+        }),
       ]),
     );
     const gridItems = [field('外层模式', modeSelect)];
@@ -471,7 +520,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       }
       if (allSrcNames.length) {
         editorBox.append(el('div', {class: 'editor-field'}, [
-          el('span', {text: '参与筛选的订阅源（全选或留空表示全部已启用订阅）'}),
+          el('label', {}, [follow, ' 自动跟随新启用的订阅源（取消后手动指定）']),
           sourceChips,
         ]));
       }
@@ -715,11 +764,19 @@ export function clientExportCard({request, currentSources = () => []}) {
       spellcheck: 'false',
       placeholder: '每行一条，支持直接粘贴域名、IP/CIDR 或完整 Clash 规则，例如：\ncompany.internal\n10.20.0.0/16\nDOMAIN-SUFFIX,my-nas.example,DIRECT',
     });
-    const previewNote = el('p', {class: 'export-hint', text: '粘贴域名或网段后将自动识别类型，并插入到所有 .mrs 规则集之前（最高优先级）。'});
+    const previewNote = el('pre', {class: 'export-code export-code-sm', text: '已有目标会保留，未知目标会跳过。新增规则插入首个规则集之前。'});
+    const preview = () => {
+      const draft = cloneJson(state);
+      const result = batchAddCustomRules(draft, pasteArea.value, {target:targetSelect.value});
+      const original = new Set(state.rules);
+      previewNote.textContent = ['预计新增 ' + result.added + ' 条，重复 ' + result.skipped + ' 条，无效 ' + result.invalid + ' 条',
+        ...draft.rules.filter(line => !original.has(line))].join('\n');
+    };
+    pasteArea.oninput = targetSelect.onchange = preview;
     const submitBtn = button('批量添加规则', () => {
       const result = batchAddCustomRules(state, pasteArea.value, {
         target: targetSelect.value,
-        alsoFakeIpFilter: skipFakeIp.checked && targetSelect.value === 'DIRECT',
+        alsoFakeIpFilter: skipFakeIp.checked,
       });
       dialog.close();
       showMessage(`批量导入完成：新增 ${result.added} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}${result.invalid ? `，忽略无效 ${result.invalid} 条` : ''}。`);
@@ -760,6 +817,9 @@ export function clientExportCard({request, currentSources = () => []}) {
 
     // 1. Custom priority rules (top)
     customRulesHost.replaceChildren();
+    if (customRules.at(-1)?.index > ruleSetRules[0]?.index) {
+      customRulesHost.append(el('p', {role:'alert', text:'自定义规则与规则集交错，按 # 序号依次生效。请在高级 JSON 中调整跨区顺序。'}));
+    }
     const filterBar = el('div', {class: 'export-rule-filter-bar'}, [
       ...[
         ['all', `全部 (${customRules.length})`],
@@ -835,7 +895,7 @@ export function clientExportCard({request, currentSources = () => []}) {
           if (updateRuleTargetAt(state, item.index, inlineTarget.value)) commitVisualChange();
         };
         listWrap.append(el('div', {class: 'export-rule-row'}, [
-          el('span', {class: 'badge export-rule-kind-badge', text: item.kind}),
+          el('span', {class: 'badge export-rule-kind-badge', text: '#' + (item.index + 1) + ' ' + item.kind}),
           el('span', {class: 'export-rule-value mono', text: item.structured ? item.payload + (item.noResolve ? ' · no-resolve' : '') : item.raw}),
           inlineTarget,
           el('div', {class: 'export-mini-tools'}, [
@@ -865,7 +925,7 @@ export function clientExportCard({request, currentSources = () => []}) {
         mrsList.append(el('div', {class: 'export-rule-row'}, [
           el('span', {class: 'badge export-rule-kind-badge', text: item.provider?.behavior === 'ipcidr' ? 'IP' : '域名'}),
           el('span', {class: 'export-rule-value'}, [
-            el('strong', {text: meta ? `${meta.label} (${item.key})` : item.key}),
+            el('strong', {text: '#' + (item.index + 1) + ' ' + (meta ? `${meta.label} (${item.key})` : item.key)}),
             item.provider?.url ? el('small', {class: 'export-mrs-url', text: item.provider.url}) : '',
           ]),
           inlineTarget,
@@ -1058,7 +1118,7 @@ export function clientExportCard({request, currentSources = () => []}) {
           enabled: enabled.checked,
           profile_name: profile.value.trim(),
           update_interval_hours: Number(interval.value),
-          rule_provider_proxy: ruleProxy.value.trim(),
+          rule_provider_proxy: state.rule_provider_proxy,
           rule_provider_url_prefix: rulePrefix.value.trim(),
           sources: (state?.sources || []).map((row, idx) => ({
             ...row,
@@ -1231,7 +1291,7 @@ export function clientExportCard({request, currentSources = () => []}) {
   const rulesPanel = el('details', {class: 'export-panel', open: true}, [
     el('summary', {}, [el('span', {text: '分流规则与直连白名单'}), rulesCountBadge]),
     el('div', {class: 'export-panel-body'}, [
-      el('h3', {class: 'export-subhead', text: '1. 自定义优先规则（优先于所有规则集，推荐在此配置直连白名单）'}),
+      el('h3', {class: 'export-subhead', text: '1. 自定义规则（新增规则插入首个规则集之前）'}),
       customRulesHost,
       el('h3', {class: 'export-subhead', text: '2. .mrs 规则集分流映射'}),
       mrsRulesHost,

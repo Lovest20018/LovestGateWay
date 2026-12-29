@@ -21,6 +21,7 @@ import {
   removeFakeIpFilter,
   renameGroup,
   setMatchTarget,
+  setSourceEnabled,
   syncRegionGroup,
   updateRuleTargetAt,
   validateExportConfig,
@@ -102,6 +103,49 @@ test('inferPresetOptions detects region/sub modes, probe intervals and icons', (
     tolerance: 80,
     include_icons: false,
   });
+});
+
+test('batch keeps explicit targets and filters only effective DIRECT domains', () => {
+  const cfg = sampleConfig();
+  const result = batchAddCustomRules(cfg, [
+    'DOMAIN,a.example,DIRECT', '- "DOMAIN,b.example,REJECT"', 'c.example',
+    'DOMAIN,d.example,Missing', 'DOMAIN-REGEX,^foo$', 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
+  ].join('\n'), {target:'AI', alsoFakeIpFilter:true});
+  assert.deepEqual(result, {added:5, skipped:0, invalid:1});
+  assert.deepEqual(cfg.rules.slice(0,5), [
+    'DOMAIN,a.example,DIRECT','DOMAIN,b.example,REJECT','DOMAIN-SUFFIX,c.example,AI',
+    'DOMAIN-REGEX,^foo$,AI','IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
+  ]);
+  assert.deepEqual(cfg.dns.fake_ip_filter, ['*.lan', 'a.example']);
+});
+
+test('source selection preserves per-child tuning and manual membership', () => {
+  const cfg = sampleConfig();
+  const beta = cfg.proxy_groups[2];
+  beta.source_filter.include_regex = 'Hong';
+  beta.url = 'https://example.org/probe';
+  beta.interval = 700;
+  const before = structuredClone(beta);
+  syncRegionGroup(cfg, '香港', {splitBySource:true, sources:['alpha','beta']});
+  assert.deepEqual(cfg.proxy_groups.find(g => g.name === beta.name), before);
+  addRegionGroup(cfg, {name:'台湾', regex:'TW'});
+  cfg.sources = mergeSources(cfg.sources, ['gamma']);
+  setSourceEnabled(cfg, cfg.sources[2], true);
+  assert.ok(!cfg.proxy_groups.some(g => g.name === '香港 · gamma'));
+  assert.equal(cfg.proxy_groups.find(g => g.name === '台湾 · gamma').source_filter.include_regex, 'TW');
+  setSourceEnabled(cfg, cfg.sources[2], false);
+  setSourceEnabled(cfg, cfg.sources[2], true);
+  assert.equal(cfg.proxy_groups.filter(g => g.name === '台湾 · gamma').length, 1);
+});
+
+test('detect cycles and unreachable rules without reordering mixed priorities', () => {
+  const cfg = sampleConfig();
+  cfg.proxy_groups[0].proxies.push('AI');
+  cfg.rules.splice(1,0,'DOMAIN,a.example,DIRECT');
+  assert.equal(partitionRules(cfg).customRules[0].index,1);
+  assert.match(validateExportConfig(cfg).join(), /循环引用/);
+  cfg.rules.unshift('MATCH,DIRECT');
+  assert.match(validateExportConfig(cfg).join(), /MATCH/);
 });
 
 test('computeBypassCidrs subtracts home LAN subnet from RFC1918 private blocks', () => {

@@ -353,6 +353,7 @@ def expand_groups(templates, nodes):
     result, removed, optional = [], set(), set()
     for template in templates:
         group = deepcopy(template)
+        group.pop('follow_sources', None)  # Editor preference, not a Mihomo field.
         match = group.pop('source_filter', None)
         if group.pop('optional', match is not None):
             optional.add(group['name'])

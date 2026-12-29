@@ -276,6 +276,28 @@ export function normalizeGroupProbeFields(group, {interval = 300, tolerance = 50
   }
 }
 
+export function followsSources(config, {group, children}) {
+  if (typeof group.follow_sources === 'boolean') return group.follow_sources;
+  const selected = new Set(children.flatMap(c => c.source_filter.sources || []));
+  return config.sources.every(s => s.enabled === false || selected.has(s.name));
+}
+
+export function setSourceEnabled(config, row, enabled) {
+  for (const entry of classifyGroups(config).regionGroups) {
+    const {group, children, splitBySource} = entry;
+    if (!splitBySource) continue;
+    group.follow_sources = followsSources(config, entry);
+    if (!enabled || !group.follow_sources || children.some(c => c.source_filter.sources?.includes(row.name))) continue;
+    const child = structuredClone(children[0]);
+    child.name = group.name + ' · ' + row.name;
+    child.source_filter.sources = [row.name];
+    config.proxy_groups.splice(config.proxy_groups.indexOf(group), 0, child);
+    const position = children.findIndex(c => config.sources.findIndex(s => s.name === c.source_filter.sources?.[0]) > config.sources.indexOf(row));
+    group.proxies.splice(position < 0 ? group.proxies.length : position, 0, child.name);
+  }
+  row.enabled = enabled;
+}
+
 export function syncRegionGroup(config, groupName, settings) {
   const groups = config.proxy_groups || [];
   const idx = groups.findIndex(g => g.name === groupName);
@@ -316,17 +338,23 @@ export function syncRegionGroup(config, groupName, settings) {
   }
 
   if (splitBySource) {
+    outer.follow_sources = !sources.length;
     delete outer.source_filter;
     outer.optional = true;
-    const enabledNames = (config.sources || [])
-      .filter(s => s.enabled !== false)
+    const sourceNames = [...(config.sources || [])]
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .map(s => s.name);
-    const chosen = sources.length ? enabledNames.filter(n => sources.includes(n)) : enabledNames;
-    const activeSources = chosen.length ? chosen : (sources.length ? sources : (config.sources || []).map(s => s.name));
+    const activeSources = sources.length ? sourceNames.filter(n => sources.includes(n)) : sourceNames;
     const newChildren = [];
     const childNames = [];
     for (const srcName of activeSources) {
+      const existing = groups.find(g => oldChildren.has(g.name) && g.source_filter.sources?.length === 1 &&
+        g.source_filter.sources[0] === srcName);
+      if (existing) {
+        childNames.push(existing.name);
+        newChildren.push(existing);
+        continue;
+      }
       const childName = `${outer.name} · ${srcName}`;
       childNames.push(childName);
       const filter = {sources: [srcName]};
@@ -346,6 +374,7 @@ export function syncRegionGroup(config, groupName, settings) {
     outer.proxies = childNames;
     kept.splice(outerIdx, 0, ...newChildren);
   } else {
+    delete outer.follow_sources;
     delete outer.proxies;
     const filter = {};
     if (sources.length) filter.sources = [...sources];
@@ -653,9 +682,13 @@ export function batchAddCustomRules(config, rawText, {target = 'DIRECT', alsoFak
       invalid++;
       continue;
     }
-    const lineTarget = item.target && knownTargets.includes(item.target) ? item.target : target;
+    const normalized = item.raw.replace(/^-\s+/, '').replace(/^['"]|['"]$/g, '').trim();
+    const original = parseRuleLine(normalized);
+    const explicit = original.kind === item.kind && !original.invalid && original.target.toLowerCase() !== 'no-resolve' ? original.target : '';
+    const lineTarget = explicit || target;
+    if (!knownTargets.includes(lineTarget) || item.selected === false) { invalid++; continue; }
     const line = item.preserveRaw
-      ? item.raw
+      ? (explicit ? normalized : item.rawTemplate.replace(/__TARGET__$/, () => lineTarget))
       : formatRuleLine({kind: item.kind, payload: item.payload, target: lineTarget, extra: item.extra || ''});
     if (!item.preserveRaw) {
       const check = validateStructuredRule({kind: item.kind, payload: item.payload, target: lineTarget, extra: item.extra || ''});
@@ -665,7 +698,7 @@ export function batchAddCustomRules(config, rawText, {target = 'DIRECT', alsoFak
     existing.add(line);
     rules.splice(insertAt++, 0, line);
     added++;
-    if (alsoFakeIpFilter && !item.preserveRaw) maybeAppendFakeIpFilter(config, item.kind, item.payload);
+    if (alsoFakeIpFilter && lineTarget === 'DIRECT' && !item.preserveRaw) maybeAppendFakeIpFilter(config, item.kind, item.payload);
   }
   config.rules = rules;
   return {added, skipped, invalid};
@@ -808,6 +841,20 @@ export function validateExportConfig(config) {
     }
   }
   const validTargets = new Set([...names, ...BUILTIN_CLIENT_TARGETS]);
+  const graph = new Map(groups.map(g => [g.name, g.proxies || []]));
+  const visiting = new Set(), visited = new Set();
+  function visit(name) {
+    if (visited.has(name) || !graph.has(name)) return;
+    if (visiting.has(name)) {
+      issues.push('策略组存在循环引用：' + [...visiting, name].join(' → '));
+      return;
+    }
+    visiting.add(name);
+    for (const member of graph.get(name)) visit(member);
+    visiting.delete(name);
+    visited.add(name);
+  }
+  for (const name of graph.keys()) visit(name);
   const rules = Array.isArray(config.rules) ? config.rules : [];
   let hasMatch = false;
   for (const line of rules) {
@@ -818,6 +865,8 @@ export function validateExportConfig(config) {
     if (line.trim().toUpperCase().startsWith('MATCH,')) hasMatch = true;
   }
   if (!hasMatch) issues.push('缺少兜底规则（MATCH）。');
+  else if (!rules.at(-1).startsWith('MATCH,') || rules.filter(r => /^MATCH,/i.test(r.trim())).length !== 1)
+    issues.push('只能有一条 MATCH，且必须位于最后。');
   if (config.rule_provider_proxy && !validTargets.has(config.rule_provider_proxy)) {
     issues.push(`规则集下载代理「${config.rule_provider_proxy}」不存在。`);
   }
