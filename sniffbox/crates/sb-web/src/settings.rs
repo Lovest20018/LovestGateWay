@@ -7,6 +7,11 @@ pub(crate) const PORT: u16 = 8790;
 
 fn target(method: &str, path: &str) -> Option<String> {
     let fixed = match (method, path) {
+        ("GET", "/sniffbox/settings/client-export") => Some("/api/client-export"),
+        ("POST", "/sniffbox/settings/client-export") => Some("/api/client-export"),
+        ("POST", "/sniffbox/settings/client-export/build") => Some("/api/client-export/build"),
+        ("POST", "/sniffbox/settings/client-export/rotate-token") => Some("/api/client-export/rotate-token"),
+        ("POST", "/sniffbox/settings/client-export/preset") => Some("/api/client-export/preset"),
         ("GET", "/sniffbox/settings/config") => Some("/api/config"),
         ("GET", "/sniffbox/settings/status") => Some("/api/status"),
         ("GET", "/sniffbox/settings/policy") => Some("/api/policy"),
@@ -115,7 +120,10 @@ mod tests {
             assert!(target("POST", &format!("/sniffbox/settings/{suffix}")).is_none());
             assert!(target("GET", &format!("/sniffbox/settings/{suffix}?path=/etc/shadow")).is_none());
         }
-        for suffix in ["backups/list", "restore/preview", "recover/preview"] {
+        for method in ["GET", "POST"] {
+            assert_eq!(target(method, "/sniffbox/settings/client-export").as_deref(), Some("/api/client-export"));
+        }
+        for suffix in ["client-export/build", "client-export/rotate-token", "client-export/preset", "backups/list", "restore/preview", "recover/preview"] {
             assert_eq!(target("POST", &format!("/sniffbox/settings/{suffix}")).as_deref(),
                        Some(format!("/api/{suffix}").as_str()));
             assert!(target("GET", &format!("/sniffbox/settings/{suffix}")).is_none());

@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
+import re
 
-from manage_common import ManagementError, atomic_write, operation_lock, require_idle, write_json, digest
+from manage_common import ManagementError, read_bytes, atomic_write, operation_lock, require_idle, write_json, digest
 from manage_backup import BackupStore
 
 JOURNAL = 'var/lib/lovestgw/admin/transaction.json'
@@ -65,6 +67,7 @@ def render_effective_candidate(layout, ini, target):
 
 
 def generate_ppsub(layout, pid, source, output, env, timeout):
+    env['PPGW_STATIC_SUBS_DIR'] = str(layout.path(STATIC_DIR))
     binary = layout.path('usr/local/lib/lovestgw/bin/sniffbox')
     subprocess.run(['nsenter', '-t', pid, '-m', '--', str(binary), 'ppgw', '-ppsub', str(source),
                     '-output', str(output)], env=env, check=True, timeout=timeout,
@@ -116,13 +119,115 @@ CACHE = 'var/lib/lovestgw/subscriptions'
 MAX_CACHE_BYTES = 32 * 1024 * 1024
 
 
-def fetch_candidate(layout, pid, work, source, ini, configured, selected):
+STATIC_DIR = 'etc/lovestgw/files/static-subs'
+STATIC_LIMIT = 1024 * 1024
+UPLOAD_LIMIT = 4 * STATIC_LIMIT
+
+
+def static_path(filename):
+    if (not isinstance(filename, str) or '..' in filename
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.ya?ml', filename)):
+        raise ManagementError('INVALID_STATIC_SUB')
+    return f'{STATIC_DIR}/{filename}'
+
+
+def parse_subscription(raw, limit):
+    import yaml
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= limit:
+        raise ManagementError('INVALID_SUBSCRIPTION_SIZE')
+    try:
+        doc = yaml.load(raw.decode('utf-8'), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+    except (yaml.YAMLError, ValueError, RecursionError):
+        raise ManagementError('INVALID_SUBSCRIPTION_YAML') from None
+    nodes = doc.get('proxies') if isinstance(doc, dict) else None
+    if not isinstance(nodes, list):
+        raise ManagementError('INVALID_SUBSCRIPTION_YAML')
+    doc['proxies'] = [p for p in nodes if isinstance(p, dict)
+                      and all(isinstance(p.get(k), str) and p[k].strip() for k in ('name', 'type', 'server'))]
+    if not doc['proxies']:
+        raise ManagementError('SUBSCRIPTION_NODES_UNAVAILABLE')
+    return doc
+
+
+def read_static(layout, filename):
+    return parse_subscription(read_bytes(layout, static_path(filename), limit=STATIC_LIMIT), STATIC_LIMIT)
+
+
+def static_info(layout, filename):
+    doc = read_static(layout, filename)
+    return {'filename': filename, 'nodes': len(doc['proxies']),
+            'mtime': int(layout.path(static_path(filename)).stat().st_mtime)}
+
+
+def list_static(layout):
+    directory = layout.path(STATIC_DIR)
+    result = []
+    if directory.is_dir():
+        for path in sorted(directory.iterdir()):
+            try:
+                result.append(static_info(layout, path.name))
+            except (OSError, ManagementError):
+                continue
+    return result
+
+
+def save_static(layout, filename, raw):
+    with operation_lock(layout):
+        require_idle(layout)
+        path = static_path(filename)
+        parse_subscription(raw, STATIC_LIMIT)
+        atomic_write(layout, path, raw, 0o600, preserve_mode=False)
+        return static_info(layout, filename)
+
+
+def delete_static(layout, filename):
+    from manage_subscription_schedule import source_path, providers
+    with operation_lock(layout):
+        require_idle(layout)
+        path = layout.path(static_path(filename))
+        if source_path(layout).is_file() and any(
+                row.get('source_type') == 'static' and row.get('static_file') == filename for row in providers(layout)):
+            raise ManagementError('STATIC_SUB_IN_USE')
+        path.unlink()
+        return {'deleted': filename}
+
+
+def upload_subscription_payload(layout, system, sub_name, raw_bytes, progress=None):
+    from manage_subscription_schedule import providers
+    with operation_lock(layout):
+        require_idle(layout)
+        if not any(row['name'] == sub_name and row.get('source_type') in (None, '', 'url')
+                   and row.get('url') for row in providers(layout)):
+            raise ManagementError('INVALID_SUBSCRIPTION_NAME')
+        parse_subscription(raw_bytes, UPLOAD_LIMIT)
+        return _refresh_nodes(layout, system, [sub_name], progress, 'upload', raw_bytes)
+
+
+def rebuild_client(layout):
+    try:
+        from client_export import rebuild_if_enabled
+        rebuild_if_enabled(layout)
+    except Exception:
+        log.warning('Client export failed; gateway subscription retained')
+
+
+def fetch_candidate(layout, pid, work, source, ini, configured, selected, upload=None):
     """Read fallback nodes separately. Only files from this run can be published."""
     from manage_subscription_schedule import identity
+    (work / 'retry').mkdir(mode=0o700)
     stage = work / 'cache'
     stage.mkdir(mode=0o700)
     output = work / 'candidate.yaml'
-    env = dict(os.environ, PPGW_SUB_CACHE_DIR=str(stage), PPGW_SUB_CACHE_ONLY='0',
+    selected = [p['name'] for p in configured if p['name'] in selected and p.get('source_type') != 'static']
+    if upload is not None:
+        provider = next(p for p in configured if p['name'] == selected[0])
+        staged = {'version': 1, 'name': provider['name'], 'url_sha256': digest(provider['url'].encode()),
+                  'saved_at': int(time.time()), 'raw_yaml': upload.decode(), 'userinfo': None}
+        target = stage / (identity(provider) + '.json')
+        target.write_bytes((json.dumps(staged, ensure_ascii=False) + '\n').encode())
+        target.chmod(0o600)
+    env = dict(os.environ, PPGW_SUB_CACHE_DIR=str(stage), PPGW_SUB_CACHE_ONLY='1' if upload is not None else '0',
+               PPGW_STATIC_SUBS_DIR=str(layout.path(STATIC_DIR)),
                PPGW_SUB_CACHE_FALLBACK=str(layout.path(CACHE)),
                PPGW_SUB_REFRESH_NAMES=json.dumps(selected, ensure_ascii=False),
                ppgw_retry_dir=str(work / 'retry'), dns_burn='yes' if ini['dns_burn'] else 'no',
@@ -137,6 +242,15 @@ def fetch_candidate(layout, pid, work, source, ini, configured, selected):
         checksum = row.pop('payload_sha256', None)
         if row.get('cache_write_failed') and provider['name'] in selected:
             raise ManagementError('SUBSCRIPTION_CACHE_WRITE_FAILED')
+        if provider.get('source_type') == 'static':
+            if row['source'] != 'static' or row.get('nodes', 0) <= 0:
+                raise ManagementError('INVALID_STATIC_SUB')
+            continue
+        if upload is not None and provider['name'] in selected:
+            if row['source'] != 'cache' or row.get('fetched_at') != staged['saved_at']:
+                raise ManagementError('SUBSCRIPTION_CACHE_INVALID')
+            checksum = digest(upload)
+            row['source'] = 'fresh'
         if row['source'] != 'fresh': continue
         filename = identity(provider) + '.json'
         target = stage / filename
@@ -160,6 +274,9 @@ def initial_nodes(layout, system, ini, raw):
     configured = json.loads(raw)['subs']
     missing = []
     for provider in configured:
+        if provider.get('source_type') == 'static':
+            read_static(layout, provider['static_file'])
+            continue
         try:
             saved = saved_projection(layout, identity(provider))
             if (saved['name'] == provider['name'] and saved['url_sha256'] == digest(provider['url'].encode())
@@ -168,7 +285,7 @@ def initial_nodes(layout, system, ini, raw):
         except (OSError, ValueError):
             pass
         missing.append(provider)
-    if len(missing) < len(configured):
+    if len(missing) < sum(p.get('source_type') != 'static' for p in configured):
         # Already viable sources must not silently refresh optional manual subscriptions.
         missing = [row for row in missing if row.get('isforced') is True]
     if not missing: return {}
@@ -218,7 +335,7 @@ def rollback_subscription(layout, system, journal):
     write_json(layout, JOURNAL, journal)
 
 
-def _refresh_nodes(layout, system, names, progress, trigger):
+def _refresh_nodes(layout, system, names, progress, trigger, upload=None):
     from manage_subscription_schedule import providers, source_path, record_attempt, record_results, identity
     progress = progress or (lambda stage: None)
     settings = load_settings(layout)
@@ -228,6 +345,11 @@ def _refresh_nodes(layout, system, names, progress, trigger):
     if (not isinstance(selected, list) or not selected or any(not isinstance(n, str) for n in selected)
             or len(set(selected)) != len(selected) or set(selected) - {row['name'] for row in configured}):
         raise ManagementError('INVALID_EDITOR_REQUEST')
+    selected = [row['name'] for row in configured if row['name'] in selected and row.get('source_type') != 'static']
+    if not selected:
+        from manage_subscription_schedule import provider_status
+        rebuild_client(layout)
+        return provider_status(layout, settings)
     pid = system.command('systemctl', 'show', 'lovestgw', '--property=MainPID', '--value').stdout.strip()
     if not pid.isascii() or not pid.isdigit() or int(pid) <= 0:
         raise ManagementError('CORE_NOT_RUNNING')
@@ -256,7 +378,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
             progress('fetching')
             # No controller script runs in another service's cgroup. The live
             # controller keeps forwarding while these downloads are validated.
-            output, status, fresh = fetch_candidate(layout, pid, work, source, ini, configured, selected)
+            output, status, fresh = fetch_candidate(layout, pid, work, source, ini, configured, selected, upload)
             progress('validating')
             phase = 'validating'
             # Match the controller's merge, including its existing geodata mode,
@@ -309,6 +431,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                 atomic_write(layout, status_path, status_raw)
                 record_results(layout, configured, selected, rows)
                 outcome = 'cached'
+                rebuild_client(layout)
                 return rows
             updates[status_path] = status_raw
             backups = BackupStore(layout)
@@ -359,6 +482,7 @@ def _refresh_nodes(layout, system, names, progress, trigger):
                 except Exception:
                     # Housekeeping cannot roll back an already accepted refresh.
                     log.warning('Scheduled subscription backup cleanup deferred')
+            rebuild_client(layout)
             return rows
         except Exception:
             if published:

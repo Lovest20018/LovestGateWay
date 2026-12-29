@@ -180,6 +180,7 @@ def native_candidate(system, ini, submitted):
             cache.mkdir(mode=0o700)
             retry.mkdir(mode=0o700)
             for provider in new['subs']:
+                if provider.get('source_type') == 'static': continue
                 filename = identity(provider) + '.json'
                 raw = read_bytes(layout, 'var/lib/lovestgw/subscriptions/' + filename, limit=32*1024*1024)
                 if not raw: return None
@@ -193,7 +194,7 @@ def native_candidate(system, ini, submitted):
             generate_ppsub(layout, pid, source, fragment, env, 30)
             rows = json.loads((cache / 'status.json').read_bytes())['subscriptions']
             if ([row['name'] for row in rows] != [sub['name'] for sub in new['subs']] or
-                    any(row['source'] != 'cache' or row['nodes'] <= 0 for row in rows)): return None
+                    any(row['source'] not in ('cache', 'static') or row['nodes'] <= 0 for row in rows)): return None
             document, after = merge_ppsub(layout, pid, ini, fragment, work / 'merged.yaml')
             if not plan(before, after)['eligible']: return None
             managed = {row['name'] for row in old.get('node-groups', [])

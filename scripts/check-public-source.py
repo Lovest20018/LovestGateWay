@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIVATE_PREFIXES = ('dist/', 'docs/validation/', 'docs/superpowers/')
-RUNTIME_NAMES = {'read-token', 'core-token', 'revision-key', 'instance-id',
+RUNTIME_NAMES = {'client-sub-token', 'read-token', 'core-token', 'revision-key', 'instance-id',
                  'proxy-auth', 'service.env', 'api.json', 'maintenance.json', '.env'}
 
 

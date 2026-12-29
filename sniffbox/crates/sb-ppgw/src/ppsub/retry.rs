@@ -123,6 +123,7 @@ fn fill_gaps(
 
     let mut fresh_subs: Vec<String> = Vec::new();
     let mut sub_results: Vec<SubResult> = Vec::new();
+    let providers = super::parse_subs(cfg);
     for i in 0..st.subs.len() {
         if st.subs[i].ok {
 
@@ -137,12 +138,10 @@ fn fill_gaps(
             }
             continue;
         }
-        let sub = super::SubProvider {
-            name: st.subs[i].name.clone(),
-            url: st.subs[i].url.clone(),
-            is_forced: st.subs[i].forced,
-        };
-        let r = super::sub::download_subscription(&sub);
+        let sub = providers.get(i)
+            .filter(|p| p.name == st.subs[i].name && p.url == st.subs[i].url)
+            .ok_or_else(|| "subscription changed during retry".to_string())?;
+        let r = super::sub::download_subscription(sub);
         if r.success {
             fresh_subs.push(r.name.clone());
             adopt_fresh(&mut st.subs[i], &r);
@@ -968,6 +967,7 @@ mod tests {
     #[test]
     fn offline_dns_requires_matching_complete_provider_state() {
         let providers = [super::super::SubProvider {
+            source_type: "url".into(), static_file: String::new(),
             name: "S".into(), url: "https://s.invalid".into(), is_forced: false,
         }];
         let results = [cached_sub("S", "proxies:\n  - {name: HK, server: node.example}\n")];

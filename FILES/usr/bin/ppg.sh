@@ -860,7 +860,7 @@ get_conf() {
             export dns_port="$dns_port"
             ppgw_cache_only=0
             if { [ "$subtime" = "manual" ] || [ -n "${PPGW_SUB_CACHE_DIR:-}" ]; } && [ "${PPGW_SUB_REFRESH:-0}" != "1" ]; then ppgw_cache_only=1; fi
-            if PPGW_SUB_CACHE_ONLY=$ppgw_cache_only ppgw -ppsub "$file_down_tmp" -output "$ppsub_output" >"$PPGWTTY" 2>&1 &&
+            if PPGW_STATIC_SUBS_DIR="${PPGW_STATIC_SUBS_DIR:-/etc/lovestgw/files/static-subs}" PPGW_SUB_CACHE_ONLY=$ppgw_cache_only ppgw -ppsub "$file_down_tmp" -output "$ppsub_output" >"$PPGWTTY" 2>&1 &&
                 grep -q "proxies:" "$ppsub_output"; then
                 cp "$ppsub_output" "$ppsub_cpy"
                 return 0

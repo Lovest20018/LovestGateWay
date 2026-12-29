@@ -233,11 +233,31 @@ def main(argv=None):
     assets = sub.add_parser('assets', help='导入配置资源').add_subparsers(dest='action', required=True, title='资源操作')
     p = assets.add_parser('import', help='导入本地文件'); p.add_argument('--type', choices=('yaml', 'ppsub', 'ovpn', 'cert'), required=True, help='资源类型')
     p.add_argument('--file', required=True, help='本地源文件'); p.add_argument('--name', required=True, help='保存文件名'); p.add_argument('--overwrite', action='store_true', help='备份后覆盖同名资源'); p.add_argument('--yes', action='store_true', help='确认导入')
+    p = sub.add_parser('client-export', help='管理客户端订阅快照')
+    p.add_argument('action', choices=('status', 'init-preset', 'build', 'rotate-token'))
+    subscriptions = sub.add_parser('subscription', help='管理订阅 YAML').add_subparsers(dest='action', required=True)
+    for action, option in [('upload', '--name'), ('static-save', '--as')]:
+        p = subscriptions.add_parser(action)
+        p.add_argument('--file', required=True)
+        p.add_argument(option, dest='name', required=True)
     args = parser.parse_args(argv)
     try:
         layout = Layout(args.root); system = System(layout); manager = ConfigManager(layout, system)
         if not args.command: return menu(layout, system)
         if args.command == 'status': result = status(layout, system)
+        elif args.command == 'client-export':
+            from client_export import admin
+            data = admin(layout, args.action)
+            result = {'status': data['status'], 'enabled': data['config']['enabled']}
+            if args.action == 'rotate-token': result['token'] = data['token']
+        elif args.command == 'subscription':
+            from manage_subscription import UPLOAD_LIMIT, upload_subscription_payload, save_static
+            with Path(args.file).open('rb') as stream:
+                raw = stream.read(UPLOAD_LIMIT + 1)
+            if args.action == 'upload':
+                result = upload_subscription_payload(layout, system, args.name, raw)
+            else:
+                result = save_static(layout, args.name, raw)
         elif args.command == 'config':
             if args.action == 'show': result = manager.show()
             elif args.action == 'schema': result = {ns: {key: {'type': spec[0], 'default': '********' if key in SECRET_KEYS and spec[1] else spec[1], 'constraints': spec[2:]} for key,spec in fields.items()} for ns,fields in SCHEMA.items()}

@@ -4,7 +4,44 @@ use super::hosts::SubHosts;
 use super::{SubProvider, SubResult, UserInfo, pp_log, pp_warn};
 use yaml_rust2::{Yaml, YamlLoader};
 
+fn read_static(dir: &std::path::Path, sub: &SubProvider) -> Option<SubResult> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    const LIMIT: u64 = 1024 * 1024;
+    let name = &sub.static_file;
+    if name.contains("..") || !regex_lite::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.ya?ml$")
+        .ok()?.is_match(name) || !dir.is_absolute() || dir.canonicalize().ok()? != dir {
+        return None;
+    }
+    let file = std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(dir.join(name)).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT { return None; }
+    let mut data = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut data).ok()?;
+    if data.len() as u64 > LIMIT { return None; }
+    let (mut proxies, hosts) = parse_payload(&data, &sub.name);
+    proxies.retain(|node| ["name", "type", "server"].iter().all(|key|
+        node[*key].as_str().is_some_and(|value| !value.trim().is_empty())));
+    if proxies.is_empty() { return None; }
+    Some(SubResult {
+        name: sub.name.clone(), success: true, proxies, hosts, userinfo: None,
+        cached_at: meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|v| v.as_secs() as i64),
+        raw_yaml: data, error: String::new(),
+    })
+}
+
 pub fn download_subscription(sub: &SubProvider) -> SubResult {
+    if sub.source_type != "url" {
+        let dir = std::env::var_os("PPGW_STATIC_SUBS_DIR")
+            .unwrap_or_else(|| "/etc/lovestgw/files/static-subs".into());
+        if sub.source_type == "static" && let Some(result) = read_static(dir.as_ref(), sub) {
+            return result;
+        }
+        return SubResult { name: sub.name.clone(), success: false, proxies: Vec::new(),
+            hosts: SubHosts::default(), userinfo: None, cached_at: None, raw_yaml: String::new(),
+            error: "invalid local subscription".into() };
+    }
     let directory = super::cache::directory();
     // A refresh has an empty output directory. Old nodes are read-only fallback.
     let fallback = std::env::var_os("PPGW_SUB_CACHE_FALLBACK")
@@ -18,7 +55,14 @@ pub fn download_subscription(sub: &SubProvider) -> SubResult {
             .map(|names| !names.iter().any(|name| name == &sub.name)).unwrap_or(true)
     });
     if only_saved || excluded {
-        if let Some(saved) = fallback.as_deref().and_then(|dir| super::cache::load(dir, sub)) {
+        // In an upload only the selected entry comes from staging. Never
+        // validate a previous payload in place of an unreadable candidate.
+        let lookup = if only_saved && selected.is_some() && !excluded {
+            directory.as_deref()
+        } else {
+            fallback.as_deref()
+        };
+        if let Some(saved) = lookup.and_then(|dir| super::cache::load(dir, sub)) {
             pp_log(&format!("[{}] manual update mode: using {} saved node(s)", sub.name, saved.proxies.len()));
             return saved;
         }
@@ -62,6 +106,27 @@ pub(crate) fn persist_download(
         return saved;
     }
     result
+}
+
+#[test]
+fn static_source_is_local_bounded_and_keeps_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sub = SubProvider { name: "self".into(), url: String::new(), source_type: "static".into(),
+        static_file: "node.yaml".into(), is_forced: false };
+    let path = dir.path().join(&sub.static_file);
+    std::fs::write(&path, "proxies: [{name: JP, type: http, server: self.example, port: 80}]").unwrap();
+    let parsed = read_static(dir.path(), &sub).unwrap();
+    assert_eq!(parsed.proxies[0]["name"].as_str(), Some("self_JP"));
+    std::os::unix::fs::symlink(&path, dir.path().join("link.yml")).unwrap();
+    for name in ["../node.yaml", "link.yml", "a..b.yaml", "node.txt"] {
+        sub.static_file = name.into();
+        assert!(read_static(dir.path(), &sub).is_none());
+    }
+    sub.static_file = "node.yaml".into();
+    std::fs::write(&path, "proxies: []").unwrap();
+    assert!(read_static(dir.path(), &sub).is_none());
+    std::fs::write(&path, " ".repeat(1024 * 1024 + 1)).unwrap();
+    assert!(read_static(dir.path(), &sub).is_none());
 }
 
 fn download_fresh(sub: &SubProvider) -> SubResult {

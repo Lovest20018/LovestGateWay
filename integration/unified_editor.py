@@ -74,7 +74,18 @@ def validate_ppsub(value):
             validate_plan(row)
         except ManagementError:
             raise EditorIssue('INVALID_SUBSCRIPTION_SCHEDULE', 'subs', index, 'update_mode') from None
-        check_ppsub_url(row, 'subs', index)
+        if row.get('source_type') not in (None, '', 'url', 'static'):
+            raise EditorIssue('INVALID_PPSUB_ROW', 'subs', index, 'source_type')
+        if row.get('source_type') == 'static':
+            from manage_subscription import static_path
+            try:
+                static_path(row.get('static_file'))
+            except ManagementError:
+                raise EditorIssue('INVALID_STATIC_SUB', 'subs', index, 'static_file') from None
+            row['update_mode'] = 'manual'
+            row.pop('url', None)
+        else:
+            check_ppsub_url(row, 'subs', index)
 
     groups = check_ppsub_rows(value, 'node-groups', 5000)
     targets = check_ppsub_names(groups, 'node-groups') | BUILTIN_TARGETS

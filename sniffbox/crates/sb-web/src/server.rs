@@ -30,6 +30,8 @@ pub struct ServerConfig {
 
     pub clash_enabled: bool,
     pub webroot: PathBuf,
+    pub client_sub_dir: PathBuf,
+    pub client_sub_token_file: PathBuf,
 
     pub screen_dev: PathBuf,
 
@@ -314,6 +316,9 @@ async fn handle_conn(
                     }
                 }
             }
+            router::Route::ClientSub => {
+                crate::client_sub::handle(&mut stream, &req, &cfg, ka).await?;
+            }
             router::Route::RedirectRoot => {
                 respond::redirect(&mut stream, "/ui", ka).await?;
             }
@@ -420,6 +425,9 @@ async fn handle_conn(
             router::Route::Native => {
                 let max_body = match req.path_only() {
                     crate::client_remarks::PATH => crate::client_remarks::MAX_BODY,
+                    // Allow JSON escaping. Workers enforce decoded byte limits.
+                    "/sniffbox/subscription/upload" => 8 * 1024 * 1024 + 65536,
+                    "/sniffbox/subscription/static" |
                     "/sniffbox/subscription/apply" => crate::loopback::MAX_BODY,
                     path if path.starts_with("/sniffbox/settings/") => crate::loopback::MAX_BODY,
                     _ => MAX_NATIVE_BODY,
@@ -571,6 +579,8 @@ mod session_http_tests {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     fn config() -> Arc<ServerConfig> {
         Arc::new(ServerConfig {
+            client_sub_dir: "/var/lib/lovestgw/client-export".into(),
+            client_sub_token_file: "/var/lib/lovestgw/client-sub-token".into(),
             listen: "127.0.0.1:0".parse().unwrap(), token: crate::auth::token_handle(crate::auth::derive_secret("synthetic-password")),
             sessions: Arc::new(session::Sessions::default()), admin: crate::acl::admin_handle(AdminAcl::default()),
             clash_sock: PathBuf::from("/missing-fixture.sock"), clash_enabled: false, webroot: PathBuf::from("/missing-fixture-root"),
@@ -598,6 +608,38 @@ mod session_http_tests {
     }
     fn request(method: &str, path: &str, extra: &str, body: &str) -> String {
         format!("{method} {path} HTTP/1.1\r\nHost: gateway.test\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}", body.len())
+    }
+
+    #[tokio::test]
+    async fn client_subscription_is_token_only_and_rotates_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = config();
+        let inner = Arc::get_mut(&mut cfg).unwrap();
+        inner.client_sub_dir = dir.path().to_owned();
+        inner.client_sub_token_file = dir.path().join("token");
+        let token = "A".repeat(43);
+        let get = request("GET", &format!("/sub/client?token={token}"), "", "");
+        assert!(exchange(cfg.clone(), get.clone(), true).await.starts_with("HTTP/1.1 404"));
+        std::fs::write(&cfg.client_sub_token_file, &token).unwrap();
+        let status = dir.path().join("status.json");
+        let latest = dir.path().join("latest.yaml");
+        std::fs::write(&latest, "test").unwrap();
+        std::fs::write(&status, r#"{"enabled":false}"#).unwrap();
+        assert!(exchange(cfg.clone(), get.clone(), true).await.starts_with("HTTP/1.1 404"));
+        std::fs::write(&status, r#"{"enabled":true,"profile_name":"a\r\nInjected: 1","userinfo_header":"total=2"}"#).unwrap();
+        let response = exchange(cfg.clone(), get.clone(), true).await;
+        assert!(response.starts_with("HTTP/1.1 200") && response.ends_with("\r\n\r\ntest"));
+        assert!(response.contains("subscription-userinfo: total=2") && !response.contains("Injected"));
+        assert!(response.contains("Cache-Control: no-store") && !response.contains(&token));
+        let head = request("HEAD", "/sub/client", &format!("Authorization: Bearer {token}\r\n"), "");
+        assert_eq!(exchange(cfg.clone(), head, true).await, response.trim_end_matches("test"));
+        std::fs::write(&cfg.client_sub_token_file, "B".repeat(43)).unwrap();
+        assert!(exchange(cfg.clone(), get.clone(), true).await.starts_with("HTTP/1.1 401"));
+        std::fs::write(&cfg.client_sub_token_file, token).unwrap();
+        std::fs::remove_file(&latest).unwrap();
+        std::os::unix::fs::symlink(status, latest).unwrap();
+        assert!(exchange(cfg, get, true).await.starts_with("HTTP/1.1 404"));
+        assert_ne!(router::classify("POST", "/sub/client"), router::Route::ClientSub);
     }
 
     #[tokio::test]

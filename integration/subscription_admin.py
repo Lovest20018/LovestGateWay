@@ -338,6 +338,36 @@ class Admin:
             with self.lock: self.operation.update(status='failed', recovery='check_required',
                 message='恢复原始策略未完成；已尝试还原保存文件，运行结果尚未确认，请检查系统服务。')
 
+    def subscription_file(self, path, body=None):
+        from manage_subscription import list_static, save_static, delete_static, parse_subscription, UPLOAD_LIMIT
+        layout = self._operation_layout or management_layout()
+        if body is None and path == '/api/static':
+            return {'files': list_static(layout)}
+        if not isinstance(body, dict):
+            raise ManagementError('INVALID_REQUEST')
+        with management_lock(layout):
+            if 'settings_revision' in body and body['settings_revision'] != settings_revision(layout):
+                raise ManagementError('CONFIG_REVISION_CONFLICT')
+            if path == '/api/static' and body.get('delete') is True:
+                result = delete_static(layout, body.get('filename'))
+            else:
+                if not isinstance(body.get('yaml'), str):
+                    raise ManagementError('INVALID_SUBSCRIPTION_YAML')
+                raw = body['yaml'].encode()
+                if path == '/api/upload':
+                    from manage_subscription_schedule import providers
+                    if not any(p.get('source_type') != 'static' and p['name'] == body.get('name') and p.get('url')
+                               for p in providers(layout)):
+                        raise ManagementError('INVALID_SUBSCRIPTION_NAME')
+                    parse_subscription(raw, UPLOAD_LIMIT)
+                    # The web listener belongs to the service we may restart. Return the job first.
+                    return self.refresh_nodes({'kind': 'refresh_nodes', 'providers': [body['name']],
+                        'base_revision': body.get('base_revision', revision(CONFIG.read_bytes())),
+                        'settings_revision': settings_revision(layout),
+                        'operation_id': body.get('operation_id', 'upload_' + str(time.time_ns()))}, upload=raw)
+                result = save_static(layout, body.get('filename'), raw)
+            return {**result, 'settings_revision': settings_revision(layout)}
+
     def node_cache(self, raw=None):
         try:
             from manage_subscription_schedule import provider_status
@@ -348,7 +378,7 @@ class Admin:
             return {'subscriptions': provider_status(layout, settings)}
         except (OSError, ValueError): return {'subscriptions': []}
 
-    def refresh_nodes(self, body):
+    def refresh_nodes(self, body, *, upload=None):
         if (set(body) - {'kind', 'base_revision', 'settings_revision', 'operation_id', 'providers'}
                 or not {'kind', 'base_revision', 'settings_revision', 'operation_id'} <= set(body)
                 or not re.fullmatch(r'[A-Za-z0-9_-]{8,64}', str(body.get('operation_id', '')))):
@@ -369,7 +399,11 @@ class Admin:
                 raise ManagementError('CONFIG_REVISION_CONFLICT')
             self.operation = {'id': body['operation_id'], 'status': 'applying', 'kind': 'refresh_nodes',
                               'message': '正在手动获取订阅节点；获取失败的提供商继续使用已保存节点…'}
-            task = threading.Timer(.5, self.refresh_nodes_worker, args=(dict(body),))
+            task_body = dict(body)
+            if upload is not None:
+                self.operation.update(message='正在校验上传的订阅节点…')
+                task_body['upload'] = upload
+            task = threading.Timer(.5, self.refresh_nodes_worker, args=(task_body,))
             task.daemon = True; task.start()
             return dict(self.operation)
 
@@ -385,7 +419,11 @@ class Admin:
             from manage_subscription import refresh_nodes
             def progress(stage):
                 with self.lock: self.operation.update(stage=stage)
-            rows = refresh_nodes(layout, System(layout), body.get('providers'), progress=progress, trigger=trigger)
+            if 'upload' in body:
+                from manage_subscription import upload_subscription_payload
+                rows = upload_subscription_payload(layout, System(layout), body['providers'][0], body['upload'], progress)
+            else:
+                rows = refresh_nodes(layout, System(layout), body.get('providers'), progress=progress, trigger=trigger)
             selected = set(body.get('providers', [row['name'] for row in rows]))
             rows = [row for row in rows if row['name'] in selected]
             failed = [row['name'] for row in rows if row.get('update_failed') and row.get('nodes', 0) > 0]
@@ -600,7 +638,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.admin.authenticated(self.headers.get('Authorization')):
             return self.respond(401, {'error': 'LOGIN_REQUIRED'})
         try:
-            if self.path == '/api/status':
+            if self.path == '/api/static':
+                self.respond(200, self.server.admin.subscription_file(self.path))
+            elif self.path == '/api/status':
                 self.respond(200, self.server.admin.status())
             elif self.path == '/api/providers':
                 self.respond(200, self.server.admin.node_cache())
@@ -621,11 +661,15 @@ class Handler(BaseHTTPRequestHandler):
                     or len(self.headers.get_all('Content-Length', [])) != 1):
                 raise ValueError('INVALID_REQUEST')
             length = int(self.headers.get('Content-Length', '-1'))
-            if not 0 < length <= MANAGEMENT_BODY_BYTES:
+            maximum = 8 * 1024 * 1024 + 65536 if self.path == '/api/upload' else MANAGEMENT_BODY_BYTES
+            if not 0 < length <= maximum:
                 raise ValueError('INVALID_LENGTH')
             body = json.loads(self.rfile.read(length))
             if not self.server.admin.authenticated(self.headers.get('Authorization')):
                 return self.respond(401, {'error': 'LOGIN_REQUIRED'})
+            if self.path in {'/api/static', '/api/upload'}:
+                if not isinstance(body, dict): raise ManagementError('INVALID_REQUEST')
+                return self.respond(202 if self.path == '/api/upload' else 200, self.server.admin.subscription_file(self.path, body))
             if self.path == '/api/subscription':
                 return self.respond(202, self.server.admin.apply(body))
             if self.path in {'/api/core/check', '/api/core/update', '/api/core/rollback'}:
@@ -648,7 +692,9 @@ class Handler(BaseHTTPRequestHandler):
             code = str(error).split(':', 1)[0]
             if code == 'SYSTEM_OPERATION_FAILED' and self.path == '/api/subscription':
                 return self.respond(503, {'error': code})
-            allowed = {'CONFIG_REVISION_CONFLICT', 'SOURCE_CHANGE_REQUIRES_SWITCH', 'MANAGEMENT_BUSY', 'RECOVERY_REQUIRED',
+            allowed = {'INVALID_SUBSCRIPTION_SIZE', 'INVALID_SUBSCRIPTION_NAME', 'INVALID_SUBSCRIPTION_YAML',
+                       'INVALID_STATIC_SUB', 'STATIC_SUB_IN_USE', 'SUBSCRIPTION_NODES_UNAVAILABLE',
+                       'SUBSCRIPTION_ROLLBACK_UNCONFIRMED', 'CONFIG_REVISION_CONFLICT', 'SOURCE_CHANGE_REQUIRES_SWITCH', 'MANAGEMENT_BUSY', 'RECOVERY_REQUIRED',
                        'INVALID_EDITOR_REQUEST', 'INVALID_PPSUB', 'INVALID_URL', 'CONFIG_CHANGED'}
             return self.respond(409 if code in {'CONFIG_REVISION_CONFLICT', 'MANAGEMENT_BUSY', 'CONFIG_CHANGED'} else 400,
                                 {'error': code if code in allowed else 'INVALID_EDITOR_REQUEST'})

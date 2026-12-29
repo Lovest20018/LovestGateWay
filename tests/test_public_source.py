@@ -82,6 +82,14 @@ class PublicSourceTests(unittest.TestCase):
                 self.assertIn('reachable history', result.stderr)
         self.assert_private_copy_is_rejected('docs/validation')
 
+    def test_client_subscription_token_is_private(self):
+        path = self.root / 'var/lib/lovestgw/client-sub-token'
+        path.parent.mkdir(parents=True)
+        path.write_text('synthetic')
+        self.git('add', 'var')
+        self.git('commit', '-qm', 'synthetic token file')
+        self.assert_private_copy_is_rejected('var/lib/lovestgw/client-sub-token')
+
     def test_staged_runtime_credential_is_rejected_before_commit(self):
         path = self.root / 'etc/lovestgw/read-token'
         path.parent.mkdir(parents=True); path.write_text('synthetic-credential-only')

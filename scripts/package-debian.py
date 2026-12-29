@@ -51,6 +51,7 @@ def main():
             copy(source, 'lib/' + source.name)
         for filename in ('ppg.sh', 'nft.sh'):
             copy(ROOT / 'FILES/usr/bin' / filename, 'lib/' + filename, True)
+        copy(ROOT / 'integration/client_export.py', 'lib/client_export.py')
         copy(ROOT / 'integration/core_client.py', 'lib/core_client.py')
         copy(ROOT / 'integration/subscription_admin.py', 'lib/subscription_admin.py')
         copy(ROOT / 'integration/unified_editor.py', 'lib/unified_editor.py')

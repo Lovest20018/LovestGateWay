@@ -12,6 +12,16 @@ export function checkedPpsub(config) {
 const loginRequired = '登录已失效，请重新登录；任务与未保存的修改仍保留。';
 
 const editorErrors = {
+  INVALID_STATIC_SUB:'请使用安全的 .yaml 或 .yml 文件名并检查静态节点。',
+  STATIC_SUB_IN_USE:'该文件正在使用，请先从订阅配置中移除。',
+  INVALID_SUBSCRIPTION_SIZE:'文件为空或超过大小上限。',
+  INVALID_SUBSCRIPTION_YAML:'请提供包含 proxies 列表的 UTF-8 YAML 文件。',
+  SUBSCRIPTION_NODES_UNAVAILABLE:'未找到可用节点，请检查名称、类型和服务器地址。',
+  INVALID_SUBSCRIPTION_NAME:'请先保存对应的 URL 订阅。',
+  CLIENT_MIN_NODES:'过滤后的节点少于最低要求，已保留上次发布的文件。',
+  CLIENT_DNS_CONFLICT:'同一域名存在不同的专属 DNS，无法安全合并。',
+  INVALID_CLIENT_DNS:'请检查 DNS 设置，引导、代理和直连 DNS 只允许有效 IPv4。',
+  CLIENT_VALIDATION_FAILED:'客户端配置未通过校验，上次发布的文件已保留。',
   CONFIG_REVISION_CONFLICT: '配置已变化，请重新读取后再保存。',
   SOURCE_CHANGE_REQUIRES_SWITCH: '请在“配置来源”切换到 LovestSub。',
   MANAGEMENT_BUSY: '其他管理操作正在进行，请稍后重试。',
@@ -79,12 +89,13 @@ function localizedMessage(value) {
 async function api(path, body, signal, groupIssueLocation, onUnauthorized) {
   const session = sessionContext();
   if (!session) { onUnauthorized(); throw Object.assign(Error(loginRequired), {status:401}); }
-  const response = await fetch('/sniffbox/subscription/' + path, {
+  const exporting=path.startsWith('client-export');
+  const response = await fetch((exporting?'/sniffbox/settings/':'/sniffbox/subscription/') + path, {
     method: body ? 'POST' : 'GET',
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
-    signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
+    signal: AbortSignal.any([AbortSignal.timeout(path==='upload'||exporting?70000:15000), ...(signal ? [signal] : [])]),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -262,7 +273,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
           const row=editor.providers()[Array.from(item.parentElement.querySelectorAll(':scope > .item')).indexOf(item)];
           row.update_interval=interval.value;
         };
-        update.onclick=()=>refreshProviders([item.querySelector('.row input').value]);
+        update.onclick=()=>refreshProviders([row.name]);
       }
       const saved=providerStates.find(value=>value.name===row.name);
       const when=value=>value?new Date(value*1000).toLocaleString():'尚无记录';
@@ -278,7 +289,10 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
       if(document.activeElement!==interval)interval.value=row.update_interval||'1d';
       interval.hidden=mode.value!=='auto';
       const busy=state.loading||state.active||state.settingsBusy||!state.loaded||!state.writeAllowed;
-      mode.disabled=busy;interval.disabled=busy;update.disabled=busy;
+      const local=row.source_type==='static';
+      mode.hidden=update.hidden=local;
+      if(local)interval.hidden=true;
+      mode.disabled=busy||local;interval.disabled=busy||local;update.disabled=busy||local;
     });
   }
 
@@ -400,7 +414,7 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
     try {
       editor.beforeSave?.();
       const config=editor.exportConfig();
-      if (!config.subs?.length||config.subs.some(item=>!item.name?.trim()||!item.url?.trim())) throw Error('请先填写订阅提供商的名称和订阅链接。');
+      if (!config.subs?.length||config.subs.some(item=>!item.name?.trim()||!(item.source_type==='static'?item.static_file:item.url)?.trim())) throw Error('请先填写订阅提供商的名称和订阅链接。');
       if(config.subs.some(row=>row.update_mode==='auto'&&!/^[1-9][0-9]{0,3}[mhd]$/.test(row.update_interval||'')))throw Error('机场自动更新间隔请填写 30m、6h、1d 等有效值。');
       const settingsPatch=settings.editorPatch(state.settingsRevision)||{};
       const body={kind:'editor',edit_kind:'ppsub',value:checkedPpsub(config),settings_patch:settingsPatch,
@@ -472,6 +486,25 @@ export function mountPpsubPanel(editor, {settings, onUnauthorized, requestLogin}
     isBusy: () => Boolean(state.active),
     nodeChoices: () => state.nodeChoices.map(name => ({name, type:'group'})),
     invalidate: () => { state.needsReload = true; },
-    editorRendered: syncEditing,
+    editorRendered: syncEditing, request,
+    async staticFile(body){
+      if(isLocked())throw Error('请等待当前操作完成。');
+      const before=state.settingsRevision;
+      const result=await request('static',{...body,settings_revision:before});
+      if(result.settings_revision){
+        settings.acceptStaticRevision(before,result.settings_revision);
+        state.settingsRevision=result.settings_revision;
+      }
+      return result;
+    },
+    async upload(name,yaml){
+      if(isLocked()||hasChanges()||settings.editorOptionsChanged())throw Error('请先保存或放弃当前编辑，再覆盖节点。');
+      state.active=true;syncEditing();updateApply();
+      try{
+        await request('upload',{name,yaml,settings_revision:state.settingsRevision,base_revision:state.revision,
+          operation_id:'upload_'+Date.now()+'_'+Math.random().toString(36).slice(2)});
+        await refresh();
+      }catch(error){state.active=false;syncEditing();updateApply();throw error;}
+    },
   };
 }

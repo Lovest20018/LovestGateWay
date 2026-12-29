@@ -86,7 +86,7 @@ async fn proxy_inner(
         Ok(r) => r?,
         Err(_) => {
             tracing::warn!(
-                path = %req.path,
+                path = %req.path_only(),
                 timeout_s = head_timeout.as_secs(),
                 "clash did not answer in time; giving up on this request"
             );

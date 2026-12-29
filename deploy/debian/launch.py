@@ -40,6 +40,7 @@ def main():
     password = values.get('clash_web_password', '')
     if len(password) < 8 or password == 'clashpass':
         sys.exit('Set a dashboard password of at least 8 characters.')
+    os.environ.setdefault('PPGW_STATIC_SUBS_DIR', '/etc/lovestgw/files/static-subs')
     os.environ.setdefault('PPGW_SUB_CACHE_DIR', '/var/lib/lovestgw/subscriptions')
     os.environ.setdefault('SNIFFBOX_CLIENT_REMARKS', '/var/lib/lovestgw/client-remarks.json')
     os.environ.setdefault('SNIFFBOX_SMART_HISTORY', '/var/lib/lovestgw/smart-history.json')

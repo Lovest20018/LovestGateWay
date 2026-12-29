@@ -110,7 +110,7 @@ def read_bytes(layout, relative, default=None, limit=2 * 1024 * 1024):
     return path.read_bytes()
 
 
-def atomic_write(layout, relative, raw, mode=0o600):
+def atomic_write(layout, relative, raw, mode=0o600, *, preserve_mode=True):
     path = layout.path(relative)
     path.parent.mkdir(parents=True, exist_ok=True)
     layout.check(path)
@@ -118,7 +118,7 @@ def atomic_write(layout, relative, raw, mode=0o600):
     fd, temporary = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
     try:
         with os.fdopen(fd, 'wb') as stream:
-            os.chmod(temporary, stat.S_IMODE(previous.st_mode) if previous else mode)
+            os.chmod(temporary, stat.S_IMODE(previous.st_mode) if previous and preserve_mode else mode)
             if previous and hasattr(os, 'chown'):
                 os.chown(temporary, previous.st_uid, previous.st_gid)
             stream.write(raw)

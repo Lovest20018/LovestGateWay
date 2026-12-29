@@ -4,6 +4,7 @@ pub mod acl;
 pub mod auth;
 pub mod clash_ctl;
 pub mod clash_logs;
+mod client_sub;
 pub mod client_neighbors;
 pub mod client_remarks;
 pub mod cloudflared;

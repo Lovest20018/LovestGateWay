@@ -5,6 +5,8 @@ pub enum Route {
 
     RedirectRoot,
 
+    ClientSub,
+
     Static,
 
     DataFiles,
@@ -25,7 +27,7 @@ pub enum Route {
 impl Route {
 
     pub fn needs_auth(&self) -> bool {
-        !matches!(self, Route::RedirectRoot | Route::Static)
+        !matches!(self, Route::RedirectRoot | Route::Static | Route::ClientSub)
     }
 }
 
@@ -73,6 +75,9 @@ const CLASH_ALLOW: &[(&str, &[Seg])] = &[
 ];
 
 pub fn classify(method: &str, path: &str) -> Route {
+    if matches!(method, "GET" | "HEAD") && path == "/sub/client" {
+        return Route::ClientSub;
+    }
     if method.eq_ignore_ascii_case("GET") && (path == "/" || path.is_empty()) {
         return Route::RedirectRoot;
     }

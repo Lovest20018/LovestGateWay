@@ -13,6 +13,7 @@ import {
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
 import {showToast} from './feedback.js';
+import {clientExportCard} from './client-export.js';
 import {mountPpsubPanel} from './ppsub-panel.js';
 import {inspectRouting,addCatalogRules} from './routing-library.js';
 import {groupIcon,iconView} from './routing-icons.js';
@@ -1747,9 +1748,71 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
   }
 
   function subscription(row){
-    const url=field(row,'url','订阅链接','url');
-    guardUrlInput(url.querySelector('input'),()=>row.url);
-    return [el('div',{class:'row editor-grid'},[field(row,'name','名称'),url]),field(row,'isforced','强制覆盖节点名称','checkbox')];
+    const local=row.source_type==='static';
+    const kind=field(row,'source_type','来源','select',{default:'url',choices:[['url','订阅链接'],['static','静态 YAML']],
+      change:value=>{
+        if(value==='static'){delete row.url;row.update_mode='manual';row.isforced=false;}
+        else {delete row.static_file;row.url='';}
+        render();notifyDocumentChanged();
+      }});
+    const source=local?field(row,'static_file','静态文件名','text',{placeholder:'nodes.yaml'}):field(row,'url','订阅链接','url');
+    const address=source.querySelector('input');
+    const note=el('span',{role:'status'}),picker=el('input',{type:'file',hidden:true,accept:'.yaml,.yml'});
+    const choose=button(local?'选择 YAML':'上传 YAML 覆盖',()=>picker.click());
+    const tools=el('div',{class:'export-actions'},[choose,note]);
+    const text=el('textarea',{class:'input',placeholder:'粘贴包含 proxies 的 YAML，最多 1 MiB',rows:5,spellcheck:'false'});
+    picker.onchange=async()=>{
+      const file=picker.files[0];picker.value='';
+      if(!file||isEditorLocked())return;
+      const name=row.name;
+      try{
+        if(file.size>(local?1:4)*1024*1024)throw Error(local?'文件超过 1 MiB。':'文件超过 4 MiB。');
+        const yaml=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+        if(!tools.isConnected||isEditorLocked()||row.name!==name)return;
+        if(local){
+          text.value=yaml;row.static_file=address.value=file.name;notifyDocumentChanged();
+          note.textContent='待保存静态文件。';return;
+        }
+        if(!name?.trim()){note.textContent='请先填写订阅名称并保存，再上传覆盖节点。';return;}
+        if(!await confirmAction('覆盖 '+name+' 的缓存？配置变化时将重启并验收网关。',{title:'上传 YAML',accept:'覆盖节点',trigger:choose}))return;
+        if(!tools.isConnected||row.name!==name)return;
+        note.textContent='正在校验并应用…';
+        await panel.upload(name,yaml);
+        note.textContent='已提交，请查看任务状态。';
+      }catch(error){note.textContent=error.message;}
+    };
+    const controls=[el('div',{class:'row editor-grid'},[field(row,'name','名称'),kind,source])];
+    if(!local)controls.push(field(row,'isforced','强制覆盖节点名称','checkbox'));
+    controls.push(tools);
+    if(!local){guardUrlInput(address,()=>row.url);return controls;}
+    const files=el('select',{class:'input','aria-label':'已保存的静态源'});
+    const reload=async()=>{
+      try{
+        const data=await panel.request('static');
+        files.replaceChildren(el('option',{value:'',text:'选择已保存的文件'}),...data.files.map(f=>
+          el('option',{value:f.filename,text:f.filename+' · '+f.nodes+' 个节点'})));
+        files.value=data.files.some(f=>f.filename===row.static_file)?row.static_file:'';
+      }catch(error){note.textContent=error.message;}
+    };
+    files.onchange=()=>{if(files.value){row.static_file=address.value=files.value;text.value='';notifyDocumentChanged();}};
+    const write=async remove=>{
+      const filename=(row.static_file||'').trim();
+      if(isEditorLocked())return;
+      if(!filename){note.textContent='请先填写静态文件名（如 self.yaml）。';return;}
+      if(!remove&&!text.value.trim()){note.textContent='请先选择或粘贴包含 proxies 的 YAML 内容。';return;}
+      if((remove||Array.from(files.options).some(o=>o.value===filename))&&
+         !await confirmAction((remove?'删除':'覆盖')+'静态文件 '+filename+'？',{title:'管理静态源',accept:'确认',trigger:remove?del:save}))return;
+      if(isEditorLocked()||!tools.isConnected)return;
+      try{
+        const result=await panel.staticFile(remove?{filename,delete:true}:{filename,yaml:text.value});
+        note.textContent=remove?'文件已删除。':'已保存 '+result.nodes+' 个节点。请保存并应用订阅配置，已引用的同名文件在网关重启后生效。';
+        text.value='';await reload();
+      }catch(error){note.textContent=error.message;}
+    };
+    const save=button('保存静态文件',()=>write(false)),del=button('删除文件',()=>write(true));
+    tools.prepend(files);tools.append(save,del);controls.push(el('label',{class:'editor-field'},[text]));
+    reload();
+    return controls;
   }
 
   function chips(row,key,label,{choices=[],placeholder='添加',display=value=>value}={}) {
@@ -2575,6 +2638,13 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
         section.scrollIntoView({block:'start'});
       },{class:'btn btn-ghost btn-sm'}));
     }
+    nav.append(button('客户端导出',()=>{
+      if(!exportCard)return;
+      exportCard.open=true;
+      exportCard.setAttribute('tabindex','-1');
+      exportCard.focus({preventScroll:true});
+      exportCard.scrollIntoView({block:'start'});
+    },{class:'btn btn-ghost btn-sm'}));
     function toggleGroups(open){
       if(isEditorLocked())return;
       for(const item of body.querySelectorAll('details[data-group-index]')){
@@ -2823,5 +2893,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
       skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';
     },
   },{settings,onUnauthorized,requestLogin});
+  const exportCard=clientExportCard(el,button,panel.request,()=>(doc.subs||[]).map(row=>row?.name).filter(Boolean));
+  root.append(exportCard);
   return {...panel,destroy(){stopped=true;++importSequence;closeAllDialogs();panel.destroy();root.remove();}};
 }

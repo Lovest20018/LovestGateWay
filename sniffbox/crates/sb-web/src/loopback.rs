@@ -48,7 +48,12 @@ impl Backend {
     pub(crate) async fn forward(
         self, stream: &mut TcpStream, method: &str, path: &str, token: &str, ka: bool, body: &[u8],
     ) -> io::Result<()> {
-        let result = tokio::time::timeout(Duration::from_secs(12), request(method, path, token, body, self.port)).await;
+        let timeout = match path {
+            "/api/upload" => 60,
+            "/api/client-export" | "/api/client-export/build" => 65,
+            _ => 12,
+        };
+        let result = tokio::time::timeout(Duration::from_secs(timeout), request(method, path, token, body, self.port)).await;
         if let Ok(Ok(raw)) = result {
             if let Some(end) = raw.windows(4).position(|v| v == b"\r\n\r\n").map(|v| v + 4) {
                 if let Ok(head) = http::parse_response(&raw[..end]) {

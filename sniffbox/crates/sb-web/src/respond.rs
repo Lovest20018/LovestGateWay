@@ -22,7 +22,7 @@ pub async fn send<W: AsyncWrite + Unpin>(
     send_representation(w, status, reason, extra, body, false, keep_alive).await
 }
 
-async fn send_representation<W: AsyncWrite + Unpin>(
+pub(crate) async fn send_representation<W: AsyncWrite + Unpin>(
     w: &mut W, status: u16, reason: &str, extra: &[(&str, &str)], body: &[u8],
     head_only: bool, keep_alive: bool,
 ) -> io::Result<()> {

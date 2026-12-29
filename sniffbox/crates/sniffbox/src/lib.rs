@@ -631,6 +631,8 @@ async fn run(cfg: Config, source: ConfigSource) -> std::io::Result<()> {
             .flatten()
             .and_then(|interface| sb_web::client_neighbors::ClientNeighbors::start(interface, shutdown_rx.clone(), client_remarks.clone()));
         let web_cfg = Arc::new(sb_web::ServerConfig {
+            client_sub_dir: "/var/lib/lovestgw/client-export".into(),
+            client_sub_token_file: "/var/lib/lovestgw/client-sub-token".into(),
             listen: cfg.web.listen,
             token: shared.web_token(),
             sessions: shared.web_sessions(),

@@ -7,6 +7,9 @@ pub(crate) const PORT: u16 = 8789;
 
 fn target(method: &str, path: &str) -> Option<&'static str> {
     match (method, path) {
+        ("POST", "/sniffbox/subscription/upload") => Some("/api/upload"),
+        ("GET", "/sniffbox/subscription/static") => Some("/api/static"),
+        ("POST", "/sniffbox/subscription/static") => Some("/api/static"),
         ("GET", "/sniffbox/subscription/status") => Some("/api/status"),
         ("GET", "/sniffbox/subscription/providers") => Some("/api/providers"),
         ("GET", "/sniffbox/subscription/config") => Some("/api/config"),
@@ -83,6 +86,10 @@ mod tests {
 
     #[test]
     fn only_fixed_admin_operations_are_forwarded() {
+        assert_eq!(target("GET", "/sniffbox/subscription/static"), Some("/api/static"));
+        assert_eq!(target("POST", "/sniffbox/subscription/static"), Some("/api/static"));
+        assert_eq!(target("POST", "/sniffbox/subscription/upload"), Some("/api/upload"));
+        assert!(target("GET", "/sniffbox/subscription/upload").is_none());
         assert_eq!(target("GET", "/sniffbox/subscription/status"), Some("/api/status"));
         assert_eq!(target("GET", "/sniffbox/subscription/providers"), Some("/api/providers"));
         assert!(target("POST", "/sniffbox/subscription/providers").is_none());

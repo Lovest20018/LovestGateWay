@@ -37,6 +37,8 @@ pub enum PpsubErr {
 }
 
 pub struct SubProvider {
+    pub source_type: String,
+    pub static_file: String,
     pub name: String,
     pub url: String,
     pub is_forced: bool,
@@ -181,7 +183,7 @@ pub fn process_ppsub(
         }
         sub_results.push(r);
     }
-    cache::status(&sub_results);
+    cache::status(&subs, &sub_results);
     if !has_success {
         return Err(PpsubErr::AllSubsFailed);
     }
@@ -498,6 +500,8 @@ fn parse_subs(cfg: &serde_json::Value) -> Vec<SubProvider> {
                 .map(|s| SubProvider {
                     name: jstr(s, "name"),
                     url: jstr(s, "url"),
+                    source_type: s["source_type"].as_str().filter(|v| !v.is_empty()).unwrap_or("url").into(),
+                    static_file: jstr(s, "static_file"),
                     is_forced: jbool(s, "isforced"),
                 })
                 .collect()

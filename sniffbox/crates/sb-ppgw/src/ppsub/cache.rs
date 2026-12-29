@@ -74,11 +74,11 @@ pub(crate) fn load(dir: &Path, sub: &SubProvider) -> Option<SubResult> {
         cached_at: Some(at), raw_yaml: raw.to_string(), error: String::new()})
 }
 
-pub(crate) fn status(results: &[SubResult]) {
+pub(crate) fn status(subs: &[SubProvider], results: &[SubResult]) {
     let Some(dir) = directory() else { return; };
-    let subscriptions: Vec<Value> = results.iter().map(|r| json!({
+    let subscriptions: Vec<Value> = subs.iter().zip(results).map(|(sub, r)| json!({
         "name": r.name, "nodes": r.proxies.len(),
-        "source": if !r.success { "unavailable" } else if r.cached_at.is_some() { "cache" } else { "fresh" },
+        "source": if sub.source_type == "static" { "static" } else if !r.success { "unavailable" } else if r.cached_at.is_some() { "cache" } else { "fresh" },
         "fetched_at": if r.success { r.cached_at.unwrap_or_else(super::subinfo::now) } else { 0 },
         "payload_sha256": (r.success && r.cached_at.is_none())
             .then(|| hex::encode(Sha256::digest(r.raw_yaml.as_bytes()))),
@@ -94,7 +94,7 @@ pub(crate) fn status(results: &[SubResult]) {
 mod tests {
     use super::*;
     fn provider(name: &str, url: &str) -> SubProvider {
-        SubProvider {name: name.into(), url: url.into(), is_forced: false}
+        SubProvider {source_type: "url".into(), static_file: String::new(), name: name.into(), url: url.into(), is_forced: false}
     }
     fn result() -> SubResult {
         let raw = "proxies:\n  - {name: HK, type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: fixture}\n";

@@ -18,12 +18,31 @@ async function exercise(browser){
   await page.addInitScript(()=>{if(!localStorage.getItem('PaoPaoGateWay'))localStorage.setItem('PaoPaoGateWay',JSON.stringify({favorite:'preserve-me',clashAPIConfigs:[{secret:'',label:'existing-profile'},{secret:'secondary-auth-fixture',label:'second-profile'}]}));});
   let config=structuredClone(native),operation=null,expired=false,posted=null,validations=0;
   const model={...structuredClone(defaults),revision:'a'.repeat(64),assets:[],source:{native_ppsub:true,local_policy:false},mihomo_installed:true};
+  let profile=python("from client_export import default_preset;print(json.dumps(default_preset(['alpha'])))",null);
+  let staticFile=null,uploaded=false;
   const sessions=sessionFixture({proof:()=>secret,initial:false,expired:()=>expired});
   await page.route(origin+'/**',async route=>{
     const request=route.request(),target=new URL(request.url()).pathname,reply=(value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
     if(target.startsWith('/sniffbox/')){
       if(!sessions.authorized(request)||expired)return reply({error:'LOGIN_REQUIRED'},401);
       if(target==='/sniffbox/info')return reply({mode:'suburl',ppsub:true,clash_version:'fixture'});
+      if(target==='/sniffbox/settings/client-export'){
+        if(request.method()==='POST')profile=request.postDataJSON();
+        return reply({config:profile,status:{enabled:profile.enabled,nodes:1},token:'Z'.repeat(43)});
+      }
+      if(target==='/sniffbox/subscription/static'){
+        if(request.method()==='POST'){
+          staticFile=request.postDataJSON();
+          return reply({nodes:1,settings_revision:model.revision});
+        }
+        return reply({files:[]});
+      }
+      if(target==='/sniffbox/subscription/upload'){
+        const body=request.postDataJSON();
+        uploaded=body.name===config.subs[0].name&&body.yaml.includes('self.example');
+        operation={status:'applied',message:'Synthetic upload accepted'};
+        return reply(operation,202);
+      }
       if(target==='/sniffbox/settings/config')return reply(model);
       if(target==='/sniffbox/settings/status')return reply({management:{state:'loaded',recent:[]},running_mode:'suburl',source:model.source});
       if(target==='/sniffbox/subscription/status')return reply({edit_kind:'ppsub',base_revision:model.revision,ppsub_write_allowed:true,operation});
@@ -63,6 +82,36 @@ else:
     await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
     const ready=()=>page.waitForFunction(()=>document.querySelector('.source-editor')?.dataset.editorState==='loaded');await ready();
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
+    const exportCard=page.locator('.client-export');
+    await exportCard.locator('summary').first().click();
+    await exportCard.getByText('启用导出',{exact:true}).click();
+    await exportCard.locator('.export-template summary').click();
+    const template=exportCard.locator('textarea'),original=await template.inputValue();
+    await template.fill('{');
+    assert.equal(await exportCard.getByRole('button',{name:'保存并重建'}).isDisabled(),true);
+    await template.fill(original);
+    await exportCard.getByRole('button',{name:'保存并重建'}).click();
+    await exportCard.getByText('操作完成。').waitFor();
+    assert.equal(profile.enabled,true);
+    const link=exportCard.getByLabel('只读订阅链接');
+    assert.equal(await link.getAttribute('type'),'password');
+    assert.ok((await link.inputValue()).startsWith(origin+'/sub/client?token='));
+    await exportCard.locator('summary').first().click();
+    const yaml='proxies: [{name: HK, type: http, server: self.example, port: 443}]';
+    const choose=page.waitForEvent('filechooser');
+    await page.getByRole('button',{name:'上传 YAML 覆盖'}).click();
+    await (await choose).setFiles({name:'self.yaml',mimeType:'text/yaml',buffer:Buffer.from(yaml)});
+    await confirmation('上传 YAML','覆盖节点').click();
+    await page.getByText('Synthetic upload accepted',{exact:true}).waitFor();
+    assert.equal(uploaded,true);operation=null;
+    await page.locator('.subs [data-field=source_type]').selectOption('static');
+    await page.locator('.subs [data-field=static_file]').fill('self.yaml');
+    await page.locator('.subs textarea[placeholder]').fill(yaml);
+    await page.getByRole('button',{name:'保存静态文件'}).click();
+    await page.getByText(/已保存 1 个节点。请保存/).waitFor();
+    assert.equal(staticFile.yaml,yaml);
+    await page.getByRole('button',{name:'重新读取',exact:true}).first().click();
+    await confirmation('重新读取配置','放弃并重新读取').click();await ready();
     const policies=page.locator('.policy-groups[data-group-section=policy]');
     assert.deepEqual(await page.locator('[data-editor-section]').evaluateAll(sections=>sections.map(section=>section.dataset.editorSection)),['subs','policy-groups','node-groups','rules']);
     assert.equal(await policies.getByText(/^暂无策略组。/).isVisible(),true);
@@ -290,7 +339,7 @@ else:
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(saved.favorite,'preserve-me');assert.equal(saved.clashAPIConfigs[0].label,'existing-profile');assert.equal(saved.clashAPIConfigs[0].secret,'');assert.equal(saved.clashAPIConfigs[1].label,'second-profile');assert.equal(saved.clashAPIConfigs[1].secret,'');
     await page.evaluate(()=>window.postMessage({type:'ppgw:route',hash:'#/overview'},location.origin));assert.equal(new URL(page.url()).hash,'#/subscriptions','messages from an untrusted source are ignored');
     await page.locator('#shell-account > summary').click();await page.locator('#shell-logout').click();await confirmation('离开当前页面','确认离开').click();await page.getByLabel('管理密码',{exact:true}).waitFor();const loggedOut=await page.evaluate(()=>JSON.parse(localStorage.getItem('PaoPaoGateWay')));assert.equal(loggedOut.favorite,'preserve-me');assert.equal(loggedOut.clashAPIConfigs[0].label,'existing-profile');assert.equal(loggedOut.clashAPIConfigs[0].secret,'');
-    assert.deepEqual(errors,[]);return{kind:'ppsub',nonSecureHttpLogin:true,actualFormsValidatedByBackend:true,manualFailoverValidatedAndSaved:true,hiddenFieldsPreserved:true,copyMoveDelete:true,groupRoleConversion:true,groupErrorsByDocumentIndex:true,mobileToolbarAligned:true,proxyNavigationWithoutReload:true,reauthenticationPreservesDraft:true,storedPreferencesPreserved:true,foreignMessageIgnored:true,lateImportPreservesNewInput:true,reloadInvalidatesImport:true,newerImportWins:true,unmountedImportIgnored:true,validations,pageErrors:errors};
+    assert.deepEqual(errors,[]);return{kind:'ppsub',clientExport:true,staticYaml:true,uploadYaml:true,nonSecureHttpLogin:true,actualFormsValidatedByBackend:true,manualFailoverValidatedAndSaved:true,hiddenFieldsPreserved:true,copyMoveDelete:true,groupRoleConversion:true,groupErrorsByDocumentIndex:true,mobileToolbarAligned:true,proxyNavigationWithoutReload:true,reauthenticationPreservesDraft:true,storedPreferencesPreserved:true,foreignMessageIgnored:true,lateImportPreservesNewInput:true,reloadInvalidatesImport:true,newerImportWins:true,unmountedImportIgnored:true,validations,pageErrors:errors};
   }finally{await context.close();}
 }
 (async()=>{const browser=await launchFixtureBrowser();try{const results=[await exercise(browser)];await fs.mkdir(path.join(root,'dist'),{recursive:true});await fs.writeFile(path.join(root,'dist/source-editor-browser-evidence.json'),JSON.stringify({syntheticOnly:true,results},null,2)+'\n');console.log(JSON.stringify({syntheticOnly:true,results}));}finally{await browser.close();}})().then(()=>process.exit(0),error=>{console.error(error);process.exit(1);});

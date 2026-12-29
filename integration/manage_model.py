@@ -196,7 +196,8 @@ def settings_revision(layout):
     if directory.exists():
         for path in sorted(directory.rglob('*')):
             layout.check(path)
-            if path.is_file():
+            # Client profiles do not change the running gateway configuration.
+            if path.is_file() and path != directory / 'client-export.json':
                 relative = path.relative_to(layout.root).as_posix()
                 records[relative] = digest(read_bytes(layout, relative, limit=2*1024*1024))
     return digest(json.dumps(records, sort_keys=True).encode())
@@ -216,7 +217,8 @@ class RevisionSample:
         if directory.exists():
             for path in directory.rglob('*'):
                 layout.check(path)
-                names.add(path.relative_to(layout.root).as_posix())
+                if path != directory / 'client-export.json':
+                    names.add(path.relative_to(layout.root).as_posix())
         rows = []
         for name in sorted(names):
             path = layout.path(name)

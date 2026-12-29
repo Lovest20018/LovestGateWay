@@ -316,7 +316,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.admin.authenticated(self.headers.get('Authorization')):
             return self.respond(401, {'error': 'LOGIN_REQUIRED'})
         try:
-            if self.path == '/api/config': value = self.server.admin.show()
+            if self.path == '/api/client-export':
+                from client_export import admin
+                value = admin(self.server.admin.layout)
+            elif self.path == '/api/config': value = self.server.admin.show()
             elif self.path == '/api/status': value = self.server.admin.status()
             elif self.path == '/api/policy': value = self.server.admin.policy.show()
             elif self.path == '/api/diagnostics': value = self.server.admin.diagnostics.report()
@@ -343,7 +346,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Origin') not in {'http://' + self.headers.get('Host', ''), 'https://' + self.headers.get('Host', '')}:
                 return self.respond(403, {'error': 'ORIGIN_REJECTED'})
             body = json.loads(raw)
-            if self.path == '/api/preview': value = self.server.admin.preview(body)
+            if self.path in {'/api/client-export', '/api/client-export/build',
+                             '/api/client-export/rotate-token', '/api/client-export/preset'}:
+                from client_export import admin
+                action = 'save' if self.path == '/api/client-export' else self.path.rsplit('/', 1)[1]
+                if action != 'save' and body != {}: raise ManagementError('INVALID_REQUEST')
+                value = admin(self.server.admin.layout, action, body)
+            elif self.path == '/api/preview': value = self.server.admin.preview(body)
             elif self.path == '/api/policy/preview': value = self.server.admin.policy.preview(body)
             elif self.path == '/api/apply': return self.respond(202, self.server.admin.submit(body))
             elif self.path == '/api/recheck':

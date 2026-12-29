@@ -52,6 +52,10 @@ export function mountGateway(root, options) {
     },
     discardEditorOptions: () => { for(const key of ['ini.subtime','ini.subcron'])dirty.delete(key);renderSubscriptionGlobals();updateDirty(); },
     editorOptionsChanged: () => ['ini.subtime','ini.subcron'].some(key=>dirty.has(key)),
+    acceptStaticRevision: (before,after) => {
+      if (!model || model.revision!==before) throw Error('配置已变化，请重新读取。');
+      model.revision=after;
+    },
     editorPatch: revision => {
       if (!model || model.revision !== revision) throw Error('配置已变化，请重新读取后再保存。');
       if (sourceDraft?.changed) throw Error('请先应用或取消来源切换，再保存当前编辑。');

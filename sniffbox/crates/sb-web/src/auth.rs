@@ -30,7 +30,7 @@ pub fn check_bearer(auth_header: Option<&[u8]>, expected_token: &str) -> bool {
     constant_time_eq(tok.trim().as_bytes(), expected_token.as_bytes())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

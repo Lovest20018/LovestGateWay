@@ -12,7 +12,8 @@ STATE = 'var/lib/lovestgw/subscriptions/schedule.json'
 
 
 def identity(row):
-    return hashlib.sha256((row['name'] + '\n' + row['url']).encode()).hexdigest()
+    source = 'static:' + row['static_file'] if row.get('source_type') == 'static' else row['url']
+    return hashlib.sha256((row['name'] + '\n' + source).encode()).hexdigest()
 
 
 def source_path(layout):
@@ -61,6 +62,7 @@ def due_providers(layout, settings, now=None):
     due = []
     tracked = {}
     for row in providers(layout):
+        if row.get('source_type') == 'static': continue
         validate_plan(row)
         key = identity(row)
         signature = schedule_plan(row, settings)
@@ -138,6 +140,18 @@ def provider_status(layout, settings, now=None):
     # to nodes for a newly edited subscription URL.
     result = []
     for provider in providers(layout):
+        if provider.get('source_type') == 'static':
+            from manage_subscription import static_info
+            try:
+                info = static_info(layout, provider['static_file'])
+            except (ManagementError, OSError):
+                info = {'nodes': 0, 'mtime': None}
+            result.append({'name': provider['name'], **info, 'source': 'static', 'update_mode': 'manual',
+                           'fetched_at': info['mtime'], 'succeeded_at': info['mtime'], 'attempted_at': None,
+                           'next_update_at': None, 'node_delta': None, 'update_failed': not info['nodes'],
+                           'error_category': None if info['nodes'] else 'INVALID_STATIC_SUB',
+                           'result': 'saved' if info['nodes'] else 'unavailable'})
+            continue
         key = identity(provider); entry = state.get(key, {})
         try:
             saved = saved_projection(layout, key)
