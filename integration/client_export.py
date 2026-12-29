@@ -23,25 +23,25 @@ LATEST = DIRECTORY + '/latest.yaml'
 STATUS = DIRECTORY + '/status.json'
 LIMIT = 8 * 1024 * 1024
 EXCLUDE = '(?i)剩余流量|到期|官网|Traffic|Expire|Reset'
-REGIONS = [('🇭🇰 香港', '(?i)香港|港澳|HK|Hong Kong|🇭🇰'),
-           ('🇺🇸 美国', '(?i)美国|美國|美|US|USA|United States|Seattle|San Jose|Los Angeles|LAX|🇺🇸'),
-           ('🇯🇵 日本', '(?i)日本|JP|Japan|🇯🇵'),
-           ('🇸🇬 新加坡', '(?i)新加坡|狮城|SG|Singapore|🇸🇬')]
+REGIONS = [('香港', '(?i)香港|港澳|HK|Hong Kong|🇭🇰'),
+           ('美国', '(?i)美国|美國|美|US|USA|United States|Seattle|San Jose|Los Angeles|LAX|🇺🇸'),
+           ('日本', '(?i)日本|JP|Japan|🇯🇵'),
+           ('新加坡', '(?i)新加坡|狮城|SG|Singapore|🇸🇬')]
 ICON_BASE = 'https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/'
 GROUP_ICONS = {
-    '🚀 节点选择': ICON_BASE + 'Rocket.png',
-    '🇭🇰 香港': ICON_BASE + 'Hong_Kong.png',
-    '🇺🇸 美国': ICON_BASE + 'United_States.png',
-    '🇯🇵 日本': ICON_BASE + 'Japan.png',
-    '🇸🇬 新加坡': ICON_BASE + 'Singapore.png',
-    '🌐 所有节点': ICON_BASE + 'Global.png',
-    '🤖 AI': ICON_BASE + 'ChatGPT.png',
-    '▶️ YouTube': ICON_BASE + 'YouTube.png',
-    '🔍 Google': ICON_BASE + 'Google_Search.png',
-    '🏰 Disney': ICON_BASE + 'Disney+.png',
-    '✈️ Telegram': ICON_BASE + 'Telegram.png',
-    '🪟 Microsoft': ICON_BASE + 'Microsoft.png',
-    '🛑 广告拦截': ICON_BASE + 'Advertising.png',
+    '节点选择': ICON_BASE + 'Rocket.png',
+    '香港': ICON_BASE + 'Hong_Kong.png',
+    '美国': ICON_BASE + 'United_States.png',
+    '日本': ICON_BASE + 'Japan.png',
+    '新加坡': ICON_BASE + 'Singapore.png',
+    '所有节点': ICON_BASE + 'Global.png',
+    'AI': ICON_BASE + 'ChatGPT.png',
+    'YouTube': ICON_BASE + 'YouTube.png',
+    'Google': ICON_BASE + 'Google_Search.png',
+    'Disney': ICON_BASE + 'Disney+.png',
+    'Telegram': ICON_BASE + 'Telegram.png',
+    'Microsoft': ICON_BASE + 'Microsoft.png',
+    '广告拦截': ICON_BASE + 'Advertising.png',
 }
 BOOTSTRAP = ('default-nameserver', 'proxy-server-nameserver', 'direct-nameserver')
 BUILTINS = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'}
@@ -55,8 +55,8 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
     require(type(interval) is int and 30 <= interval <= 86400, 'INVALID_CLIENT_GROUP')
     require(type(tolerance) is int and 0 <= tolerance <= 5000, 'INVALID_CLIENT_GROUP')
     names = list(sub_names)
-    all_nodes = '🌐 所有节点'
-    main = '🚀 节点选择'
+    all_nodes = '所有节点'
+    main = '节点选择'
     regions = [region for region, _ in REGIONS]
     with_icon = lambda g: ({**g, 'icon': GROUP_ICONS[g['name']]}
                            if include_icons and g['name'] in GROUP_ICONS else g)
@@ -84,11 +84,11 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
     groups.append(with_icon({'name': all_nodes, 'type': 'select', 'source_filter': {'sort_regions': True}}))
     base = 'https://cdn.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/'
     sets = [('private', 'private', 'DIRECT'), ('private_ip', 'private', 'DIRECT'),
-            ('ads', 'category-ads-all', '🛑 广告拦截'), ('ai', 'category-ai-!cn', '🤖 AI'),
-            ('youtube', 'youtube', '▶️ YouTube'), ('google', 'google', '🔍 Google'),
-            ('disney', 'disney', '🏰 Disney'), ('telegram', 'telegram', '✈️ Telegram'),
-            ('microsoft', 'microsoft', '🪟 Microsoft'), ('telegram_ip', 'telegram', '✈️ Telegram'),
-            ('google_ip', 'google', '🔍 Google'), ('cn_domain', 'cn', 'DIRECT'), ('cn_ip', 'cn', 'DIRECT')]
+            ('ads', 'category-ads-all', '广告拦截'), ('ai', 'category-ai-!cn', 'AI'),
+            ('youtube', 'youtube', 'YouTube'), ('google', 'google', 'Google'),
+            ('disney', 'disney', 'Disney'), ('telegram', 'telegram', 'Telegram'),
+            ('microsoft', 'microsoft', 'Microsoft'), ('telegram_ip', 'telegram', 'Telegram'),
+            ('google_ip', 'google', 'Google'), ('cn_domain', 'cn', 'DIRECT'), ('cn_ip', 'cn', 'DIRECT')]
     rules, rule_providers = [], {}
     for key, tag, target in sets:
         ip = key.endswith('_ip')
@@ -97,13 +97,13 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
                                'url': f'{base}{kind}/{tag}.mrs', 'interval': 86400,
                                'path': f'./ruleset/{key}.mrs'}
         if target not in BUILTINS and not any(g['name'] == target for g in groups):
-            if target == '🛑 广告拦截':
+            if target == '广告拦截':
                 order = ['REJECT', 'DIRECT']
-            elif target == '🤖 AI':
-                order = ['🇺🇸 美国', '🇯🇵 日本', '🇸🇬 新加坡', '🇭🇰 香港', main, all_nodes, 'DIRECT']
-            elif target == '🏰 Disney':
-                order = ['🇭🇰 香港', '🇺🇸 美国', '🇯🇵 日本', '🇸🇬 新加坡', all_nodes, main, 'DIRECT']
-            elif target == '🪟 Microsoft':
+            elif target == 'AI':
+                order = ['美国', '日本', '新加坡', '香港', main, all_nodes, 'DIRECT']
+            elif target == 'Disney':
+                order = ['香港', '美国', '日本', '新加坡', all_nodes, main, 'DIRECT']
+            elif target == 'Microsoft':
                 order = [main, 'DIRECT', *regions, all_nodes]
             else:
                 order = [main, *regions, all_nodes, 'DIRECT']
@@ -122,6 +122,11 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
                     'fake_ip_filter': ['*.lan', '*.local', '*.localdomain', '*.home.arpa', 'localhost',
                                        '+.msftconnecttest.com', '+.msftncsi.com', 'time.*.com', 'ntp.*.com',
                                        '+.pool.ntp.org', '+.stun.*.*', '+.stun.*.*.*',
+                                       'connectivitycheck.gstatic.com', '+.connectivitycheck.gstatic.com',
+                                       'connectivitycheck.android.com', 'clients3.google.com',
+                                       'captive.apple.com', '*.d2d.samsung.com', 'conn.samsung.com',
+                                       '+.samsungqbe.com', 'connect.rom.miui.com', 'wifi.vivo.com.cn',
+                                       'connectivitycheck.platform.hicloud.com',
                                        'tailscale.com', '+.tailscale.com', '+.tailscale.io']},
             'proxy_groups': groups, 'rule_providers': rule_providers, 'rules': rules}
 

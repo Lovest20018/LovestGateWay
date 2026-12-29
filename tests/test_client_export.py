@@ -79,11 +79,12 @@ def test_preset_and_isolation(layout):
     assert len(filters) == len(set(filters))
     assert set(policy) | {'private.alpha.example', 'resolver.self.example', 'time.self.example'} <= set(filters)
     groups = {g['name']: g for g in doc['proxy-groups']}
-    assert '🇺🇸 美国' not in groups and '🇺🇸 美国' not in groups['🚀 节点选择']['proxies']
-    assert '🇯🇵 日本' in groups['🤖 AI']['proxies']
-    assert groups['🚀 节点选择']['icon'].startswith('https://cdn.jsdelivr.net/')
-    assert groups['🌐 所有节点']['proxies'] == ['self_HK', 'alpha_JP', 'alpha_IP']
-    assert groups['🇯🇵 日本 · alpha']['max-failed-times'] == 3
+    assert '美国' not in groups and '美国' not in groups['节点选择']['proxies']
+    assert '日本' in groups['AI']['proxies']
+    assert groups['节点选择']['icon'].startswith('https://cdn.jsdelivr.net/')
+    assert 'conn.samsung.com' in filters and 'connectivitycheck.gstatic.com' in filters
+    assert groups['所有节点']['proxies'] == ['self_HK', 'alpha_JP', 'alpha_IP']
+    assert groups['日本 · alpha']['max-failed-times'] == 3
     assert all(p['url'].startswith('https://mirror.example/https://') and p['proxy'] == 'DIRECT'
                for p in doc['rule-providers'].values())
     first = export.admin(layout)['token']
@@ -361,8 +362,8 @@ def test_duplicate_node_names_and_listen_7874(layout):
     names = [p['name'] for p in doc['proxies']]
     assert 'alpha_US 01' in names and 'alpha_US 01 #2' in names
     groups = {g['name']: g for g in doc['proxy-groups']}
-    assert '🇺🇸 美国' in groups and groups['🤖 AI']['proxies'][0] == '🇺🇸 美国'
-    assert groups['🇺🇸 美国']['icon'].endswith('United_States.png')
+    assert '美国' in groups and groups['AI']['proxies'][0] == '美国'
+    assert groups['美国']['icon'].endswith('United_States.png')
 
     # Mode selection preset test (url-test outer, select sub, icons off)
     custom = export.preset(layout, {'region_mode': 'url-test', 'sub_mode': 'select',
@@ -370,9 +371,9 @@ def test_duplicate_node_names_and_listen_7874(layout):
     custom['enabled'] = True
     doc2, _ = export.render(layout, custom)
     groups2 = {g['name']: g for g in doc2['proxy-groups']}
-    assert groups2['🇺🇸 美国']['type'] == 'url-test' and groups2['🇺🇸 美国']['tolerance'] == 30
-    assert groups2['🇺🇸 美国 · alpha']['type'] == 'select' and 'tolerance' not in groups2['🇺🇸 美国 · alpha']
-    assert 'icon' not in groups2['🚀 节点选择']
+    assert groups2['美国']['type'] == 'url-test' and groups2['美国']['tolerance'] == 30
+    assert groups2['美国 · alpha']['type'] == 'select' and 'tolerance' not in groups2['美国 · alpha']
+    assert 'icon' not in groups2['节点选择']
     with pytest.raises(ManagementError, match='INVALID_REQUEST'):
         export.preset(layout, {'unknown_key': True})
 

@@ -32,6 +32,56 @@ function splitCsv(text) {
   return String(text||'').split(/[,，\n]+/).map(s=>s.trim()).filter(Boolean);
 }
 
+function parseIpv4Cidr(text) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(String(text || '').trim());
+  if (!m) return null;
+  const octets = m.slice(1, 5).map(Number);
+  const prefix = Number(m[5]);
+  if (octets.some(n => n < 0 || n > 255) || prefix < 0 || prefix > 32) return null;
+  const raw = (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0);
+  const mask = prefix === 0 ? 0 : ((0xffffffff << (32 - prefix)) >>> 0);
+  return [(raw & mask) >>> 0, prefix];
+}
+
+function formatIpv4Cidr([start, prefix]) {
+  return `${(start >>> 24) & 255}.${(start >>> 16) & 255}.${(start >>> 8) & 255}.${start & 255}/${prefix}`;
+}
+
+function subtractCidr([baseStart, basePrefix], [cutStart, cutPrefix]) {
+  const baseSize = 2 ** (32 - basePrefix);
+  const baseEnd = baseStart + baseSize - 1;
+  const cutSize = 2 ** (32 - cutPrefix);
+  const cutEnd = cutStart + cutSize - 1;
+  if (cutEnd < baseStart || cutStart > baseEnd) return [[baseStart, basePrefix]];
+  if (cutStart <= baseStart && cutEnd >= baseEnd) return [];
+  const nextPrefix = basePrefix + 1;
+  const half = baseSize / 2;
+  return [
+    ...subtractCidr([baseStart, nextPrefix], [cutStart, cutPrefix]),
+    ...subtractCidr([baseStart + half, nextPrefix], [cutStart, cutPrefix]),
+  ];
+}
+
+export function computeBypassCidrs(homeSubnetsText) {
+  const cuts = splitCsv(homeSubnetsText).map(parseIpv4Cidr).filter(Boolean);
+  const privateBases = [
+    ['10.0.0.0/8', parseIpv4Cidr('10.0.0.0/8')],
+    ['172.16.0.0/12', parseIpv4Cidr('172.16.0.0/12')],
+    ['192.168.0.0/16', parseIpv4Cidr('192.168.0.0/16')],
+  ];
+  const replacements = [];
+  for (const [label, base] of privateBases) {
+    let remaining = [base];
+    for (const cut of cuts) {
+      remaining = remaining.flatMap(item => subtractCidr(item, cut));
+    }
+    if (remaining.length !== 1 || remaining[0][0] !== base[0] || remaining[0][1] !== base[1]) {
+      replacements.push({replaced: label, cidrs: remaining.map(formatIpv4Cidr)});
+    }
+  }
+  return replacements;
+}
+
 export function buildBettboxTsOverride({mode='oauth',tag='tag:bettbox',subnets='',derpDomains='',derpIps=''}={}) {
   const authKey=mode==='oauth'
     ? 'tskey-client-REPLACE_ME?ephemeral=false&preauthorized=true'
@@ -67,8 +117,8 @@ export function buildBettboxTsOverride({mode='oauth',tag='tag:bettbox',subnets='
     '',
     '  config.proxies = [tsNode, ...(config.proxies || []).filter((p) => p?.name !== "tailscale")];',
     '',
-    `  const tsGroup = { name: "🏠 内网·TS", type: "select", icon: ${JSON.stringify(TS_GROUP_ICON)}, proxies: ["tailscale", "DIRECT"] };`,
-    '  const groups = (config["proxy-groups"] || []).filter((g) => g?.name !== "🏠 内网·TS");',
+    `  const tsGroup = { name: "内网·TS", type: "select", icon: ${JSON.stringify(TS_GROUP_ICON)}, proxies: ["tailscale", "DIRECT"] };`,
+    '  const groups = (config["proxy-groups"] || []).filter((g) => g?.name !== "内网·TS" && g?.name !== "🏠 内网·TS");',
     '  groups.splice(Math.min(1, groups.length), 0, tsGroup);',
     '  config["proxy-groups"] = groups;',
     '',
@@ -79,10 +129,10 @@ export function buildBettboxTsOverride({mode='oauth',tag='tag:bettbox',subnets='
     '  const tsRules = [',
     '    ...DERP_DOMAINS.map((d) => `DOMAIN,${d},DIRECT`),',
     '    ...DERP_IPS.map((ip) => `IP-CIDR,${ip},DIRECT,no-resolve`),',
-    '    "IP-CIDR,100.64.0.0/10,🏠 内网·TS,no-resolve",',
-    '    "IP-CIDR6,fd7a:115c:a1e0::/48,🏠 内网·TS,no-resolve",',
-    '    "DOMAIN-SUFFIX,ts.net,🏠 内网·TS",',
-    '    ...HOME_SUBNETS.map((cidr) => `IP-CIDR,${cidr},🏠 内网·TS,no-resolve`),',
+    '    "IP-CIDR,100.64.0.0/10,内网·TS,no-resolve",',
+    '    "IP-CIDR6,fd7a:115c:a1e0::/48,内网·TS,no-resolve",',
+    '    "DOMAIN-SUFFIX,ts.net,内网·TS",',
+    '    ...HOME_SUBNETS.map((cidr) => `IP-CIDR,${cidr},内网·TS,no-resolve`),',
     '  ];',
     '  config.rules = [...tsRules, ...(config.rules || [])];',
     '  return config;',
@@ -130,7 +180,7 @@ export function clientExportCard({request, currentSources = () => []}) {
   const enabledLabel = el('label', {class: 'editor-field editor-check'}, [el('span', {text: '启用导出'}), enabled]);
   const profile = input('text', {maxlength: 100, placeholder: 'Bettbox.yaml'});
   const interval = input('number', {min: 1, max: 168});
-  const ruleProxy = input('text', {placeholder: '留空直连下载，如 🚀 节点选择 或 DIRECT'});
+  const ruleProxy = input('text', {placeholder: '留空直连下载，如 节点选择 或 DIRECT'});
   const rulePrefix = input('url', {placeholder: '留空使用原规则链接，如 https://gh-proxy.example/'});
   const regionMode = el('select', {class: 'input', 'aria-label': '地区组模式'}, [
     el('option', {value: 'fallback', text: '故障转移（fallback，优先主力订阅）'}),
@@ -318,12 +368,32 @@ export function clientExportCard({request, currentSources = () => []}) {
   const tsDerpDomains = input('text', {placeholder: '可选，如 derp.example.com'});
   const tsDerpIps = input('text', {placeholder: '可选，如 203.0.113.10/32（多个逗号分隔）'});
   const tsScript = el('pre', {class: 'export-code', 'aria-label': 'Bettbox Tailscale 全局覆写脚本'});
+  const bypassBox = el('div', {class: 'export-bypass-box', hidden: true});
+  const bypassTitle = el('div', {class: 'export-hint'});
+  const bypassCode = el('pre', {class: 'export-code export-code-sm', 'aria-label': '安卓精准绕过局域网网段'});
+  const bypassCopyNote = el('span', {role: 'status'});
+  const copyBypassBtn = button('复制精准绕过网段', async () => {
+    try { await navigator.clipboard.writeText(bypassCode.textContent); bypassCopyNote.textContent = '精准绕过网段已复制。'; }
+    catch {
+      const range = document.createRange(); range.selectNodeContents(bypassCode);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      bypassCopyNote.textContent = document.execCommand('copy') ? '精准绕过网段已复制。' : '请手动复制所选网段。';
+      sel.removeAllRanges();
+    }
+  }, {class: 'btn btn-sm'});
+  bypassBox.append(bypassTitle, bypassCode, el('div', {class: 'export-actions'}, [copyBypassBtn, bypassCopyNote]));
   const refreshTsScript = () => {
     tsTagField.hidden = tsMode.value !== 'oauth';
     tsScript.textContent = buildBettboxTsOverride({
       mode: tsMode.value, tag: tsTag.value, subnets: tsSubnets.value,
       derpDomains: tsDerpDomains.value, derpIps: tsDerpIps.value,
     });
+    const replacements = computeBypassCidrs(tsSubnets.value);
+    bypassBox.hidden = !replacements.length;
+    if (replacements.length) {
+      bypassTitle.textContent = `安卓「绕过局域网」精准替换建议：删除 ${replacements.map(r => r.replaced).join('、')} 后，补入以下网段（仅放行家里内网走 Tailscale，避免拦截车机 Wi-Fi Direct 192.168.49.x 等本地连接）：`;
+      bypassCode.textContent = replacements.flatMap(r => r.cidrs).join('\n');
+    }
   };
   for (const ctrl of [tsMode, tsTag, tsSubnets, tsDerpDomains, tsDerpIps]) {
     ctrl.addEventListener('input', refreshTsScript);
@@ -343,7 +413,7 @@ export function clientExportCard({request, currentSources = () => []}) {
   const tsSteps = el('ol', {class: 'export-steps'}, [
     el('li', {text: '客户端安装 Bettbox Standard 版，导入上方只读订阅链接（订阅中不含 Tailscale 私钥）。'}),
     el('li', {text: '在 Bettbox「覆写 → 覆写脚本」中新建全局覆写并粘贴下方脚本，按注释替换为自己的 Tailscale Key（下方参数仅在浏览器本地生成脚本，不上传也不保存到网关）。'}),
-    el('li', {text: 'Windows 与 Android 均开启 TUN；如需访问家里内网段，在 Bettbox「绕过局域网」中移除对应网段（如 192.168.0.0/16），最后用 WebDAV 备份即可双端一键恢复。'}),
+    el('li', {text: 'Windows 与 Android 均开启 TUN；安卓如需连接车机互联（如三星车联 / CarLife+ / Carlink），建议在「访问控制 → 排除模式」排除对应应用，并按下方自动算出的精准网段替换「绕过局域网」，最后用 WebDAV 备份即可双端一键恢复。'}),
   ]);
   const tsGuide = el('details', {class: 'export-ts-guide'}, [
     el('summary', {text: 'Bettbox 接入说明与 Tailscale 全局覆写脚本'}),
@@ -354,6 +424,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       field('自建 DERP 域名（可选）', tsDerpDomains),
       field('自建 DERP 公网 IP（可选）', tsDerpIps),
     ]),
+    bypassBox,
     tsScript,
     el('div', {class: 'export-actions'}, [copyTsScript, tsCopyNote]),
   ]);
