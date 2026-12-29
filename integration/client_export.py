@@ -23,36 +23,72 @@ LATEST = DIRECTORY + '/latest.yaml'
 STATUS = DIRECTORY + '/status.json'
 LIMIT = 8 * 1024 * 1024
 EXCLUDE = '(?i)剩余流量|到期|官网|Traffic|Expire|Reset'
-REGIONS = [('香港', '(?i)香港|港澳|HK|Hong Kong|🇭🇰'), ('美国', '(?i)美国|美國|美|US|USA|United States|Seattle|San Jose|Los Angeles|LAX|🇺🇸'),
-           ('日本', '(?i)日本|JP|Japan|🇯🇵'), ('新加坡', '(?i)新加坡|狮城|SG|Singapore|🇸🇬')]
+REGIONS = [('🇭🇰 香港', '(?i)香港|港澳|HK|Hong Kong|🇭🇰'),
+           ('🇺🇸 美国', '(?i)美国|美國|美|US|USA|United States|Seattle|San Jose|Los Angeles|LAX|🇺🇸'),
+           ('🇯🇵 日本', '(?i)日本|JP|Japan|🇯🇵'),
+           ('🇸🇬 新加坡', '(?i)新加坡|狮城|SG|Singapore|🇸🇬')]
+ICON_BASE = 'https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/'
+GROUP_ICONS = {
+    '🚀 节点选择': ICON_BASE + 'Rocket.png',
+    '🇭🇰 香港': ICON_BASE + 'Hong_Kong.png',
+    '🇺🇸 美国': ICON_BASE + 'United_States.png',
+    '🇯🇵 日本': ICON_BASE + 'Japan.png',
+    '🇸🇬 新加坡': ICON_BASE + 'Singapore.png',
+    '🌐 所有节点': ICON_BASE + 'Global.png',
+    '🤖 AI': ICON_BASE + 'ChatGPT.png',
+    '▶️ YouTube': ICON_BASE + 'YouTube.png',
+    '🔍 Google': ICON_BASE + 'Google_Search.png',
+    '🏰 Disney': ICON_BASE + 'Disney+.png',
+    '✈️ Telegram': ICON_BASE + 'Telegram.png',
+    '🪟 Microsoft': ICON_BASE + 'Microsoft.png',
+    '🛑 广告拦截': ICON_BASE + 'Advertising.png',
+}
 BOOTSTRAP = ('default-nameserver', 'proxy-server-nameserver', 'direct-nameserver')
 BUILTINS = {'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'COMPATIBLE'}
 FAKE = ipaddress.ip_network('198.18.0.0/15')
 
 
-def default_preset(sub_names):
+def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
+                   interval=300, tolerance=50, include_icons=True):
+    require(region_mode in ('fallback', 'url-test', 'select'), 'INVALID_CLIENT_GROUP')
+    require(sub_mode in ('url-test', 'fallback', 'select'), 'INVALID_CLIENT_GROUP')
+    require(type(interval) is int and 30 <= interval <= 86400, 'INVALID_CLIENT_GROUP')
+    require(type(tolerance) is int and 0 <= tolerance <= 5000, 'INVALID_CLIENT_GROUP')
     names = list(sub_names)
     all_nodes = '🌐 所有节点'
-    main = '节点选择'
+    main = '🚀 节点选择'
     regions = [region for region, _ in REGIONS]
-    groups = [{'name': main, 'type': 'select', 'proxies': [*regions, all_nodes, 'DIRECT']}]
-    check = {'url': 'https://www.gstatic.com/generate_204', 'interval': 300, 'lazy': True}
+    with_icon = lambda g: ({**g, 'icon': GROUP_ICONS[g['name']]}
+                           if include_icons and g['name'] in GROUP_ICONS else g)
+    groups = [with_icon({'name': main, 'type': 'select', 'proxies': [*regions, all_nodes, 'DIRECT']})]
+    region_interval = min(interval, 120) if region_mode == 'fallback' else interval
+    probe = {'url': 'https://www.gstatic.com/generate_204', 'lazy': True}
     for region, pattern in REGIONS:
         children = []
         for name in names:
             child = f'{region} · {name}'
             children.append(child)
-            groups.append({'name': child, 'type': 'url-test', **check, 'hidden': True, 'tolerance': 50,
-                           'max_failed_times': 3, 'source_filter': {'sources': [name], 'include_regex': pattern}})
-        groups.append({'name': region, 'type': 'fallback', **check, 'proxies': children, 'optional': True})
-    groups.append({'name': all_nodes, 'type': 'select', 'source_filter': {'sort_regions': True}})
+            item = {'name': child, 'type': sub_mode, 'hidden': True,
+                    'source_filter': {'sources': [name], 'include_regex': pattern}}
+            if sub_mode in ('url-test', 'fallback'):
+                item.update(**probe, interval=interval, max_failed_times=3)
+            if sub_mode == 'url-test':
+                item['tolerance'] = tolerance
+            groups.append(item)
+        outer = {'name': region, 'type': region_mode, 'proxies': children, 'optional': True}
+        if region_mode in ('url-test', 'fallback'):
+            outer.update(**probe, interval=region_interval)
+        if region_mode == 'url-test':
+            outer['tolerance'] = tolerance
+        groups.append(with_icon(outer))
+    groups.append(with_icon({'name': all_nodes, 'type': 'select', 'source_filter': {'sort_regions': True}}))
     base = 'https://cdn.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/'
     sets = [('private', 'private', 'DIRECT'), ('private_ip', 'private', 'DIRECT'),
-            ('ads', 'category-ads-all', 'REJECT'), ('ai', 'category-ai-!cn', 'AI'),
-            ('youtube', 'youtube', 'YouTube'), ('google', 'google', 'Google'),
-            ('disney', 'disney', 'Disney'), ('telegram', 'telegram', 'Telegram'),
-            ('microsoft', 'microsoft', 'Microsoft'), ('telegram_ip', 'telegram', 'Telegram'),
-            ('google_ip', 'google', 'Google'), ('cn_domain', 'cn', 'DIRECT'), ('cn_ip', 'cn', 'DIRECT')]
+            ('ads', 'category-ads-all', '🛑 广告拦截'), ('ai', 'category-ai-!cn', '🤖 AI'),
+            ('youtube', 'youtube', '▶️ YouTube'), ('google', 'google', '🔍 Google'),
+            ('disney', 'disney', '🏰 Disney'), ('telegram', 'telegram', '✈️ Telegram'),
+            ('microsoft', 'microsoft', '🪟 Microsoft'), ('telegram_ip', 'telegram', '✈️ Telegram'),
+            ('google_ip', 'google', '🔍 Google'), ('cn_domain', 'cn', 'DIRECT'), ('cn_ip', 'cn', 'DIRECT')]
     rules, rule_providers = [], {}
     for key, tag, target in sets:
         ip = key.endswith('_ip')
@@ -61,13 +97,17 @@ def default_preset(sub_names):
                                'url': f'{base}{kind}/{tag}.mrs', 'interval': 86400,
                                'path': f'./ruleset/{key}.mrs'}
         if target not in BUILTINS and not any(g['name'] == target for g in groups):
-            if target == 'AI':
-                order = ['美国', '日本', '新加坡', '香港', main, all_nodes, 'DIRECT']
-            elif target == 'Disney':
-                order = ['香港', '美国', '日本', '新加坡', all_nodes, main, 'DIRECT']
+            if target == '🛑 广告拦截':
+                order = ['REJECT', 'DIRECT']
+            elif target == '🤖 AI':
+                order = ['🇺🇸 美国', '🇯🇵 日本', '🇸🇬 新加坡', '🇭🇰 香港', main, all_nodes, 'DIRECT']
+            elif target == '🏰 Disney':
+                order = ['🇭🇰 香港', '🇺🇸 美国', '🇯🇵 日本', '🇸🇬 新加坡', all_nodes, main, 'DIRECT']
+            elif target == '🪟 Microsoft':
+                order = [main, 'DIRECT', *regions, all_nodes]
             else:
                 order = [main, *regions, all_nodes, 'DIRECT']
-            groups.append({'name': target, 'type': 'select', 'proxies': order})
+            groups.append(with_icon({'name': target, 'type': 'select', 'proxies': order}))
         rules.append(f'RULE-SET,{key},{target}' + (',no-resolve' if ip else ''))
     rules.append(f'MATCH,{main}')
     return {'schema': 1, 'enabled': False, 'profile_name': 'Bettbox.yaml', 'update_interval_hours': 12,
@@ -155,6 +195,8 @@ def validate_config(config):
                 require(type(group[k]) is bool)
         if 'url' in group:
             require(url(group['url']))
+        if group.get('icon'):
+            require(url(group['icon']), 'INVALID_CLIENT_GROUP')
     require(set(config['dns']) <= {'listen', 'fake_ip_range', 'default_nameserver', 'proxy_server_nameserver',
                                   'direct_nameserver', 'nameserver', 'fake_ip_filter'}, 'INVALID_CLIENT_DNS')
     validate_dns({k.replace('_', '-'): v for k, v in config['dns'].items()})
@@ -322,6 +364,13 @@ def expand_groups(templates, nodes):
         group['proxies'] = list(dict.fromkeys(members))
         if 'max_failed_times' in group:
             group['max-failed-times'] = group.pop('max_failed_times')
+        if group.get('type') == 'select':
+            for key in ('url', 'interval', 'lazy', 'tolerance', 'max-failed-times'):
+                group.pop(key, None)
+        elif group.get('type') == 'fallback':
+            group.pop('tolerance', None)
+        if not group.get('icon'):
+            group.pop('icon', None)
         result.append(group)
     while True:
         empty = {g['name'] for g in result if not g['proxies'] and g['name'] in optional}
@@ -449,8 +498,21 @@ def render(layout, config):
     return result, userinfo_header(infos)
 
 
-def preset(layout):
-    return default_preset([row['name'] for row in providers(layout)] if source_path(layout).is_file() else [])
+def preset(layout, options=None):
+    names = [row['name'] for row in providers(layout)] if source_path(layout).is_file() else []
+    require(options is None or isinstance(options, dict), 'INVALID_REQUEST')
+    opts = options or {}
+    allowed = {'region_mode', 'sub_mode', 'interval', 'tolerance', 'include_icons'}
+    require(set(opts) <= allowed, 'INVALID_REQUEST')
+    kwargs = {}
+    if 'region_mode' in opts: kwargs['region_mode'] = opts['region_mode']
+    if 'sub_mode' in opts: kwargs['sub_mode'] = opts['sub_mode']
+    if 'interval' in opts: kwargs['interval'] = opts['interval']
+    if 'tolerance' in opts: kwargs['tolerance'] = opts['tolerance']
+    if 'include_icons' in opts:
+        require(type(opts['include_icons']) is bool, 'INVALID_CLIENT_GROUP')
+        kwargs['include_icons'] = opts['include_icons']
+    return default_preset(names, **kwargs)
 
 
 def load_config(layout):
@@ -546,8 +608,9 @@ def rebuild_if_enabled(layout):
 
 
 def admin(layout, action='status', body=None):
+    available = [row['name'] for row in providers(layout)] if source_path(layout).is_file() else []
     if action == 'preset':
-        return {'config': preset(layout)}
+        return {'config': preset(layout, body), 'available_sources': available}
     if action == 'save':
         save_config(layout, body)
     elif action == 'build':
@@ -559,4 +622,5 @@ def admin(layout, action='status', body=None):
     elif action != 'status':
         raise ManagementError('INVALID_REQUEST')
     return {'config': load_config(layout), 'status': status(layout),
-            'token': read_bytes(layout, TOKEN, b'', limit=1024).decode().strip()}
+            'token': read_bytes(layout, TOKEN, b'', limit=1024).decode().strip(),
+            'available_sources': available}

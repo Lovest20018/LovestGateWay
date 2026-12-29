@@ -82,8 +82,8 @@ else:
     await page.getByLabel('管理密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
     const ready=()=>page.waitForFunction(()=>document.querySelector('.source-editor')?.dataset.editorState==='loaded');await ready();
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
+    await page.locator('#gateway-tab-client-export').click();
     const exportCard=page.locator('.client-export');
-    await exportCard.locator('summary').first().click();
     await exportCard.getByText('启用导出',{exact:true}).click();
     await exportCard.locator('.export-template summary').click();
     const template=exportCard.locator('textarea'),original=await template.inputValue();
@@ -96,7 +96,7 @@ else:
     const link=exportCard.getByLabel('只读订阅链接');
     assert.equal(await link.getAttribute('type'),'password');
     assert.ok((await link.inputValue()).startsWith(origin+'/sub/client?token='));
-    await exportCard.locator('summary').first().click();
+    await page.locator('#gateway-tab-editor').click();
     const yaml='proxies: [{name: HK, type: http, server: self.example, port: 443}]';
     const choose=page.waitForEvent('filechooser');
     await page.getByRole('button',{name:'上传 YAML 覆盖'}).click();

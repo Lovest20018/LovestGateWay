@@ -13,7 +13,6 @@ import {
 import {guardUrlInput} from './url-privacy.js';
 import {confirmAction} from './dialog.js';
 import {showToast} from './feedback.js';
-import {clientExportCard} from './client-export.js';
 import {mountPpsubPanel} from './ppsub-panel.js';
 import {inspectRouting,addCatalogRules} from './routing-library.js';
 import {groupIcon,iconView} from './routing-icons.js';
@@ -1758,8 +1757,8 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
     const source=local?field(row,'static_file','静态文件名','text',{placeholder:'nodes.yaml'}):field(row,'url','订阅链接','url');
     const address=source.querySelector('input');
     const note=el('span',{role:'status'}),picker=el('input',{type:'file',hidden:true,accept:'.yaml,.yml'});
-    const choose=button(local?'选择 YAML':'上传 YAML 覆盖',()=>picker.click());
-    const tools=el('div',{class:'export-actions'},[choose,note]);
+    const choose=button(local?'选择 YAML':'上传 YAML 覆盖',()=>picker.click(),local?{}:{class:'btn btn-ghost btn-sm'});
+    const tools=el('div',{class:local?'export-actions':'editor-sub-bar'},local?[choose,note]:[field(row,'isforced','强制覆盖节点名称','checkbox'),choose,note]);
     const text=el('textarea',{class:'input',placeholder:'粘贴包含 proxies 的 YAML，最多 1 MiB',rows:5,spellcheck:'false'});
     picker.onchange=async()=>{
       const file=picker.files[0];picker.value='';
@@ -1781,9 +1780,7 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
         note.textContent='已提交，请查看任务状态。';
       }catch(error){note.textContent=error.message;}
     };
-    const controls=[el('div',{class:'row editor-grid'},[field(row,'name','名称'),kind,source])];
-    if(!local)controls.push(field(row,'isforced','强制覆盖节点名称','checkbox'));
-    controls.push(tools);
+    const controls=[el('div',{class:'row editor-grid'},[field(row,'name','名称'),kind,source]),tools];
     if(!local){guardUrlInput(address,()=>row.url);return controls;}
     const files=el('select',{class:'input','aria-label':'已保存的静态源'});
     const reload=async()=>{
@@ -2638,13 +2635,6 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
         section.scrollIntoView({block:'start'});
       },{class:'btn btn-ghost btn-sm'}));
     }
-    nav.append(button('客户端导出',()=>{
-      if(!exportCard)return;
-      exportCard.open=true;
-      exportCard.setAttribute('tabindex','-1');
-      exportCard.focus({preventScroll:true});
-      exportCard.scrollIntoView({block:'start'});
-    },{class:'btn btn-ghost btn-sm'}));
     function toggleGroups(open){
       if(isEditorLocked())return;
       for(const item of body.querySelectorAll('details[data-group-index]')){
@@ -2893,7 +2883,5 @@ export function mountEditor(host,{navigate,settings,onUnauthorized,requestLogin}
       skeleton.textContent=loading?'正在读取配置…':'当前配置尚未读取，请重新读取。';
     },
   },{settings,onUnauthorized,requestLogin});
-  const exportCard=clientExportCard(el,button,panel.request,()=>(doc.subs||[]).map(row=>row?.name).filter(Boolean));
-  root.append(exportCard);
-  return {...panel,destroy(){stopped=true;++importSequence;closeAllDialogs();panel.destroy();root.remove();}};
+  return {...panel,providers:()=>doc.subs,destroy(){stopped=true;++importSequence;closeAllDialogs();panel.destroy();root.remove();}};
 }

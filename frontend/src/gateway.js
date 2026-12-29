@@ -4,6 +4,7 @@ import {accessNames, labels, helpTopics, modeNames, phaseNames, statusNames, mes
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
 import {urlSummary} from './url-privacy.js';
 import {showToast} from './feedback.js';
+import {clientExportCard} from './client-export.js';
 
 const boxDefaults = {'route.block_bittorrent': true, 'route.block_quic': true, 'route.block_unknown': false};
 function boxOptions(raw) {
@@ -33,7 +34,7 @@ export function mountGateway(root, options) {
   function later(callback, ms) { const id = setTimeout(() => { timers.delete(id); if (!stopped) callback(); }, ms); timers.add(id); }
   function pause(ms) { return new Promise(resolve => { const finish = () => { clearTimeout(id); lifetime.signal.removeEventListener('abort', finish); resolve(); }; const id = setTimeout(finish, ms); lifetime.signal.addEventListener('abort', finish, {once: true}); }); }
   const dirty = new Map();
-  let editor, mountEditor = options.mountEditor;
+  let editor, clientExportView = null, mountEditor = options.mountEditor;
   const openHelp = new Set();
   let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = null, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
   let passwordConfirmation = '', proxyCredentials = null;
@@ -83,7 +84,8 @@ export function mountGateway(root, options) {
     const response = await fetch('/sniffbox/' + namespace + '/' + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {...(body === undefined ? {} : {'Content-Type': 'application/json'})},
-      body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]),
+      body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store',
+      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(path.startsWith('client-export') ? 70000 : 15000)]),
     });
     const data = await response.json().catch(() => ({}));
     if (stopped) throw new DOMException('View closed', 'AbortError');
@@ -678,7 +680,7 @@ export function mountGateway(root, options) {
     const focusTarget = params.get('focus') || '';
     if (hash !== appliedHashRoute) {
       appliedHashRoute = hash;
-      if (editing) { subscriptionPage = ['editor','source'].includes(requestedTab) ? requestedTab : 'editor'; pendingFocusPassword = false; }
+      if (editing) { subscriptionPage = ['editor','source','client-export'].includes(requestedTab) ? requestedTab : 'editor'; pendingFocusPassword = false; }
       else {
         category = ['access','network','advanced','maintenance'].includes(requestedTab) ? requestedTab : 'access';
         if (focusTarget === 'password') { category = 'access'; clearSearch(); pendingFocusPassword = true; }
@@ -686,12 +688,18 @@ export function mountGateway(root, options) {
       }
     }
     const showEditor = editing && subscriptionPage === 'editor';
+    const showClientExport = editing && subscriptionPage === 'client-export';
+    if (!showClientExport) clientExportView?.hideToken();
     const settingsTabs = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与更新']];
-    const subscriptionTabs = [['editor','策略编辑'],['source','配置来源']];
+    const subscriptionTabs = [['editor','策略编辑'],['source','配置来源'],['client-export','客户端导出']];
     const activeTabLabel = (editing ? subscriptionTabs : settingsTabs).find(([k]) => k === (editing ? subscriptionPage : category))?.[1] || '';
     root.closest('.ppgw-workspace').dataset.page = page;
     $('page-title').textContent = page === 'subscriptions' ? '订阅与策略' : '系统设置';
-    $('page-description').textContent = page === 'subscriptions' ? '在同一编辑器中维护订阅、分组与规则，保存后应用到当前网关。' : '按需配置网关，应用前查看生效方式与影响。';
+    $('page-description').textContent = page === 'subscriptions'
+      ? (showClientExport
+        ? '基于网关已缓存的订阅节点生成标准 Mihomo / Bettbox 客户端配置，并通过独立只读链接下发。'
+        : '在同一编辑器中维护订阅、分组与规则，保存后应用到当前网关。')
+      : '按需配置网关，应用前查看生效方式与影响。';
     window.dispatchEvent(new CustomEvent('ppgw-route-meta', {detail: {primary: page, subLabel: activeTabLabel}}));
     $('mode-label').textContent = model ? modeNames[model.settings.ini.mode] || model.settings.ini.mode : '连接中';
     renderManagement();
@@ -717,13 +725,21 @@ export function mountGateway(root, options) {
     }
     const items = [];
     if (!model) {
-      if (!editing) items.push(el('div', {class: 'card glass empty-state', text: '正在读取网关配置…'}));
+      if (!showEditor) items.push(el('div', {class: 'card glass empty-state', text: '正在读取网关配置…'}));
     } else if (!editing) {
       const cards = settingsContent();
       if (searchQuery.trim()) searchMeta.textContent = cards[0]?.classList.contains('empty-state') ? '0 项匹配' : `跨分栏匹配 ${cards.length} 个分区`;
       items.push(...cards);
     }
     else if (subscriptionPage==='source') items.push(sourceCard());
+    else if (subscriptionPage==='client-export') {
+      clientExportView ||= clientExportCard({
+        request: (path, body) => api(path, body, 'settings'),
+        currentSources: () => (editor?.providers?.() || []).map(row => row?.name).filter(Boolean),
+      });
+      clientExportView.ensureLoaded();
+      items.push(clientExportView.node);
+    }
     else if(dirty.size) items.push(el('div',{class:'subscription-draft-actions'},[el('span',{class:'subtext',text:'更新计划有未保存修改，将与编辑器一起应用。'}),el('button',{class:'btn',text:'放弃更新计划',onclick:()=>{for(const key of ['ini.subtime','ini.subcron'])dirty.delete(key);render();}})]));
     renderSubscriptionGlobals();
     $('content').replaceChildren(...items);
@@ -1342,6 +1358,7 @@ export function mountGateway(root, options) {
   function destroy() {
     editor?.destroy();
     editor = null;
+    clientExportView = null;
     stopped = true;
     lifetime.abort();
     savebarSize.disconnect();
@@ -1365,7 +1382,11 @@ export function mountGateway(root, options) {
         else await followJob(record);
       } else if (pendingCore()) await followCore(pendingCore());
       else if (pendingGateway()) await followGateway(pendingGateway().id);
-      if (!stopped && !authPaused) { pollManagement(); await editor?.resumeAfterLogin(); }
+      if (!stopped && !authPaused) {
+        pollManagement();
+        await editor?.resumeAfterLogin();
+        if (subscriptionPage === 'client-export') clientExportView?.ensureLoaded(true);
+      }
     } catch (error) { if (!stopped) notice(error.message, 'error'); }
     finally { if (!stopped) syncRunning(); }
   }

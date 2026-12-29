@@ -350,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                              '/api/client-export/rotate-token', '/api/client-export/preset'}:
                 from client_export import admin
                 action = 'save' if self.path == '/api/client-export' else self.path.rsplit('/', 1)[1]
-                if action != 'save' and body != {}: raise ManagementError('INVALID_REQUEST')
+                if action not in ('save', 'preset') and body != {}: raise ManagementError('INVALID_REQUEST')
                 value = admin(self.server.admin.layout, action, body)
             elif self.path == '/api/preview': value = self.server.admin.preview(body)
             elif self.path == '/api/policy/preview': value = self.server.admin.policy.preview(body)
