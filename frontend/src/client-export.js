@@ -1,3 +1,4 @@
+import {message as errorText} from './gateway-copy.js';
 import {confirmAction} from './dialog.js';
 import {NO_RESOLVE_TYPES} from './editor-rules.js';
 import {
@@ -23,6 +24,7 @@ import {
   deleteRuleAt,
   enableCatalogRuleSet,
   followsSources,
+  getClientRuleTarget,
   setSourceEnabled,
   inferPresetOptions,
   mergeRecommendedFakeIpFilters,
@@ -30,6 +32,7 @@ import {
   moveRuleInPartition,
   moveSource,
   moveVisibleGroup,
+  normalizeNetworks,
   normalizeGroupProbeFields,
   parseTemplate,
   partitionRules,
@@ -114,20 +117,31 @@ function iconThumb(url) {
   return img;
 }
 
-export function clientExportCard({request, currentSources = () => []}) {
+export function clientExportCard({request, currentSources = () => [], onDirtyChange = () => {}, notify = () => {}}) {
   const el = makeEl;
-  const button = makeButton;
-  const card = el('section', {class: 'card glass client-export', 'aria-label': '客户端订阅导出'});
+  function button(label, handler, attrs) {
+    return makeButton(label, async event => {
+      const trigger = event.currentTarget;
+      const identity = trigger.getAttribute('aria-label') || trigger.textContent;
+      const section = trigger.closest('details');
+      await handler(event);
+      if (trigger.isConnected || !section?.isConnected || document.activeElement !== document.body) return;
+      const replacement = [...section.querySelectorAll('button:enabled')].find(b =>
+        (b.getAttribute('aria-label') || b.textContent) === identity);
+      (replacement || section.querySelector('summary'))?.focus({preventScroll:true});
+    }, attrs);
+  }
+  const card = el('section', {class: 'card glass client-export', 'aria-label': '客户端订阅管理'});
   const message = el('p', {class: 'export-msg', role: 'status'});
   const statusBar = el('div', {class: 'export-status-bar'});
   const dirtyBadge = el('span', {class: 'badge export-dirty-badge', hidden: true, text: '有未保存修改'});
   const content = el('fieldset', {hidden: true});
 
-  const input = (type, attrs = {}) => el('input', {class: type === 'checkbox' ? 'ui-switch' : 'input', type, ...attrs});
+  const input = (type, attrs = {}) => el('input', {class: type === 'checkbox' ? (attrs.role === 'switch' ? 'ui-switch' : '') : 'input', type, ...attrs});
   const field = (text, control) => el('label', {class: 'editor-field'}, [el('span', {text}), control]);
 
-  const enabled = input('checkbox', {role: 'switch'});
-  const enabledLabel = el('label', {class: 'editor-field editor-check'}, [el('span', {text: '启用导出'}), enabled]);
+  const enabled = input('checkbox', {role: 'switch', disabled:true});
+  const enabledLabel = el('label', {class: 'editor-field editor-check'}, [el('span', {text: '启用订阅下发'}), enabled]);
   const profile = input('text', {maxlength: 100, placeholder: 'Bettbox.yaml'});
   const interval = input('number', {min: 1, max: 168});
   const ruleProxy = input('text', {placeholder: '留空直连下载，如 节点选择 或 DIRECT'});
@@ -155,10 +169,10 @@ export function clientExportCard({request, currentSources = () => []}) {
   const area = el('textarea', {class: 'input', rows: 14, spellcheck: 'false', 'aria-label': '客户端模板 JSON'});
   const valid = el('span', {class: 'export-valid', 'aria-live': 'polite'});
   const link = input('password', {
-    readonly: true,
+    id: 'client-subscription-link', readonly: true,
     autocomplete: 'off',
     'aria-label': '只读订阅链接',
-    placeholder: '开启“启用导出”并点击“保存并重建”后生成',
+    placeholder: '开启“启用订阅下发”并点击“保存并重建”后生成',
   });
 
   // Dynamic section hosts
@@ -184,16 +198,45 @@ export function clientExportCard({request, currentSources = () => []}) {
   let loaded = false;
   let rawJsonInvalid = false;
 
-  const save = button('保存并重建', () => run('save'), {class: 'btn btn-brand'});
-  const show = button('显示', () => {
-    link.type = link.type === 'text' ? 'password' : 'text';
-    show.textContent = link.type === 'text' ? '隐藏' : '显示';
+  let draftRule = {};
+  let draftSet = {};
+  const pendingFields = new Map();
+  let published = false;
+  let changed = false;
+  let modePending = false;
+  const hasChanges = () => changed || rawJsonInvalid || modePending || pendingFields.size > 0;
+  const draftNote = el('span', {class:'export-draft-note', role:'status'});
+  const retry = button('重试加载', () => run(), {hidden:true});
+  const reload = button('重新读取', async event => {
+    if (hasChanges() && !await confirmAction('将放弃本页所有未保存修改并读取网关配置。', {
+      title:'放弃修改', accept:'放弃并读取', trigger:event.currentTarget,
+    })) return;
+    run();
   });
-  const copyText = async (target, okText) => {
+  const rebuild = button('重建已保存版本', () => run('build'), {disabled:true});
+  const save = button('保存并重建', () => run('save'), {class: 'btn btn-brand'});
+  function maskLink(masked) {
+    link.type = masked ? 'password' : 'text';
+    show.textContent = masked ? '显示' : '隐藏';
+    show.setAttribute('aria-pressed', String(!masked));
+  }
+  const show = button('显示', () => maskLink(link.type === 'text'), {'aria-controls':link.id, 'aria-pressed':'false'});
+  async function copyText(target, success) {
     if (!target.value) return;
-    try { await navigator.clipboard.writeText(target.value); showMessage(okText); }
-    catch { target.focus(); target.select(); showMessage(document.execCommand('copy') ? okText : '请手动复制所选内容。'); }
-  };
+    try { await navigator.clipboard.writeText(target.value); showMessage(success); }
+    catch {
+      const helper = el('textarea', {class:'clipboard-helper', readonly:true});
+      const focus = document.activeElement;
+      helper.value = target.value;
+      document.body.append(helper);
+      try {
+        helper.select();
+        if (!document.execCommand('copy')) throw Error();
+        showMessage(success);
+      } catch { showMessage('复制失败，请先显示链接再手动复制。', true); }
+      finally { helper.remove(); focus?.focus({preventScroll:true}); }
+    }
+  }
   const copy = button('复制链接', () => copyText(link, '只读链接已复制。'));
   const rotate = button('轮换 Token', async () => {
     if (await confirmAction('旧链接将立即失效，已连接的客户端需要换用新链接。', {title: '轮换只读 Token', accept: '确认轮换', trigger: rotate}))
@@ -202,6 +245,7 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   function showMessage(text, failed = false) {
     message.textContent = text;
+    if (text && text !== '正在处理…' && card.isConnected) notify(text, failed);
     message.dataset.error = failed ? 'true' : 'false';
   }
 
@@ -228,6 +272,20 @@ export function clientExportCard({request, currentSources = () => []}) {
     includeIcons.checked = opts.include_icons;
   }
 
+  let reportedDirty = false;
+  function syncActions() {
+    const dirty = hasChanges();
+    undoMode.hidden = !modePending;
+    enabled.disabled = busy || !loaded || rawJsonInvalid;
+    retry.disabled = busy;
+    dirtyBadge.hidden = !dirty;
+    reload.textContent = dirty ? '放弃修改并读取' : '重新读取';
+    rebuild.disabled = dirty || !published;
+    draftNote.textContent = modePending ? '批量设置待应用' : pendingFields.size ? '有尚未添加或确认的输入' :
+      dirty ? '修改待保存' : published ? '可重建已保存版本' : '下发未启用';
+    if (reportedDirty !== dirty) { reportedDirty = dirty; onDirtyChange(); }
+  }
+
   function refreshValidationAndDirty({syncJson = true} = {}) {
     if (!state) return;
     if (syncJson && !rawJsonInvalid) {
@@ -236,7 +294,7 @@ export function clientExportCard({request, currentSources = () => []}) {
     }
     if (rawJsonInvalid) {
       save.disabled = true;
-      dirtyBadge.hidden = false;
+      syncActions();
       return;
     }
     const issues = validateExportConfig(state);
@@ -245,12 +303,14 @@ export function clientExportCard({request, currentSources = () => []}) {
       valid.dataset.invalid = 'true';
       save.disabled = true;
     } else {
-      valid.textContent = '配置校验通过';
+      const targets = new Set([...state.rules.map(getClientRuleTarget), state.rule_provider_proxy]);
+      const optional = state.proxy_groups.filter(g => g.optional && targets.has(g.name));
+      valid.textContent = optional.length ? '请确认目标有节点：' + optional.map(g => g.name).join('、') : '配置预检通过';
       valid.dataset.invalid = 'false';
       save.disabled = false;
     }
-    const changed = loaded && savedSnapshot !== JSON.stringify(state);
-    dirtyBadge.hidden = !changed;
+    changed = savedSnapshot !== JSON.stringify(state);
+    syncActions();
   }
 
   function commitVisualChange({rerender = true} = {}) {
@@ -262,14 +322,14 @@ export function clientExportCard({request, currentSources = () => []}) {
   // Bind top-level metadata controls directly to state
   enabled.onchange = () => { if (!state) return; state.enabled = enabled.checked; refreshValidationAndDirty({syncJson: false}); };
   profile.oninput = () => { if (!state) return; state.profile_name = profile.value.trim(); refreshValidationAndDirty({syncJson: false}); };
-  interval.oninput = () => { if (!state) return; state.update_interval_hours = Number(interval.value) || 12; refreshValidationAndDirty({syncJson: false}); };
+  interval.oninput = () => { if (!state) return; state.update_interval_hours = Number(interval.value); refreshValidationAndDirty({syncJson: false}); };
   ruleProxy.oninput = () => { if (!state) return; state.rule_provider_proxy = ruleProxy.value.trim(); refreshValidationAndDirty({syncJson: false}); };
   rulePrefix.oninput = () => { if (!state) return; state.rule_provider_url_prefix = rulePrefix.value.trim(); refreshValidationAndDirty({syncJson: false}); };
 
   function lockVisualEditors(locked) {
     for (const panel of [deliveryPanel, groupsPanel, rulesPanel, dnsPanel]) panel.inert = locked;
     resetPresetBtn.disabled = locked;
-    if (locked) dirtyBadge.hidden = false;
+    syncActions();
   }
 
   area.oninput = () => {
@@ -281,17 +341,20 @@ export function clientExportCard({request, currentSources = () => []}) {
         state = {...state};
         state.dns = parsed.dns;
         state.proxy_groups = parsed.proxy_groups;
+        for (const key of pendingFields.keys()) {
+          if (key.startsWith('rename:') && !state.proxy_groups.some(g => g.name === key.slice(7))) pendingFields.delete(key);
+        }
         state.rule_providers = parsed.rule_providers;
         state.rules = parsed.rules;
-        syncModeControls(state);
+        if (!modePending) syncModeControls(state);
         renderVisualSections();
       }
       refreshValidationAndDirty({syncJson: false});
       lockVisualEditors(false);
     } catch (error) {
       state = previous;
-      lockVisualEditors(true);
       rawJsonInvalid = true;
+      lockVisualEditors(true);
       valid.textContent = error instanceof SyntaxError ? 'JSON 格式错误，请检查引号、逗号和括号。' : error.message;
       valid.dataset.invalid = 'true';
       save.disabled = true;
@@ -300,7 +363,7 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   function buildIconPicker(currentUrl, onSelect) {
     const wrap = el('div', {class: 'export-icon-picker'});
-    const urlInput = input('url', {value: currentUrl || '', placeholder: '留空不显示图标，或点击下方常用图标'});
+    const urlInput = input('url', {'aria-label':'图标地址', value: currentUrl || '', placeholder: '留空不显示图标，或点击下方常用图标'});
     urlInput.onchange = () => onSelect(urlInput.value.trim());
     const topRow = el('div', {class: 'export-icon-input-row'}, [
       iconThumb(currentUrl),
@@ -323,6 +386,19 @@ export function clientExportCard({request, currentSources = () => []}) {
     return wrap;
   }
 
+  // New items are not part of the saved template until explicitly added.
+  function trackInput(control, key, label) {
+    control.setAttribute('aria-label', label);
+    control.dataset.draft = key;
+    const initial = control.value;
+    if (pendingFields.has(key)) control.value = pendingFields.get(key);
+    control.addEventListener('input', () => {
+      if (control.value === initial) pendingFields.delete(key);
+      else pendingFields.set(key, control.value);
+      syncActions();
+    });
+  }
+
   function renderSources() {
     sourcesHost.replaceChildren();
     const list = state.sources || [];
@@ -332,7 +408,7 @@ export function clientExportCard({request, currentSources = () => []}) {
     }
     sourcesHost.hidden = false;
     sourcesHost.append(el('div', {class: 'export-row export-row-head'}, [
-      el('span', {text: '参与导出的订阅源（顺序即故障转移优先级）'}),
+      el('span', {text: '参与下发的订阅源（顺序即故障转移优先级）'}),
       el('span', {text: '节点前缀'}),
       el('span', {text: '最少节点'}),
       el('span', {text: '优先级 / 过滤'}),
@@ -344,12 +420,12 @@ export function clientExportCard({request, currentSources = () => []}) {
       const prefix = input('text', {value: row.prefix ?? ''});
       prefix.oninput = () => { row.prefix = prefix.value; commitVisualChange({rerender: false}); };
       const min = input('number', {min: 1, value: row.min_nodes ?? 1});
-      min.oninput = () => { row.min_nodes = Math.max(1, Number(min.value) || 1); commitVisualChange({rerender: false}); };
+      min.oninput = () => { row.min_nodes = Number(min.value); commitVisualChange({rerender: false}); };
       const showRegex = expandedSourceRegex.has(row.name);
       const regexBtn = button(showRegex ? '收起过滤' : '排除正则', () => {
         if (expandedSourceRegex.has(row.name)) expandedSourceRegex.delete(row.name);
         else expandedSourceRegex.add(row.name);
-        renderSources();
+        renderSources(); annotateActions();
       }, {class: 'btn btn-ghost btn-sm'});
       const tools = el('div', {class: 'export-mini-tools'}, [
         button('↑', () => { if (moveSource(state, index, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0, title: '提高优先级'}),
@@ -375,12 +451,14 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   function renderRegionEditor(entry) {
     const {group, splitBySource, children} = entry;
-    const isAllNodes = group.name === '所有节点';
+    const isAllNodes = Boolean(group.source_filter?.sort_regions);
     const editorBox = el('div', {class: 'export-group-editor'});
     const nameInput = input('text', {value: group.name, placeholder: '地区组名称'});
+    trackInput(nameInput, 'rename:' + group.name, '组名称');
     const renameBtn = button('应用改名', () => {
       const res = renameGroup(state, group.name, nameInput.value);
       if (!res.ok) { showMessage(res.error, true); return; }
+      pendingFields.delete(nameInput.dataset.draft);
       editingGroup = nameInput.value.trim();
       showMessage(`已重命名为「${editingGroup}」并同步所有引用。`);
       commitVisualChange();
@@ -414,6 +492,7 @@ export function clientExportCard({request, currentSources = () => []}) {
         : (group.source_filter?.sources || [])
     );
     const allSrcNames = (state.sources || []).map(s => s.name);
+    const disabledNames = new Set(state.sources.filter(s => s.enabled === false).map(s => s.name));
     const follow = input('checkbox');
     follow.checked = splitBySource ? followsSources(state, entry) : !selectedSources.size;
     follow.onchange = () => {
@@ -424,6 +503,7 @@ export function clientExportCard({request, currentSources = () => []}) {
     const sourceChips = el('div', {class: 'export-chip-bar'});
     for (const srcName of allSrcNames) {
       const checked = follow.checked || selectedSources.has(srcName);
+      const sourceLabel = disabledNames.has(srcName) ? srcName + '（未启用）' : srcName;
       const cb = el('input', {type: 'checkbox', checked});
       cb.onchange = () => {
         if (follow.checked) allSrcNames.forEach(n => selectedSources.add(n));
@@ -433,7 +513,7 @@ export function clientExportCard({request, currentSources = () => []}) {
         if (!selectedSources.size) { cb.checked = true; selectedSources.add(srcName); }
         applyRegionEdits({rerender: true});
       };
-      sourceChips.append(el('label', {class: 'export-chip-check'}, [cb, el('span', {text: srcName})]));
+      sourceChips.append(el('label', {class: 'export-chip-check'}, [cb, el('span', {text: sourceLabel})]));
     }
 
     const currentIcon = group.icon || '';
@@ -531,9 +611,11 @@ export function clientExportCard({request, currentSources = () => []}) {
   function renderPolicyEditor(group) {
     const editorBox = el('div', {class: 'export-group-editor'});
     const nameInput = input('text', {value: group.name, placeholder: '策略组名称'});
+    trackInput(nameInput, 'rename:' + group.name, '组名称');
     const renameBtn = button('应用改名', () => {
       const res = renameGroup(state, group.name, nameInput.value);
       if (!res.ok) { showMessage(res.error, true); return; }
+      pendingFields.delete(nameInput.dataset.draft);
       editingGroup = nameInput.value.trim();
       showMessage(`已重命名为「${editingGroup}」并同步所有引用。`);
       commitVisualChange();
@@ -550,6 +632,16 @@ export function clientExportCard({request, currentSources = () => []}) {
       commitVisualChange();
     };
 
+    if (group.type !== 'select') {
+      const fields = el('div', {class:'export-grid'});
+      for (const [key,label] of [['interval','测速间隔（秒）'],['tolerance','测速容差（ms）']]) {
+        if (key === 'tolerance' && group.type !== 'url-test') continue;
+        const value = input('number', {min:key === 'interval' ? 1 : 0, value:group[key] ?? (key === 'interval' ? 300 : 50)});
+        value.oninput = () => { group[key] = value.valueAsNumber; commitVisualChange({rerender:false}); };
+        fields.append(field(label, value));
+      }
+      editorBox.append(fields);
+    }
     const currentMembers = Array.isArray(group.proxies) ? [...group.proxies] : [];
     const candidateNames = targetOptions(state, {includeReject: true, exclude: group.name});
     const memberOrderList = el('div', {class: 'export-member-order'});
@@ -605,6 +697,25 @@ export function clientExportCard({request, currentSources = () => []}) {
     return editorBox;
   }
 
+  async function removeGroup(group, trigger) {
+    const parents = state.proxy_groups.filter(g => g.proxies?.includes(group.name));
+    const blocked = parents.find(g => !g.optional && !g.source_filter && g.proxies.length === 1);
+    if (blocked) return showMessage('请先为「' + blocked.name + '」添加其他成员。', true);
+    const fallback = group.name !== '节点选择' && state.proxy_groups.some(g => g.name === '节点选择') ? '节点选择' : 'DIRECT';
+    const count = countRulesTargeting(state, group.name);
+    const impact = [
+      '删除「' + group.name + '」？',
+      parents.length ? '将从以下组移除：' + parents.map(g => g.name).join('、') + '。' : '',
+      count ? count + ' 条规则将迁移至 ' + fallback + '。' : '',
+      state.rule_provider_proxy === group.name ? '规则集下载代理将清空。' : '',
+    ].join('');
+    if (!await confirmAction(impact, {title:'删除策略组', accept:'确认删除', trigger})) return;
+    pendingFields.delete('rename:' + group.name);
+    if (editingGroup === group.name) editingGroup = '';
+    deleteGroup(state, group.name, {migrateTarget:fallback});
+    commitVisualChange();
+  }
+
   function renderGroups() {
     const {regionGroups, policyGroups} = classifyGroups(state);
     groupsCountBadge.textContent = `地区 ${regionGroups.length} · 业务 ${policyGroups.length}`;
@@ -614,10 +725,12 @@ export function clientExportCard({request, currentSources = () => []}) {
     regionGroups.forEach((entry, index) => {
       const {group, splitBySource, children} = entry;
       const isEditing = editingGroup === group.name;
-      const summaryText = group.name === '所有节点'
+      const activeCount = children.filter(c => c.source_filter.sources?.some(name =>
+        state.sources.some(row => row.name === name && row.enabled !== false))).length;
+      const summaryText = Boolean(group.source_filter?.sort_regions)
         ? '全部节点按地区排序'
         : splitBySource
-          ? `自动拆分 ${children.length} 个订阅子组（${MODE_LABELS[children[0]?.type] || children[0]?.type || 'url-test'}）`
+          ? `已启用 ${activeCount} / ${children.length} 个订阅子组（${MODE_LABELS[children[0]?.type] || children[0]?.type || 'url-test'}）`
           : (group.source_filter?.include_regex ? `匹配 ${group.source_filter.include_regex}` : '直接筛选全部节点');
       const cardRow = el('div', {class: 'export-group-item' + (isEditing ? ' is-editing' : '')});
       const head = el('div', {class: 'export-group-head'}, [
@@ -626,21 +739,10 @@ export function clientExportCard({request, currentSources = () => []}) {
         el('span', {class: 'badge', text: MODE_LABELS[group.type] || group.type}),
         el('span', {class: 'export-group-meta', text: summaryText}),
         el('div', {class: 'export-mini-tools'}, [
-          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); }, {class: 'btn btn-sm'}),
+          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); annotateActions(); }, {class: 'btn btn-sm'}),
           button('↑', () => { if (moveVisibleGroup(state, 'region', group.name, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0}),
           button('↓', () => { if (moveVisibleGroup(state, 'region', group.name, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === regionGroups.length - 1}),
-          button('删', async () => {
-            const refCount = countRulesTargeting(state, group.name);
-            const fallback = (state.proxy_groups || []).some(g => g.name === '节点选择') ? '节点选择' : 'DIRECT';
-            const ok = await confirmAction(
-              refCount ? `「${group.name}」被 ${refCount} 条规则引用，删除后将迁移到「${fallback}」。确定删除？` : `确定删除地区组「${group.name}」？`,
-              {title: '删除地区组', accept: '确认删除'}
-            );
-            if (!ok) return;
-            if (editingGroup === group.name) editingGroup = '';
-            deleteGroup(state, group.name, {migrateTarget: fallback});
-            commitVisualChange();
-          }, {class: 'btn btn-ghost btn-sm'}),
+          button('删', event => removeGroup(group, event.currentTarget), {class: 'btn btn-ghost btn-sm'}),
         ]),
       ]);
       cardRow.append(head);
@@ -668,6 +770,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       commitVisualChange();
     };
     const customRegionName = input('text', {class: 'input export-inline-input', placeholder: '自定义地区组名，如 澳洲'});
+    trackInput(customRegionName, 'customRegionName', '新地区组名称');
     const addCustomRegionBtn = button('新建地区组', () => {
       const opts = currentPresetOptions();
       const res = addRegionGroup(state, {
@@ -678,6 +781,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       if (!res.ok) { showMessage(res.error, true); return; }
       editingGroup = customRegionName.value.trim();
       customRegionName.value = '';
+      pendingFields.delete('customRegionName');
       commitVisualChange();
     }, {class: 'btn btn-sm'});
     regionGroupsHost.append(el('div', {class: 'export-add-bar'}, [regionQuickSelect, customRegionName, addCustomRegionBtn]));
@@ -696,20 +800,10 @@ export function clientExportCard({request, currentSources = () => []}) {
         el('span', {class: 'badge', text: `${ruleCount} 条规则`}),
         el('span', {class: 'export-group-meta', text: preview}),
         el('div', {class: 'export-mini-tools'}, [
-          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); }, {class: 'btn btn-sm'}),
+          button(isEditing ? '收起' : '编辑', () => { editingGroup = isEditing ? '' : group.name; renderGroups(); annotateActions(); }, {class: 'btn btn-sm'}),
           button('↑', () => { if (moveVisibleGroup(state, 'policy', group.name, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === 0}),
           button('↓', () => { if (moveVisibleGroup(state, 'policy', group.name, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: index === policyGroups.length - 1}),
-          button('删', async () => {
-            const fallback = group.name !== '节点选择' && (state.proxy_groups || []).some(g => g.name === '节点选择') ? '节点选择' : 'DIRECT';
-            const ok = await confirmAction(
-              ruleCount ? `「${group.name}」当前关联 ${ruleCount} 条规则，删除后这些规则将自动迁移到「${fallback}」。确定删除？` : `确定删除策略组「${group.name}」？`,
-              {title: '删除策略组', accept: '确认删除'}
-            );
-            if (!ok) return;
-            if (editingGroup === group.name) editingGroup = '';
-            deleteGroup(state, group.name, {migrateTarget: fallback});
-            commitVisualChange();
-          }, {class: 'btn btn-ghost btn-sm'}),
+          button('删', event => removeGroup(group, event.currentTarget), {class: 'btn btn-ghost btn-sm'}),
         ]),
       ]);
       cardRow.append(head);
@@ -727,12 +821,12 @@ export function clientExportCard({request, currentSources = () => []}) {
       if (!preset) return;
       const opts = currentPresetOptions();
       const {regionGroups: rgs} = classifyGroups(state);
-      const rNames = rgs.map(r => r.group.name).filter(n => n !== '所有节点');
+      const rNames = rgs.filter(r => !r.group.source_filter?.sort_regions).map(r => r.group.name);
       const hasMain = existingNames.has('节点选择');
-      const hasAll = existingNames.has('所有节点');
+      const allName = rgs.find(r => r.group.source_filter?.sort_regions)?.group.name;
       const defaultProxies = preset.preferDirect
-        ? ['DIRECT', ...(hasMain ? ['节点选择'] : []), ...rNames, ...(hasAll ? ['所有节点'] : [])]
-        : [...(hasMain ? ['节点选择'] : []), ...rNames, ...(hasAll ? ['所有节点'] : []), 'DIRECT'];
+        ? ['DIRECT', ...(hasMain ? ['节点选择'] : []), ...rNames, ...(allName ? [allName] : [])]
+        : [...(hasMain ? ['节点选择'] : []), ...rNames, ...(allName ? [allName] : []), 'DIRECT'];
       addPolicyGroup(state, {
         name: preset.name, icon: preset.icon, proxies: defaultProxies,
         includeIcons: opts.include_icons, mrsKeys: preset.mrsKeys,
@@ -741,38 +835,44 @@ export function clientExportCard({request, currentSources = () => []}) {
       commitVisualChange();
     };
     const customPolicyName = input('text', {class: 'input export-inline-input', placeholder: '自定义策略组名，如 公司办公'});
+    trackInput(customPolicyName, 'customPolicyName', '新策略组名称');
     const addCustomPolicyBtn = button('新建策略组', () => {
       const opts = currentPresetOptions();
       const res = addPolicyGroup(state, {name: customPolicyName.value, includeIcons: opts.include_icons});
       if (!res.ok) { showMessage(res.error, true); return; }
       editingGroup = customPolicyName.value.trim();
       customPolicyName.value = '';
+      pendingFields.delete('customPolicyName');
       commitVisualChange();
     }, {class: 'btn btn-sm'});
     policyGroupsHost.append(el('div', {class: 'export-add-bar'}, [policyQuickSelect, customPolicyName, addCustomPolicyBtn]));
   }
 
   function openBatchRuleDialog(trigger) {
+    if (document.querySelector('dialog:modal')) return;
     const dialog = el('dialog', {class: 'ui-dialog application-dialog export-batch-dialog', 'aria-labelledby': 'export-batch-title'});
     const targetSelect = el('select', {class: 'input'});
     fillSelectOptions(targetSelect, targetOptions(state), 'DIRECT');
-    const skipFakeIp = input('checkbox', {role: 'switch'});
+    const skipFakeIp = input('checkbox');
     skipFakeIp.checked = true;
     const pasteArea = el('textarea', {
       class: 'input',
-      rows: 8,
+      rows: 8, 'aria-label':'批量规则内容',
       spellcheck: 'false',
       placeholder: '每行一条，支持直接粘贴域名、IP/CIDR 或完整 Clash 规则，例如：\ncompany.internal\n10.20.0.0/16\nDOMAIN-SUFFIX,my-nas.example,DIRECT',
     });
     const previewNote = el('pre', {class: 'export-code export-code-sm', text: '已有目标会保留，未知目标会跳过。新增规则插入首个规则集之前。'});
     const preview = () => {
       const draft = cloneJson(state);
-      const result = batchAddCustomRules(draft, pasteArea.value, {target:targetSelect.value});
+      const result = batchAddCustomRules(draft, pasteArea.value, {target:targetSelect.value, alsoFakeIpFilter:skipFakeIp.checked});
+      submitBtn.disabled = !result.added;
+      const filters = (draft.dns.fake_ip_filter || []).filter(v => !state.dns.fake_ip_filter?.includes(v));
       const original = new Set(state.rules);
       previewNote.textContent = ['预计新增 ' + result.added + ' 条，重复 ' + result.skipped + ' 条，无效 ' + result.invalid + ' 条',
+        ...(filters.length ? ['跳过 Fake-IP：' + filters.join('、')] : []),
         ...draft.rules.filter(line => !original.has(line))].join('\n');
     };
-    pasteArea.oninput = targetSelect.onchange = preview;
+    pasteArea.oninput = targetSelect.onchange = skipFakeIp.onchange = preview;
     const submitBtn = button('批量添加规则', () => {
       const result = batchAddCustomRules(state, pasteArea.value, {
         target: targetSelect.value,
@@ -782,6 +882,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       showMessage(`批量导入完成：新增 ${result.added} 条${result.skipped ? `，跳过重复 ${result.skipped} 条` : ''}${result.invalid ? `，忽略无效 ${result.invalid} 条` : ''}。`);
       commitVisualChange();
     }, {class: 'btn btn-brand'});
+    submitBtn.disabled = true;
     dialog.append(
       el('h2', {id: 'export-batch-title', text: '批量粘贴直连 / 自定义规则'}),
       el('div', {class: 'ui-dialog-body export-batch-body'}, [
@@ -802,7 +903,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       if (trigger?.isConnected) trigger.focus({preventScroll: true});
     }, {once: true});
     document.body.append(dialog);
-    dialog.showModal();
+    dialog.showModal(); dialog.scrollTop = 0;
     pasteArea.focus({preventScroll: true});
   }
 
@@ -817,6 +918,7 @@ export function clientExportCard({request, currentSources = () => []}) {
 
     // 1. Custom priority rules (top)
     customRulesHost.replaceChildren();
+    if (ruleFilter !== 'all') customRulesHost.append(el('p', {class:'export-hint', text:'切回“全部”后可调整规则顺序。'}));
     if (customRules.at(-1)?.index > ruleSetRules[0]?.index) {
       customRulesHost.append(el('p', {role:'alert', text:'自定义规则与规则集交错，按 # 序号依次生效。请在高级 JSON 中调整跨区顺序。'}));
     }
@@ -826,8 +928,8 @@ export function clientExportCard({request, currentSources = () => []}) {
         ['direct', `直连 DIRECT (${directCount})`],
         ['reject', `拦截 REJECT (${rejectCount})`],
         ['proxy', `指定代理 (${proxyCount})`],
-      ].map(([key, label]) => button(label, () => { ruleFilter = key; renderRules(); }, {
-        class: 'btn btn-sm' + (ruleFilter === key ? ' is-active-pill' : ' btn-ghost'),
+      ].map(([key, label]) => button(label, () => { ruleFilter = key; renderRules(); annotateActions(); }, {
+        'aria-pressed':String(ruleFilter === key), class: 'btn btn-sm' + (ruleFilter === key ? ' is-active-pill' : ' btn-ghost'),
       })),
       button('批量粘贴域名 / IP', event => openBatchRuleDialog(event.currentTarget), {class: 'btn btn-sm export-push-right'}),
     ]);
@@ -836,6 +938,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       CLIENT_RULE_TYPES.map(t => el('option', {value: t.value, text: `${t.label} (${t.value})`}))
     );
     const payloadInput = input('text', {class: 'input export-rule-payload', placeholder: CLIENT_RULE_TYPES[0].placeholder, 'aria-label': '匹配内容'});
+    trackInput(payloadInput, 'payloadInput', '匹配内容');
     const targetSelect = el('select', {class: 'input export-rule-target', 'aria-label': '目标策略'});
     fillSelectOptions(targetSelect, targets, 'DIRECT');
     const noResolveCb = el('input', {type: 'checkbox'});
@@ -848,12 +951,19 @@ export function clientExportCard({request, currentSources = () => []}) {
       payloadInput.placeholder = spec?.placeholder || '';
       const isIp = NO_RESOLVE_TYPES.has(kindSelect.value);
       noResolveWrap.hidden = !isIp;
-      if (isIp) noResolveCb.checked = true;
+      draftRule = {kind:kindSelect.value, target:targetSelect.value, noResolve:noResolveCb.checked, fakeIp:fakeIpCb.checked};
       const isDomain = ['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-WILDCARD'].includes(kindSelect.value);
       fakeIpWrap.hidden = !isDomain || targetSelect.value !== 'DIRECT';
     };
-    kindSelect.onchange = syncAddToggles;
-    targetSelect.onchange = syncAddToggles;
+    if (draftRule.kind) kindSelect.value = draftRule.kind;
+    if (targets.includes(draftRule.target)) targetSelect.value = draftRule.target;
+    noResolveCb.checked = draftRule.noResolve ?? NO_RESOLVE_TYPES.has(kindSelect.value);
+    fakeIpCb.checked = draftRule.fakeIp ?? true;
+    kindSelect.onchange = () => {
+      noResolveCb.checked = NO_RESOLVE_TYPES.has(kindSelect.value);
+      syncAddToggles();
+    };
+    targetSelect.onchange = noResolveCb.onchange = fakeIpCb.onchange = syncAddToggles;
     syncAddToggles();
 
     const doAddRule = () => {
@@ -866,6 +976,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       });
       if (!res.ok) { showMessage(res.error, true); return; }
       payloadInput.value = '';
+      pendingFields.delete('payloadInput');
       showMessage(`已添加优先规则：${res.line}`);
       commitVisualChange();
     };
@@ -899,9 +1010,13 @@ export function clientExportCard({request, currentSources = () => []}) {
           el('span', {class: 'export-rule-value mono', text: item.structured ? item.payload + (item.noResolve ? ' · no-resolve' : '') : item.raw}),
           inlineTarget,
           el('div', {class: 'export-mini-tools'}, [
-            button('↑', () => { if (moveRuleInPartition(state, allCustomIndices, pos, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos <= 0}),
-            button('↓', () => { if (moveRuleInPartition(state, allCustomIndices, pos, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos >= allCustomIndices.length - 1}),
-            button('删', () => { if (deleteRuleAt(state, item.index)) commitVisualChange(); }, {class: 'btn btn-ghost btn-sm'}),
+            button('↑', () => { if (moveRuleInPartition(state, allCustomIndices, pos, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: ruleFilter !== 'all' || pos <= 0}),
+            button('↓', () => { if (moveRuleInPartition(state, allCustomIndices, pos, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: ruleFilter !== 'all' || pos >= allCustomIndices.length - 1}),
+            button('删', async event => {
+              const details = item.key ? '如无其他引用，将同时移除规则集及其地址。' : '';
+              if (await confirmAction('删除 ' + item.raw + '？' + details, {title:'删除规则', accept:'确认删除', trigger:event.currentTarget})
+                  && deleteRuleAt(state, item.index)) commitVisualChange();
+            }, {class: 'btn btn-ghost btn-sm'}),
           ]),
         ]));
       });
@@ -932,7 +1047,11 @@ export function clientExportCard({request, currentSources = () => []}) {
           el('div', {class: 'export-mini-tools'}, [
             button('↑', () => { if (moveRuleInPartition(state, mrsIndices, pos, -1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos === 0}),
             button('↓', () => { if (moveRuleInPartition(state, mrsIndices, pos, 1)) commitVisualChange(); }, {class: 'btn btn-sm', disabled: pos === mrsIndices.length - 1}),
-            button('删', () => { if (deleteRuleAt(state, item.index)) commitVisualChange(); }, {class: 'btn btn-ghost btn-sm'}),
+            button('删', async event => {
+              const details = item.key ? '如无其他引用，将同时移除规则集及其地址。' : '';
+              if (await confirmAction('删除 ' + item.raw + '？' + details, {title:'删除规则', accept:'确认删除', trigger:event.currentTarget})
+                  && deleteRuleAt(state, item.index)) commitVisualChange();
+            }, {class: 'btn btn-ghost btn-sm'}),
           ]),
         ]));
       });
@@ -952,22 +1071,27 @@ export function clientExportCard({request, currentSources = () => []}) {
     };
     const toggleCustomMrsBtn = button(customMrsOpen ? '收起自定义 .mrs' : '+ 自定义 .mrs 链接', () => {
       customMrsOpen = !customMrsOpen;
-      renderRules();
+      renderRules(); annotateActions();
     }, {class: 'btn btn-ghost btn-sm'});
     mrsRulesHost.append(mrsList, el('div', {class: 'export-add-bar'}, [mrsQuickSelect, toggleCustomMrsBtn]));
 
     if (customMrsOpen) {
       const kInput = input('text', {placeholder: '名称，如 custom_direct'});
+      trackInput(kInput, 'kInput', '规则集标识');
       const uInput = input('url', {placeholder: 'https://.../xxx.mrs'});
+      trackInput(uInput, 'uInput', '规则集链接');
       const bSelect = el('select', {class: 'input'}, [
         el('option', {value: 'domain', text: '域名集 (domain)'}),
         el('option', {value: 'ipcidr', text: 'IP 集 (ipcidr)'}),
       ]);
       const tSelect = el('select', {class: 'input'});
-      fillSelectOptions(tSelect, targets, 'DIRECT');
+      fillSelectOptions(tSelect, targets, targets.includes(draftSet.target) ? draftSet.target : 'DIRECT');
+      bSelect.value = draftSet.behavior || 'domain';
+      bSelect.onchange = tSelect.onchange = () => { draftSet = {target:tSelect.value, behavior:bSelect.value}; };
       const addBtn = button('确认添加', () => {
         const res = addCustomRuleSet(state, {key: kInput.value, url: uInput.value, behavior: bSelect.value, target: tSelect.value});
         if (!res.ok) { showMessage(res.error, true); return; }
+        pendingFields.delete('kInput'); pendingFields.delete('uInput');
         customMrsOpen = false;
         showMessage(`已添加规则集「${kInput.value.trim()}」。`);
         commitVisualChange();
@@ -1010,9 +1134,12 @@ export function clientExportCard({request, currentSources = () => []}) {
       ]));
     }
     const addFilterInput = input('text', {class: 'input export-inline-input', placeholder: '新增域名，如 +.corp.example（多个逗号分隔）'});
+    trackInput(addFilterInput, 'addFilterInput', '新增跳过域名');
     const doAddFilter = () => {
       const n = addFakeIpFilters(state, addFilterInput.value);
       addFilterInput.value = '';
+      pendingFields.delete('addFilterInput');
+      syncActions();
       if (n > 0) { showMessage(`已新增 ${n} 条 Fake-IP 跳过项。`); commitVisualChange(); }
     };
     addFilterInput.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doAddFilter(); } };
@@ -1025,12 +1152,9 @@ export function clientExportCard({request, currentSources = () => []}) {
 
     const csvField = (label, key, placeholder) => {
       const inp = input('text', {value: (dns[key] || []).join(', '), placeholder});
-      inp.onchange = () => {
-        const vals = splitCsv(inp.value);
-        if (vals.length) {
-          state.dns[key] = vals;
-          commitVisualChange({rerender: false});
-        }
+      inp.oninput = () => {
+        state.dns[key] = splitCsv(inp.value);
+        commitVisualChange({rerender: false});
       };
       return field(label, inp);
     };
@@ -1047,16 +1171,38 @@ export function clientExportCard({request, currentSources = () => []}) {
     );
   }
 
+  function annotateActions() {
+    for (const row of card.querySelectorAll('.export-row,.export-group-head,.export-rule-row,.export-member-pill')) {
+      const identity = row.querySelector('strong,label,.export-rule-value,span')?.textContent || '';
+      for (const action of row.querySelectorAll('button')) {
+        const verb = {'↑':'上移','↓':'下移','删':'删除','×':'移除','←':'前移','→':'后移'}[action.textContent];
+        if (verb) action.setAttribute('aria-label', verb + ' ' + (row.querySelector('.export-rule-value')?.textContent || identity));
+      }
+    }
+  }
+
   function renderVisualSections() {
     if (!state) return;
+    const focused = document.activeElement;
+    const focusKey = focused?.getAttribute('aria-label');
+    const openPalette = card.querySelector('.export-icon-palette[open]');
     renderSources();
     renderGroups();
     renderRules();
     renderDns();
+    if (openPalette) card.querySelector('.export-icon-palette')?.setAttribute('open', '');
+    annotateActions();
+    if (focusKey && !focused.isConnected) {
+      [...card.querySelectorAll('[aria-label]')].find(el => el.getAttribute('aria-label') === focusKey)?.focus({preventScroll:true});
+    }
   }
 
   function fill(config, availableSources = [], {preserveMeta = false, markSaved = true} = {}) {
-    availableSourceNames = availableSources.length ? availableSources : availableSourceNames;
+    availableSourceNames = availableSources;
+    rawJsonInvalid = false;
+    lockVisualEditors(false);
+    pendingFields.clear(); draftRule = {}; draftSet = {};
+    modePending = false;
     const incoming = cloneJson(config);
     const mergedSources = mergeSources(incoming.sources || [], [...availableSourceNames, ...currentSources()]);
     if (preserveMeta && state) {
@@ -1065,7 +1211,11 @@ export function clientExportCard({request, currentSources = () => []}) {
       state.proxy_groups = incoming.proxy_groups;
       state.rule_providers = incoming.rule_providers;
       state.rules = incoming.rules;
-      state.sources = mergedSources.map(s => prevMap.get(s.name) || s);
+      state.sources = mergeSources([...prevMap.values()], mergedSources.map(s => s.name));
+      if (state.sources.length) moveSource(state, 0, 0);
+      if (state.rule_provider_proxy && ![...visibleGroupNames(state), ...BUILTIN_CLIENT_TARGETS].includes(state.rule_provider_proxy)) {
+        state.rule_provider_proxy = ruleProxy.value = '';
+      }
     } else {
       state = {
         schema: 1,
@@ -1099,33 +1249,40 @@ export function clientExportCard({request, currentSources = () => []}) {
     badge.dataset.tone = s.enabled ? 'good' : 'muted';
     const meta = el('span', {text: (s.nodes || 0) + ' 个节点 · ' + (s.built_at ? '最近构建 ' + new Date(s.built_at * 1000).toLocaleString() : '尚未构建')});
     statusBar.replaceChildren(badge, meta);
-    if (s.error) statusBar.append(el('span', {class: 'export-status-error', text: '最近失败：' + s.error}));
-    link.type = 'password'; show.textContent = '显示';
-    link.value = data.token ? location.origin + '/sub/client?token=' + encodeURIComponent(data.token) : '';
-    copy.disabled = show.disabled = !link.value;
+    published = Boolean(s.enabled);
+    if (s.error) statusBar.append(el('span', {class: 'export-status-error', text: '最近失败：' + errorText(s.error)}));
+    maskLink(true);
+    link.value = published && data.token ? location.origin + '/sub/client?token=' + encodeURIComponent(data.token) : '';
+    rotate.disabled = copy.disabled = show.disabled = !link.value;
   }
 
   async function run(action) {
-    if (busy) return;
-    busy = true; content.disabled = true; showMessage('正在处理…');
+    if (busy || (action === 'build' && (hasChanges() || !published))) return;
+    if (action === 'save') {
+      if (rawJsonInvalid || validateExportConfig(state).length) return;
+      if (modePending || pendingFields.size) {
+        const key = pendingFields.keys().next().value;
+        if (key?.startsWith('rename:')) editingGroup = key.slice(7);
+        if (key === 'kInput' || key === 'uInput') customMrsOpen = true;
+        renderVisualSections();
+        const control = modePending ? applyModeOnlyBtn : [...card.querySelectorAll('[data-draft]')].find(c => c.dataset.draft === key);
+        if (control) {
+          control.closest('details').open = true;
+          control.focus();
+        }
+        showMessage('请先应用或撤销批量设置，完成添加、改名或清空未提交的输入。', true);
+        return;
+      }
+    }
+    busy = true;
+    content.disabled = true;
+    syncActions();
+    showMessage('正在处理…');
     try {
       let payload;
       if (action === 'save') {
-        const parsed = parseTemplate(area.value);
-        payload = {
-          ...parsed,
-          schema: 1,
-          enabled: enabled.checked,
-          profile_name: profile.value.trim(),
-          update_interval_hours: Number(interval.value),
-          rule_provider_proxy: state.rule_provider_proxy,
-          rule_provider_url_prefix: rulePrefix.value.trim(),
-          sources: (state?.sources || []).map((row, idx) => ({
-            ...row,
-            order: idx,
-            min_nodes: Number(row.min_nodes) || 1,
-          })),
-        };
+        payload = cloneJson(state);
+        payload.sources.forEach((row, index) => { row.order = index; });
       } else if (action === 'preset') {
         payload = currentPresetOptions();
       } else if (action) {
@@ -1139,14 +1296,15 @@ export function clientExportCard({request, currentSources = () => []}) {
         });
       }
       if (action !== 'preset') report(data);
-      loaded = true; content.hidden = false;
+      loaded = true; content.hidden = false; retry.hidden = true;
       showMessage(action === 'preset' ? '已重置为推荐模板，点击“保存并重建”生效。' : action ? '操作完成。' : '');
     } catch (error) {
-      showMessage(error.message + (error.code ? ' (' + error.code + ')' : ''), true);
-      if (action === 'save' || action === 'build') {
+      retry.hidden = loaded;
+      showMessage(error.staleSession || !error.code ? error.message : errorText(error.code), true);
+      if (!error.staleSession && error.status !== 401 && (action === 'save' || action === 'build')) {
         try { report(await request('client-export')); } catch {}
       }
-    } finally { busy = false; content.disabled = false; }
+    } finally { busy = false; content.disabled = false; syncActions(); }
   }
 
   // Local-only Bettbox Tailscale override helper (never sent to gateway)
@@ -1176,12 +1334,21 @@ export function clientExportCard({request, currentSources = () => []}) {
   }, {class: 'btn btn-sm'});
   bypassBox.append(bypassTitle, bypassCode, el('div', {class: 'export-actions'}, [copyBypassBtn, bypassCopyNote]));
   const refreshTsScript = () => {
+    tsCopyNote.textContent = '';
     tsTagField.hidden = tsMode.value !== 'oauth';
-    tsScript.textContent = buildBettboxTsOverride({
-      mode: tsMode.value, tag: tsTag.value, subnets: tsSubnets.value,
-      derpDomains: tsDerpDomains.value, derpIps: tsDerpIps.value,
-    });
-    const replacements = computeBypassCidrs(tsSubnets.value);
+    try {
+      copyTsScript.disabled = false;
+      tsScript.textContent = buildBettboxTsOverride({
+        mode: tsMode.value, tag: tsTag.value, subnets: tsSubnets.value,
+        derpDomains: tsDerpDomains.value, derpIps: tsDerpIps.value,
+      });
+    } catch (error) {
+      tsScript.textContent = error.message;
+      copyTsScript.disabled = true;
+      bypassBox.hidden = true;
+      return;
+    }
+    const replacements = computeBypassCidrs(normalizeNetworks(tsSubnets.value).join(','));
     bypassBox.hidden = !replacements.length;
     if (replacements.length) {
       bypassTitle.textContent = `安卓「绕过局域网」精准替换建议：删除 ${replacements.map(r => r.replaced).join('、')} 后，补入以下网段（仅放行家里内网走 Tailscale，避免拦截车机 Wi-Fi Direct 192.168.49.x 等本地连接）：`;
@@ -1192,7 +1359,6 @@ export function clientExportCard({request, currentSources = () => []}) {
     ctrl.addEventListener('input', refreshTsScript);
     ctrl.addEventListener('change', refreshTsScript);
   }
-  refreshTsScript();
   const tsCopyNote = el('span', {role: 'status'});
   const copyTsScript = button('复制覆写脚本', async () => {
     try { await navigator.clipboard.writeText(tsScript.textContent); tsCopyNote.textContent = '覆写脚本已复制。'; }
@@ -1203,6 +1369,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       sel.removeAllRanges();
     }
   });
+  refreshTsScript();
   const tsSteps = el('ol', {class: 'export-steps'}, [
     el('li', {text: '客户端安装 Bettbox Standard 版，导入上方只读订阅链接（订阅中不含 Tailscale 私钥）。'}),
     el('li', {text: '在 Bettbox「覆写 → 覆写脚本」中新建全局覆写并粘贴下方脚本，按注释替换为自己的 Tailscale Key（下方参数仅在浏览器本地生成脚本，不上传也不保存到网关）。'}),
@@ -1237,15 +1404,29 @@ export function clientExportCard({request, currentSources = () => []}) {
     actions(link, show, copy, rotate),
   ]);
 
-  const applyModeOnlyBtn = button('更新模式与图标（保留自定义）', () => {
+  const undoMode = button('撤销选项更改', () => {
+    syncModeControls(state);
+    modePending = false;
+    syncActions();
+  }, {class:'btn btn-sm', hidden:true});
+  for (const control of [regionMode, subMode, probeInterval, probeTolerance, includeIcons]) {
+    control.oninput = () => { modePending = true; syncActions(); };
+  }
+  const applyModeOnlyBtn = button('批量应用模式与图标', async () => {
     if (!state) return;
+    const regions = classifyGroups(state).regionGroups.filter(r => !r.group.source_filter?.sort_regions);
+    const count = regions.reduce((n,r) => n + r.children.length, 0);
+    const icons = includeIcons.checked ? '仅补齐缺失的默认图标。' : '将移除可见组的全部图标，包括自定义图标。';
+    if (!await confirmAction('将覆盖 ' + regions.length + ' 个地区组和 ' + count + ' 个子组的独立模式、间隔及容差。' + icons,
+      {title:'批量更新策略组', accept:'应用到草稿', trigger:applyModeOnlyBtn})) return;
+    modePending = false;
     applyModeAndIcons(state, currentPresetOptions());
-    showMessage('已按当前选项更新各地区与策略组模式/图标，并保留全部自定义规则与分组；点击“保存并重建”生效。');
+    showMessage('已更新草稿中的地区组、子组测速设置和图标，保存并重建后生效。');
     commitVisualChange();
   }, {class: 'btn btn-sm'});
 
   const resetPresetBtn = button('重置为默认模板', async () => {
-    const ok = await confirmAction('将以默认推荐预设替换当前策略组、规则与 DNS（会清除未导出的自定义规则），确认重置吗？', {
+    const ok = await confirmAction('将替换草稿中所有策略组、规则集、规则与 DNS，包括已保存的自定义内容。失效的下载代理将清空。保存后才会下发，确认重置吗？', {
       title: '重置客户端模板', accept: '确认重置', trigger: resetPresetBtn,
     });
     if (ok) run('preset');
@@ -1254,9 +1435,9 @@ export function clientExportCard({request, currentSources = () => []}) {
   const modeBar = el('div', {class: 'export-mode-panel'}, [
     el('div', {class: 'export-mode-head'}, [
       el('strong', {text: '一键测速模式与图标设置'}),
-      applyModeOnlyBtn,
+      actions(undoMode, applyModeOnlyBtn),
     ]),
-    el('p', {class: 'export-hint', text: '标准 Mihomo 客户端不含网关智能测速；单订阅子组设为「自动测速（url-test）」后，Bettbox「智能接管」会自动接管优选与故障切换。点击右侧按钮只更新模式与图标，不会覆盖你的自定义直连规则。'}),
+    el('p', {class: 'export-hint', text: '批量应用会覆盖各地区及子组的单独设置。地区故障转移间隔最多 120 秒。业务组模式、规则和 DNS 保持原样。'}),
     el('div', {class: 'export-grid'}, [
       field('地区组模式', regionMode),
       field('单订阅子组模式', subMode),
@@ -1264,6 +1445,7 @@ export function clientExportCard({request, currentSources = () => []}) {
       field('测速容差（ms）', probeTolerance),
     ]),
     includeIconsLabel,
+    resetPresetBtn,
   ]);
 
   const deliveryPanel = el('details', {class: 'export-panel', open: true}, [
@@ -1307,7 +1489,7 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   const head = el('div', {class: 'export-head'}, [
     el('div', {}, [
-      el('h2', {text: '客户端订阅配置管理（Bettbox / Mihomo）'}),
+      el('h2', {text: '客户端订阅管理（Bettbox / Mihomo）'}),
       el('p', {class: 'subtext', text: '复用网关已缓存的订阅节点，统一管理订阅源、策略组、直连白名单、.mrs 分流规则与 DNS，并通过独立只读链接下发。'}),
     ]),
     el('div', {class: 'export-head-controls'}, [dirtyBadge, enabledLabel]),
@@ -1322,18 +1504,28 @@ export function clientExportCard({request, currentSources = () => []}) {
     dnsPanel,
     el('details', {class: 'export-template'}, [el('summary', {text: '高级：原始模板 JSON（与上方可视化面板双向同步）'}), area]),
     tsGuide,
-    actions(resetPresetBtn, valid, button('立即重建', () => run('build'), {title: '使用已保存的配置重建'}), save),
+    el('div', {class:'export-commitbar'}, [
+      el('div', {class:'export-save-state'}, [draftNote, valid]),
+      actions(reload, rebuild, save),
+    ]),
   );
-  card.append(head, message, content);
+  card.append(head, message, retry, content);
 
   return {
     node: card,
-    ensureLoaded(force = false) {
-      if (!loaded || force) void run();
+    hasChanges,
+    isBusy: () => busy,
+    ensureLoaded() {
+      if (!loaded) { void run(); return; }
+      const merged = mergeSources(state.sources, currentSources());
+      if (!busy && !rawJsonInvalid && merged.length > state.sources.length) {
+        state.sources = merged;
+        if (!hasChanges()) savedSnapshot = JSON.stringify(state);
+        commitVisualChange();
+      }
     },
     hideToken() {
-      link.type = 'password';
-      show.textContent = '显示';
+      maskLink(true);
     },
   };
 }

@@ -50,7 +50,7 @@ const diagnosticsTabs=[
   ['recent','操作记录'],
 ];
 const settingsTabNames={access:'访问与统计',network:'网络与出站',advanced:'高级选项',maintenance:'维护与更新'};
-const subscriptionTabNames={editor:'策略编辑',source:'配置来源'};
+const subscriptionTabNames={editor:'策略编辑',source:'配置来源','client-export':'客户端订阅管理'};
 const modeSummary=data=>data?.ppsub?'LovestSub':({free:'直连',socks5:'SOCKS5',ovpn:'OpenVPN',yaml:'本地 YAML',suburl:'订阅'})[data?.mode]||data?.mode||'等待连接';
 
 let info=null,gateway=null,workspace=null,diagnostics=null,diagnosticHost=null,overview=null,overviewHost=null;

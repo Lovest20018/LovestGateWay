@@ -18,10 +18,6 @@ const editorErrors = {
   INVALID_SUBSCRIPTION_YAML:'请提供包含 proxies 列表的 UTF-8 YAML 文件。',
   SUBSCRIPTION_NODES_UNAVAILABLE:'未找到可用节点，请检查名称、类型和服务器地址。',
   INVALID_SUBSCRIPTION_NAME:'请先保存对应的 URL 订阅。',
-  CLIENT_MIN_NODES:'过滤后的节点少于最低要求，已保留上次发布的文件。',
-  CLIENT_DNS_CONFLICT:'同一域名存在不同的专属 DNS，无法安全合并。',
-  INVALID_CLIENT_DNS:'请检查 DNS 设置，引导、代理和直连 DNS 只允许有效 IPv4。',
-  CLIENT_VALIDATION_FAILED:'客户端配置未通过校验，上次发布的文件已保留。',
   CONFIG_REVISION_CONFLICT: '配置已变化，请重新读取后再保存。',
   SOURCE_CHANGE_REQUIRES_SWITCH: '请在“配置来源”切换到 LovestSub。',
   MANAGEMENT_BUSY: '其他管理操作正在进行，请稍后重试。',
@@ -89,13 +85,12 @@ function localizedMessage(value) {
 async function api(path, body, signal, groupIssueLocation, onUnauthorized) {
   const session = sessionContext();
   if (!session) { onUnauthorized(); throw Object.assign(Error(loginRequired), {status:401}); }
-  const exporting=path.startsWith('client-export');
-  const response = await fetch((exporting?'/sniffbox/settings/':'/sniffbox/subscription/') + path, {
+  const response = await fetch('/sniffbox/subscription/' + path, {
     method: body ? 'POST' : 'GET',
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
-    signal: AbortSignal.any([AbortSignal.timeout(path==='upload'||exporting?70000:15000), ...(signal ? [signal] : [])]),
+    signal: AbortSignal.any([AbortSignal.timeout(path==='upload'?70000:15000), ...(signal ? [signal] : [])]),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {

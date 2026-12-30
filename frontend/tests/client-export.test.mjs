@@ -285,3 +285,51 @@ test('bettbox tailscale override generator produces valid JS across auth modes a
     assert.ok(out.rules.indexOf('IP-CIDR,192.168.50.0/24,内网·TS,no-resolve') < out.rules.indexOf('RULE-SET,private_ip,DIRECT,no-resolve'));
   }
 });
+
+test('client validation covers metadata, DNS, sources, providers and references', () => {
+  for (const change of [
+    c => { c.profile_name = 'bad name.yaml'; },
+    c => { c.sources.forEach(row => { row.enabled = false; }); },
+    c => { c.sources[0].exclude_regex = '['; },
+    c => { c.update_interval_hours = 1.5; },
+    c => { c.proxy_groups[0].proxies = []; },
+    c => { c.proxy_groups[0].proxies = ['missing']; },
+    c => { c.dns.direct_nameserver = []; },
+    c => { c.dns.default_nameserver = ['198.18.0.1']; },
+    c => { c.rule_providers.ai.path = '../bad.mrs'; },
+    c => { delete c.rule_providers.ai; },
+    c => { c.rules.unshift('DOMAIN,DIRECT'); },
+  ]) {
+    const cfg = sampleConfig();
+    change(cfg);
+    assert.ok(validateExportConfig(cfg).length, String(change));
+  }
+  const cfg = sampleConfig();
+  cfg.sources[0].exclude_regex = '(?i:HK)';
+  assert.deepEqual(validateExportConfig(cfg), []);
+  assert.equal(addRegionGroup(cfg, {name:'DIRECT'}).ok, false);
+  assert.equal(addPolicyGroup(cfg, {name:'a,b'}).ok, false);
+});
+
+test('logical provider references and regex whitespace survive edits', () => {
+  const cfg = sampleConfig();
+  cfg.rules.unshift('AND,((RULE-SET,ai),(NETWORK,TCP)),AI', 'DOMAIN-REGEX,^foo, bar$,AI');
+  deleteRuleAt(cfg, 2);
+  assert.ok(cfg.rule_providers.ai);
+  renameGroup(cfg, 'AI', '模型');
+  assert.equal(cfg.rules[1], 'DOMAIN-REGEX,^foo, bar$,模型');
+  assert.deepEqual(validateExportConfig(cfg), []);
+});
+
+test('renamed all-nodes group keeps its mode, Tailscale supports dual stack', () => {
+  const cfg = sampleConfig();
+  renameGroup(cfg, '所有节点', '全节点');
+  applyModeAndIcons(cfg, {region_mode:'fallback'});
+  assert.equal(cfg.proxy_groups.find(g => g.name === '全节点').type, 'select');
+  const code = buildBettboxTsOverride({subnets:'192.168.1.2,fd00::/64', derpIps:'2001:db8::1'});
+  const {rules} = Function(code + ';return main({});')();
+  assert.ok(rules.includes('IP-CIDR,192.168.1.2/32,内网·TS,no-resolve'));
+  assert.ok(rules.includes('IP-CIDR6,fd00::/64,内网·TS,no-resolve'));
+  assert.ok(rules.includes('IP-CIDR6,2001:db8::1/128,DIRECT,no-resolve'));
+  assert.throws(() => buildBettboxTsOverride({subnets:'bad'}));
+});

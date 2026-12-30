@@ -100,6 +100,7 @@ def test_preset_and_isolation(layout):
 def test_last_good_snapshot_and_redacted_error(layout):
     config = enabled(layout)
     export.save_config(layout, config)
+    saved = export.load_config(layout)
     old = layout.path(export.LATEST).read_bytes()
     config['sources'][0]['min_nodes'] = 3
     with pytest.raises(ManagementError, match='CLIENT_MIN_NODES'):
@@ -111,11 +112,12 @@ def test_last_good_snapshot_and_redacted_error(layout):
         export.save_config(layout, config, validator=Mock(side_effect=RuntimeError('private.example')))
     assert 'private.example' not in layout.path(export.STATUS).read_text()
     assert old == layout.path(export.LATEST).read_bytes()
+    assert export.load_config(layout) == saved
     binary = layout.path('usr/local/lib/lovestgw/bin/clash')
     binary.parent.mkdir(parents=True)
     binary.touch()
     with patch('client_export.subprocess.run') as run:
-        export.build(layout)
+        export.save_config(layout, config)
     assert run.call_args.args[0][:3] == [str(binary), '-t', '-d']
     assert old != layout.path(export.LATEST).read_bytes()
 
@@ -134,7 +136,7 @@ def test_reject_non_bootstrap(layout, key, server):
 def test_reject_semantic_errors(layout, bad):
     cfg = enabled(layout)
     group = cfg['proxy_groups'][0]
-    if bad == 'cycle': group['proxies'] = ['🤖 AI']
+    if bad == 'cycle': group['proxies'] = ['AI']
     if bad == 'smart': group['type'] = 'smart'
     if bad == 'duplicate': group['name'] = 'alpha_IP'
     if bad == 'unknown': group['proxies'] = ['missing']
@@ -142,8 +144,32 @@ def test_reject_semantic_errors(layout, bad):
     if bad == 'target': cfg['rules'][-1] = 'MATCH,unknown'
     if bad == 'profile': cfg['profile_name'] = 'file\r\nInjected: header'
     if bad == 'regex': cfg['sources'][0]['exclude_regex'] = '['
-    with pytest.raises(ManagementError):
+    expected = dict(cycle='CLIENT_GROUP_CYCLE', smart='INVALID_CLIENT_GROUP', duplicate='INVALID_CLIENT_NAME',
+                    unknown='INVALID_CLIENT_REFERENCE', provider='INVALID_CLIENT_RULE', target='INVALID_CLIENT_RULE',
+                    profile='INVALID_CLIENT_PROFILE', regex='INVALID_CLIENT_REGEX')
+    with pytest.raises(ManagementError, match=expected[bad]):
         export.render(layout, cfg)
+
+
+@pytest.mark.parametrize('case', ['proxy', 'rule', 'group', 'path', 'interval'])
+def test_failed_candidate_keeps_saved_profile_and_snapshot(layout, case):
+    cfg = enabled(layout)
+    export.save_config(layout, cfg)
+    saved = export.load_config(layout)
+    snapshot = layout.path(export.LATEST).read_bytes()
+    if case == 'proxy':
+        cfg['rule_provider_proxy'] = '美国'
+    elif case == 'rule':
+        cfg['rules'].insert(0, 'DOMAIN,example.com,美国')
+    elif case == 'group':
+        cfg['proxy_groups'][0]['proxies'] = ['美国']
+    else:
+        cfg['rule_providers']['ai'][case] = '../ai.mrs' if case == 'path' else 0
+    code = {'group': 'CLIENT_GROUP_EMPTY', 'path': 'INVALID_CLIENT_RULE', 'interval': 'INVALID_CLIENT_RULE'}
+    with pytest.raises(ManagementError, match=code.get(case, 'CLIENT_REGION_EMPTY')):
+        export.save_config(layout, cfg)
+    assert export.load_config(layout) == saved
+    assert layout.path(export.LATEST).read_bytes() == snapshot
 
 
 def test_static_validation_and_schedule(layout):

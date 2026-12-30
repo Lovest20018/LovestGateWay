@@ -415,6 +415,43 @@
 .export-msg:empty{display:none}
 .export-msg[data-error=true]{color:var(--err-text)}
 .export-actions [role=status]{color:var(--ui-muted);font-size:12px;overflow-wrap:anywhere}
+.client-export .export-panel>summary{margin:0;color:var(--text);font-size:13px;flex-wrap:wrap}
+.client-export details[open]>summary{margin-bottom:0}
+.client-export select.input,.export-batch-dialog select.input{padding-inline-end:30px;max-width:100%}
+.client-export :is(.export-panel,.export-panel-body,.export-group-item,.export-mode-panel,.export-link-box,.export-grid,.export-code,.export-rules-wrap,.export-mrs-wrap,.export-commitbar){min-width:0;max-width:100%;box-sizing:border-box}
+.client-export :is(.export-group-head strong,.export-member-pill,.export-chip-check,.export-save-state,.export-msg){overflow-wrap:anywhere;min-width:0;max-width:100%}
+.client-export .export-member-pill{flex-wrap:wrap}
+.client-export .export-commitbar{position:sticky;bottom:0;z-index:5;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border:1px solid var(--edge);border-radius:12px;background:var(--panel-solid);box-shadow:0 -5px 16px #0001}
+.export-commitbar .export-actions{margin:0}
+.export-save-state{display:grid;gap:3px;flex:1 1 180px}
+.export-draft-note{font-size:12px;font-weight:650}
+.client-export :is(input,button,select,textarea){scroll-margin-bottom:150px}
+:root[data-theme=dark] .export-icon-img{background:#f6f8fb;padding:2px;border-radius:5px}
+@media(min-width:901px){
+  .export-row .editor-field>span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(max-width:900px),(pointer:coarse){
+  .client-export button,.client-export .export-mini-tools .btn,.client-export .editor-field input:not([type=checkbox]),.client-export .input,.client-export .editor-field select,.client-export .export-panel>summary,.export-batch-dialog .btn,.export-batch-dialog select.input{min-height:44px}
+  .client-export :is(.export-mini-tools button,.export-pill-btn){min-width:44px}
+  .client-export :is(.export-inline-check,.export-chip-check,.editor-check){min-height:44px}
+  .export-mini-tools{flex-wrap:wrap;max-width:100%}
+}
+@media(max-width:900px){
+  .export-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .export-row-head{display:none}
+  .export-row>label:first-child,.export-row>.export-mini-tools{grid-column:1/-1}
+  .export-row>.export-mini-tools{justify-content:flex-end}
+}
+@media(max-width:640px){
+  .client-export .export-panel,.client-export .export-mode-panel{padding:8px}
+  .export-commitbar .export-actions{display:grid;grid-template-columns:1fr 1fr;width:100%;gap:4px}
+  .export-commitbar .export-actions .btn{font-size:12px;padding:4px;white-space:normal}
+  .export-commitbar .export-actions .btn-brand{grid-column:1/-1}
+  .export-commitbar .export-actions .btn:disabled:not(.btn-brand){display:none}
+  .export-commitbar .export-actions .btn:has(+button:disabled)+button:disabled+.btn-brand{grid-column:2}
+  .export-save-state{max-height:68px;overflow:auto}
+  .client-export .export-commitbar{padding:7px}
+}
 .client-export [hidden],.export-actions [hidden]{display:none!important}
 @media(max-width:640px){
   .export-row{grid-template-columns:repeat(2,minmax(0,1fr))}

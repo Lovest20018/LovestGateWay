@@ -142,7 +142,7 @@ export function mountGateway(root, options) {
     try {
     const subscriptions = /^#\/(subscriptions|ppsub)(?:[?]|$)/.test(location.hash);
     const otherSettings = otherSettingsChanged();
-    const editorDraft = [...dirty.keys()].some(editorOption) || sourceDraft?.changed || editor?.hasChanges();
+    const editorDraft = clientExportView?.hasChanges() || [...dirty.keys()].some(editorOption) || sourceDraft?.changed || editor?.hasChanges();
     window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'settings', dirty: otherSettings}}));
     window.dispatchEvent(new CustomEvent('ppgw-dirty-change', {detail: {page: 'subscriptions', dirty: Boolean(editorDraft)}}));
     const draftLocked = subscriptions ? otherSettings : editorDraft;
@@ -162,7 +162,7 @@ export function mountGateway(root, options) {
     if (!conflict.hidden) conflict.replaceChildren(
       el('span', {text: subscriptions ? '网关设置有未保存修改，当前订阅与策略暂时只读。请先应用或放弃原草稿。' :
         '订阅与策略有未保存修改，当前网关设置暂时只读。请先保存、重新读取或取消来源切换。'}),
-      el('a', {href: subscriptions ? '/ui/#/settings' : '/ui/#/subscriptions', text: subscriptions ? '继续编辑网关设置' : '继续编辑订阅与策略'}));
+      el('a', {href: subscriptions ? '/ui/#/settings' : clientExportView?.hasChanges() ? '/ui/#/subscriptions?tab=client-export' : '/ui/#/subscriptions', text: subscriptions ? '继续编辑网关设置' : '继续编辑订阅与策略'}));
     root.querySelectorAll('#content input,#content select,#content textarea,#content button').forEach(node => {
       if (node.hasAttribute('data-setting-help')) return;
       if (node.id === 'gateway-release-query' && pendingGateway() && !gatewayPolling && !activeActions) { node.disabled = false; return; }
@@ -734,6 +734,8 @@ export function mountGateway(root, options) {
     else if (subscriptionPage==='source') items.push(sourceCard());
     else if (subscriptionPage==='client-export') {
       clientExportView ||= clientExportCard({
+        onDirtyChange: updateDirty,
+        notify: (text, failed) => showToast(text, {tone: failed ? 'error' : 'info'}),
         request: (path, body) => api(path, body, 'settings'),
         currentSources: () => (editor?.providers?.() || []).map(row => row?.name).filter(Boolean),
       });
@@ -1385,13 +1387,17 @@ export function mountGateway(root, options) {
       if (!stopped && !authPaused) {
         pollManagement();
         await editor?.resumeAfterLogin();
-        if (subscriptionPage === 'client-export') clientExportView?.ensureLoaded(true);
+        if (subscriptionPage === 'client-export') clientExportView?.ensureLoaded();
       }
     } catch (error) { if (!stopped) notice(error.message, 'error'); }
     finally { if (!stopped) syncRunning(); }
   }
 
   function allowNavigation(url, type) {
+    if (clientExportView?.isBusy()) {
+      notice('正在处理客户端订阅，请稍后再离开。');
+      return false;
+    }
     const sameView = url && url.origin === location.origin && url.pathname === '/ui/' && /^#\/(settings|subscriptions)(?:$|[?])/.test(url.hash);
     if (sameView) {
       if (running || editor?.isBusy()) { notice('正在应用并验证，请等待任务完成后切换。'); return false; }
@@ -1399,7 +1405,7 @@ export function mountGateway(root, options) {
     }
     if (running) { notice('正在应用并验证，请等待任务完成后再离开。'); return false; }
     if (editor?.isBusy()) { notice('正在保存并应用，请等待任务完成后再离开。'); return false; }
-    if (!dirty.size && !sourceDraft?.changed && !editor?.hasChanges()) return true;
+    if (!dirty.size && !sourceDraft?.changed && !editor?.hasChanges() && !clientExportView?.hasChanges()) return true;
     if (type === 'leave') return false;
     return options.confirmAction('离开会放弃未保存的修改，继续吗？',{title:'离开当前页面',accept:'确认离开'});
   }

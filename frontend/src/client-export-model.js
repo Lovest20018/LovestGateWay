@@ -1,4 +1,4 @@
-import {parseRuleLine, formatRuleLine, validateStructuredRule, parseBatchPaste, NO_RESOLVE_TYPES} from './editor-rules.js';
+import {replaceRuleTarget, isIpv4, isIpv6, isIpv4Cidr, isIpv6Cidr, parseRuleLine, formatRuleLine, validateStructuredRule, parseBatchPaste, NO_RESOLVE_TYPES} from './editor-rules.js';
 
 export const ICON_BASE = 'https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/';
 export const MRS_BASE = 'https://cdn.jsdelivr.net/gh/appshubcc/bett-rules@meta/geo/';
@@ -153,6 +153,12 @@ export function parseTemplate(text) {
     throw Error('请检查 dns、proxy_groups、rule_providers 和 rules 的类型。');
   if (value.proxy_groups.some(g => !g?.name || !['select', 'fallback', 'url-test'].includes(g.type)))
     throw Error('策略组需要名称，类型可选 select、fallback 或 url-test。');
+  if (Object.keys(value).some(key => !['dns','proxy_groups','rule_providers','rules'].includes(key)))
+    throw Error('模板仅包含 dns、proxy_groups、rule_providers 和 rules。请在基础下发区修改其他设置。');
+  if (value.proxy_groups.some(g => typeof g.name !== 'string' ||
+      (g.proxies !== undefined && !Array.isArray(g.proxies)) ||
+      (g.source_filter?.sources !== undefined && !Array.isArray(g.source_filter.sources))))
+    throw Error('请检查策略组名称、成员及来源列表。');
   return value;
 }
 
@@ -285,7 +291,15 @@ export function followsSources(config, {group, children}) {
 export function setSourceEnabled(config, row, enabled) {
   for (const entry of classifyGroups(config).regionGroups) {
     const {group, children, splitBySource} = entry;
-    if (!splitBySource) continue;
+    if (!splitBySource) {
+      if (enabled && group.follow_sources && group.source_filter && !group.proxies?.length) {
+        const opts = inferPresetOptions(config);
+        syncRegionGroup(config, group.name, {splitBySource:true, ...group,
+          includeRegex:group.source_filter.include_regex, excludeRegex:group.source_filter.exclude_regex,
+          subMode:opts.sub_mode, subInterval:opts.interval, subTolerance:opts.tolerance});
+      }
+      continue;
+    }
     group.follow_sources = followsSources(config, entry);
     if (!enabled || !group.follow_sources || children.some(c => c.source_filter.sources?.includes(row.name))) continue;
     const child = structuredClone(children[0]);
@@ -345,6 +359,7 @@ export function syncRegionGroup(config, groupName, settings) {
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
       .map(s => s.name);
     const activeSources = sources.length ? sourceNames.filter(n => sources.includes(n)) : sourceNames;
+    if (!activeSources.length) outer.source_filter = {include_regex:includeRegex, exclude_regex:excludeRegex};
     const newChildren = [];
     const childNames = [];
     for (const srcName of activeSources) {
@@ -382,7 +397,7 @@ export function syncRegionGroup(config, groupName, settings) {
     if (excludeRegex) filter.exclude_regex = excludeRegex;
     if (sortRegions) filter.sort_regions = true;
     outer.source_filter = filter;
-    if (outer.name !== '所有节点') outer.optional = true;
+    if (!sortRegions) outer.optional = true;
     else delete outer.optional;
   }
 
@@ -419,27 +434,24 @@ export function renameGroup(config, oldName, rawNewName) {
       g.proxies = g.proxies.map(m => subRenames.get(m) || m);
     }
   }
-  if (config.rule_provider_proxy === oldName) config.rule_provider_proxy = newName;
-  config.rules = (config.rules || []).map(line => replaceClientRuleTarget(line, oldName, newName));
+  if (subRenames.has(config.rule_provider_proxy)) config.rule_provider_proxy = subRenames.get(config.rule_provider_proxy);
+  for (const provider of Object.values(config.rule_providers || {})) {
+    if (subRenames.has(provider?.proxy)) provider.proxy = subRenames.get(provider.proxy);
+  }
+  config.rules = (config.rules || []).map(line => {
+    const target = getClientRuleTarget(line);
+    return subRenames.has(target) ? replaceRuleTarget(line, subRenames.get(target)) : line;
+  });
   return {ok: true};
 }
 
 function replaceClientRuleTarget(line, oldTarget, newTarget) {
-  const parts = String(line || '').split(',').map(s => s.trim());
-  if (parts.length < 2) return line;
-  const hasNoResolve = parts[parts.length - 1] === 'no-resolve';
-  const targetIdx = hasNoResolve ? parts.length - 2 : parts.length - 1;
-  if (targetIdx < 1 || parts[targetIdx] !== oldTarget) return line;
-  parts[targetIdx] = newTarget;
-  return parts.join(',');
+  return getClientRuleTarget(line) === oldTarget ? replaceRuleTarget(line, newTarget) : line;
 }
 
 export function getClientRuleTarget(line) {
-  const parts = String(line || '').split(',').map(s => s.trim());
-  if (parts.length < 2) return '';
-  const hasNoResolve = parts[parts.length - 1] === 'no-resolve';
-  const targetIdx = hasNoResolve ? parts.length - 2 : parts.length - 1;
-  return targetIdx >= 1 ? parts[targetIdx] : '';
+  const parsed = parseRuleLine(line);
+  return parsed.invalid ? '' : parsed.target;
 }
 
 export function countRulesTargeting(config, groupName) {
@@ -461,18 +473,21 @@ export function deleteGroup(config, groupName, {migrateTarget = 'DIRECT', delete
       g.proxies = g.proxies.filter(m => !toRemove.has(m));
     }
   }
-  if (config.rule_provider_proxy === groupName) config.rule_provider_proxy = '';
+  if (toRemove.has(config.rule_provider_proxy)) config.rule_provider_proxy = '';
+  for (const provider of Object.values(config.rule_providers || {})) {
+    if (toRemove.has(provider?.proxy)) delete provider.proxy;
+  }
   const fallback = migrateTarget && migrateTarget !== groupName ? migrateTarget : 'DIRECT';
   const nextRules = [];
   for (const line of config.rules || []) {
     const t = getClientRuleTarget(line);
-    if (t !== groupName) {
+    if (!toRemove.has(t)) {
       nextRules.push(line);
       continue;
     }
     const isMatch = line.trim().toUpperCase().startsWith('MATCH,');
     if (deleteRules && !isMatch) continue;
-    nextRules.push(replaceClientRuleTarget(line, groupName, fallback));
+    nextRules.push(replaceClientRuleTarget(line, t, fallback));
   }
   config.rules = nextRules;
   return true;
@@ -494,7 +509,7 @@ export function moveVisibleGroup(config, kind, name, delta) {
 
 export function addRegionGroup(config, {name, regex = '', icon = '', splitBySource = true, regionMode = 'fallback', subMode = 'url-test', interval = 300, tolerance = 50, includeIcons = true}) {
   const trimmed = String(name || '').trim();
-  if (!trimmed || (config.proxy_groups || []).some(g => g.name === trimmed)) {
+  if (!trimmed || /[,\r\n]/.test(trimmed) || BUILTIN_CLIENT_TARGETS.includes(trimmed) || (config.proxy_groups || []).some(g => g.name === trimmed)) {
     return {ok: false, error: '地区组名称为空或已存在。'};
   }
   const outer = {name: trimmed, type: regionMode, proxies: [], optional: true};
@@ -502,7 +517,7 @@ export function addRegionGroup(config, {name, regex = '', icon = '', splitBySour
     outer.icon = icon || GROUP_DEFAULT_ICONS[trimmed];
   }
   const groups = config.proxy_groups || [];
-  const allNodesIdx = groups.findIndex(g => g.name === '所有节点');
+  const allNodesIdx = groups.findIndex(g => g.source_filter?.sort_regions);
   if (allNodesIdx >= 0) groups.splice(allNodesIdx, 0, outer);
   else groups.push(outer);
   config.proxy_groups = groups;
@@ -522,7 +537,7 @@ export function addRegionGroup(config, {name, regex = '', icon = '', splitBySour
   // Append to main selector group if present so user can select it immediately.
   const main = groups.find(g => g.name === '节点选择');
   if (main && Array.isArray(main.proxies) && !main.proxies.includes(trimmed)) {
-    const pos = main.proxies.indexOf('所有节点');
+    const pos = main.proxies.indexOf(groups.find(g => g.source_filter?.sort_regions)?.name);
     if (pos >= 0) main.proxies.splice(pos, 0, trimmed);
     else main.proxies.push(trimmed);
   }
@@ -531,16 +546,16 @@ export function addRegionGroup(config, {name, regex = '', icon = '', splitBySour
 
 export function addPolicyGroup(config, {name, type = 'select', icon = '', proxies = null, includeIcons = true, mrsKeys = []}) {
   const trimmed = String(name || '').trim();
-  if (!trimmed || BUILTIN_CLIENT_TARGETS.includes(trimmed) || (config.proxy_groups || []).some(g => g.name === trimmed)) {
+  if (!trimmed || /[,\r\n]/.test(trimmed) || BUILTIN_CLIENT_TARGETS.includes(trimmed) || (config.proxy_groups || []).some(g => g.name === trimmed)) {
     return {ok: false, error: '策略组名称无效或已存在。'};
   }
   const {regionGroups} = classifyGroups(config);
-  const regionNames = regionGroups.map(r => r.group.name).filter(n => n !== '所有节点');
+  const regionNames = regionGroups.filter(r => !r.group.source_filter?.sort_regions).map(r => r.group.name);
   const hasMain = (config.proxy_groups || []).some(g => g.name === '节点选择');
-  const hasAll = (config.proxy_groups || []).some(g => g.name === '所有节点');
+  const allName = regionGroups.find(r => r.group.source_filter?.sort_regions)?.group.name;
   const members = Array.isArray(proxies) && proxies.length
     ? [...proxies]
-    : [...(hasMain ? ['节点选择'] : []), ...regionNames, ...(hasAll ? ['所有节点'] : []), 'DIRECT'];
+    : [...(hasMain ? ['节点选择'] : []), ...regionNames, ...(allName ? [allName] : []), 'DIRECT'];
   const group = {name: trimmed, type, proxies: listUnique(members)};
   if (includeIcons && (icon || GROUP_DEFAULT_ICONS[trimmed])) {
     group.icon = icon || GROUP_DEFAULT_ICONS[trimmed];
@@ -562,7 +577,7 @@ export function applyModeAndIcons(config, {region_mode = 'fallback', sub_mode = 
   const {regionGroups, policyGroups} = classifyGroups(config);
   const regionInterval = region_mode === 'fallback' ? Math.min(interval, 120) : interval;
   for (const {group, splitBySource, children} of regionGroups) {
-    if (group.name !== '所有节点') {
+    if (!group.source_filter?.sort_regions) {
       group.type = region_mode;
       normalizeGroupProbeFields(group, {interval: regionInterval, tolerance, isSub: false});
       if (region_mode === 'fallback' || region_mode === 'url-test') group.interval = regionInterval;
@@ -730,7 +745,7 @@ export function deleteRuleAt(config, ruleIndex) {
   if (parsed.kind === 'RULE-SET' && parsed.payload) {
     const stillUsed = rules.some(line => {
       const p = parseRuleLine(line);
-      return p.kind === 'RULE-SET' && p.payload === parsed.payload;
+      return p.providers.includes(parsed.payload);
     });
     if (!stillUsed && config.rule_providers) {
       delete config.rule_providers[parsed.payload];
@@ -820,11 +835,72 @@ export function mergeRecommendedFakeIpFilters(config) {
   return addFakeIpFilters(config, RECOMMENDED_FAKE_IP_FILTERS.join('\n'));
 }
 
+function validUrl(raw, schemes = ['https:', 'http:']) {
+  if (typeof raw !== 'string' || /[\s\\#]/.test(raw) || !/^[a-z]+:\/\//i.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return schemes.includes(u.protocol) && u.hostname && !u.username && !u.password && u.port !== '0';
+  } catch { return false; }
+}
+
+function validRegex(pattern) {
+  if (pattern === undefined) return true;
+  if (typeof pattern !== 'string') return false;
+  // Check structure in JS; Python re remains authoritative for inline flags.
+  try {
+    new RegExp(pattern.replace(/^\(\?[aiLmsux]+\)/, '').replace(/\(\?[aiLmsux-]+:/g, '(?:')
+      .replace(/\(\?P</g, '(?<'));
+    return true;
+  } catch { return false; }
+}
+
+function checkDns(dns, issues) {
+  const bootstrap = ['default_nameserver','direct_nameserver','proxy_server_nameserver'];
+  const allowed = [...bootstrap,'listen','fake_ip_range','nameserver','fake_ip_filter'];
+  const network = parseIpv4Cidr(dns.fake_ip_range);
+  if (!network || !dns.listen || /[\s\x00-\x1f\x7f]/.test(dns.listen) ||
+      Object.keys(dns).some(k => !allowed.includes(k))) issues.push('请检查 DNS 字段、监听地址与 Fake-IP 网段。');
+  function usable(host) {
+    if (!isIpv4(host)) return false;
+    const [a,b] = host.split('.').map(Number);
+    return a && a !== 127 && a < 224 && !(a === 169 && b === 254) &&
+      !(a === 198 && (b === 18 || b === 19)) &&
+      (!network || parseIpv4Cidr(host + '/' + network[1])[0] !== network[0]);
+  }
+  function encrypted(raw) {
+    const clean = raw.split('#')[0];
+    if (!validUrl(clean, ['https:', 'tls:'])) return false;
+    const host = new URL(clean).hostname.toLowerCase().replace(/\.$/, '');
+    return isIpv4(host) ? usable(host) : !['localhost','paopaogateway.dns'].includes(host) &&
+      /[a-z]/.test(host) && host.length <= 253 && host.split('.').every(p => /^[a-z0-9_-]{1,63}$/.test(p));
+  }
+  for (const key of [...bootstrap, 'nameserver']) {
+    const list = dns[key];
+    if (!Array.isArray(list) || !list.length || !list.every(v => typeof v === 'string' &&
+        (usable(v) || (key === 'nameserver' && encrypted(v)))))
+      issues.push(key + ' 至少需要一个有效的 IPv4 地址' + (key === 'nameserver' ? '或 DoH / DoT 地址。' : '。'));
+  }
+  if (dns.fake_ip_filter !== undefined && (!Array.isArray(dns.fake_ip_filter) ||
+      dns.fake_ip_filter.some(v => typeof v !== 'string' || !v.trim()))) issues.push('请检查 Fake-IP 跳过名单。');
+}
+
 export function validateExportConfig(config) {
   const issues = [];
   if (!config || typeof config !== 'object') return ['配置结构为空。'];
   const groups = Array.isArray(config.proxy_groups) ? config.proxy_groups : [];
   const names = new Set();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(config.profile_name || '') || config.profile_name.includes('..'))
+    issues.push('文件名以英文字母或数字开头，仅支持字母、数字、点、短横线和下划线，不能含连续的点。');
+  const hours = config.update_interval_hours;
+  if (!Number.isInteger(hours) || hours < 1 || hours > 168) issues.push('刷新间隔应为 1 至 168 的整数。');
+  if (config.rule_provider_url_prefix && !validUrl(config.rule_provider_url_prefix)) issues.push('镜像前缀需要完整的 HTTP 或 HTTPS 地址。');
+  const sources = config.sources || [];
+  if (config.enabled && !sources.some(row => row.enabled !== false)) issues.push('启用下发前至少选择一个订阅源。');
+  for (const row of sources) {
+    if (!Number.isInteger(row.min_nodes) || row.min_nodes < 1) issues.push(row.name + ' 的最少节点数必须是正整数。');
+    if (!validRegex(row.exclude_regex)) issues.push(row.name + ' 的排除正则无效。');
+  }
+  checkDns(config.dns || {}, issues);
   for (const g of groups) {
     if (!g?.name?.trim()) issues.push('存在未命名的策略组。');
     else if (names.has(g.name)) issues.push(`策略组「${g.name}」重名。`);
@@ -832,15 +908,27 @@ export function validateExportConfig(config) {
     if (!['select', 'fallback', 'url-test'].includes(g?.type)) {
       issues.push(`策略组「${g?.name || '?'}」模式无效。`);
     }
-    for (const key of ['include_regex', 'exclude_regex']) {
-      const pattern = g?.source_filter?.[key];
-      if (pattern) {
-        try { new RegExp(pattern.replace(/^\(\?i\)/, '')); }
-        catch { issues.push(`策略组「${g.name}」的正则语法有误。`); }
-      }
+    if (BUILTIN_CLIENT_TARGETS.includes(g.name) || /[,\r\n]/.test(g.name)) issues.push('策略组名称不能是内置策略或含逗号、换行符。');
+    if (!validRegex(g.source_filter?.include_regex) || !validRegex(g.source_filter?.exclude_regex))
+      issues.push(g.name + ' 的正则语法有误。');
+    if ((g.icon && !validUrl(g.icon)) || (g.url !== undefined && !validUrl(g.url))) issues.push(g.name + ' 的图标或测速地址无效。');
+    for (const key of ['interval','tolerance','max_failed_times']) {
+      if (key in g && (!Number.isInteger(g[key]) || g[key] < (key === 'tolerance' ? 0 : 1)))
+        issues.push(g.name + ' 的 ' + key + ' 需要有效整数。');
     }
   }
   const validTargets = new Set([...names, ...BUILTIN_CLIENT_TARGETS]);
+  for (const g of groups) {
+    if (!g.source_filter && !g.optional && !g.proxies?.length) issues.push(g.name + ' 至少需要一个成员。');
+    for (const member of g.proxies || []) if (!validTargets.has(member)) issues.push(g.name + ' 的成员不存在：' + member);
+  }
+  for (const [key,p] of Object.entries(config.rule_providers || {})) {
+    if (!p || p.type !== 'http' || p.format !== 'mrs' || !['ipcidr','domain'].includes(p.behavior) ||
+        !validUrl(p.url) || !new URL(p.url).pathname.endsWith('.mrs') ||
+        ('interval' in p && (!Number.isInteger(p.interval) || p.interval < 1)) ||
+        ('path' in p && (typeof p.path !== 'string' || !p.path || /[:\\\x00-\x1f]|^\//.test(p.path) || p.path.split('/').includes('..'))) ||
+        (!config.rule_provider_proxy && p.proxy && !validTargets.has(p.proxy))) issues.push('规则集 ' + key + ' 配置无效，请检查地址、代理、路径和间隔。');
+  }
   const graph = new Map(groups.map(g => [g.name, g.proxies || []]));
   const visiting = new Set(), visited = new Set();
   function visit(name) {
@@ -862,10 +950,15 @@ export function validateExportConfig(config) {
     if (!t || !validTargets.has(t)) {
       issues.push(`规则「${line}」指向了不存在的目标「${t || '空'}」。`);
     }
-    if (line.trim().toUpperCase().startsWith('MATCH,')) hasMatch = true;
+    const parsed = parseRuleLine(line);
+    for (const key of parsed.providers) if (!Object.hasOwn(config.rule_providers || {}, key)) issues.push('规则集不存在：' + key);
+    if (parsed.kind === 'MATCH') {
+      hasMatch = true;
+      if (!line.startsWith('MATCH,')) issues.push('兜底规则请使用大写 MATCH 并置于行首。');
+    }
   }
   if (!hasMatch) issues.push('缺少兜底规则（MATCH）。');
-  else if (!rules.at(-1).startsWith('MATCH,') || rules.filter(r => /^MATCH,/i.test(r.trim())).length !== 1)
+  else if (!/^MATCH,/i.test(rules.at(-1).trim()) || rules.filter(r => /^MATCH,/i.test(r.trim())).length !== 1)
     issues.push('只能有一条 MATCH，且必须位于最后。');
   if (config.rule_provider_proxy && !validTargets.has(config.rule_provider_proxy)) {
     issues.push(`规则集下载代理「${config.rule_provider_proxy}」不存在。`);
@@ -923,14 +1016,23 @@ export function computeBypassCidrs(homeSubnetsText) {
   return replacements;
 }
 
+export function normalizeNetworks(raw) {
+  return splitCsv(raw).map(value => {
+    if (isIpv4(value)) return value + '/32';
+    if (isIpv6(value)) return value + '/128';
+    if (isIpv4Cidr(value) || isIpv6Cidr(value)) return value;
+    throw Error('无效的 IP 或网段：' + value);
+  });
+}
+
 export function buildBettboxTsOverride({mode = 'oauth', tag = 'tag:bettbox', subnets = '', derpDomains = '', derpIps = ''} = {}) {
   const authKey = mode === 'oauth'
     ? 'tskey-client-REPLACE_ME?ephemeral=false&preauthorized=true'
     : mode === 'auth' ? 'tskey-auth-REPLACE_ME' : '';
   const tags = mode === 'oauth' ? splitCsv(tag || 'tag:bettbox') : [];
-  const homeSubnets = splitCsv(subnets);
+  const homeSubnets = normalizeNetworks(subnets);
   const domains = splitCsv(derpDomains);
-  const ips = splitCsv(derpIps);
+  const ips = normalizeNetworks(derpIps);
   const authComment = mode === 'oauth'
     ? '// 替换为 Tailscale 后台 OAuth Client Secret（永不过期，需在 ACL 配置 tagOwners）'
     : mode === 'auth'
@@ -969,11 +1071,11 @@ export function buildBettboxTsOverride({mode = 'oauth', tag = 'tag:bettbox', sub
     '',
     '  const tsRules = [',
     '    ...DERP_DOMAINS.map((d) => `DOMAIN,${d},DIRECT`),',
-    '    ...DERP_IPS.map((ip) => `IP-CIDR,${ip},DIRECT,no-resolve`),',
+    '    ...DERP_IPS.map((ip) => `${ip.includes(":") ? "IP-CIDR6" : "IP-CIDR"},${ip},DIRECT,no-resolve`),',
     '    "IP-CIDR,100.64.0.0/10,内网·TS,no-resolve",',
     '    "IP-CIDR6,fd7a:115c:a1e0::/48,内网·TS,no-resolve",',
     '    "DOMAIN-SUFFIX,ts.net,内网·TS",',
-    '    ...HOME_SUBNETS.map((cidr) => `IP-CIDR,${cidr},内网·TS,no-resolve`),',
+    '    ...HOME_SUBNETS.map((cidr) => `${cidr.includes(":") ? "IP-CIDR6" : "IP-CIDR"},${cidr},内网·TS,no-resolve`),',
     '  ];',
     '  config.rules = [...tsRules, ...(config.rules || [])];',
     '  return config;',

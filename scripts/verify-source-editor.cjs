@@ -84,7 +84,28 @@ else:
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
     await page.locator('#gateway-tab-client-export').click();
     const exportCard=page.locator('.client-export');
-    await exportCard.getByText('启用导出',{exact:true}).click();
+    await exportCard.getByLabel('匹配内容').fill('pending.example');
+    await page.locator('#gateway-tab-editor').click();
+    await page.locator('#gateway-tab-client-export').click();
+    assert.equal(await exportCard.getByLabel('匹配内容').inputValue(),'pending.example');
+    assert.equal(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))),true);
+    await exportCard.getByLabel('匹配内容').clear();
+    for (const width of [390, 768]) {
+      await page.setViewportSize({width,height:844});
+      await page.waitForTimeout(200);
+      const metrics = await exportCard.evaluate(card => {
+        const get = selector => card.querySelector(selector);
+        return {
+          overflow:card.scrollWidth - card.clientWidth,
+          button:get('.export-mini-tools button').getBoundingClientRect().height,
+          padding:parseFloat(getComputedStyle(get('select.input')).paddingRight),
+          sticky:getComputedStyle(get('.export-commitbar')).position,
+        };
+      });
+      assert.ok(metrics.overflow <= 2 && metrics.button >= 44 && metrics.padding >= 28 && metrics.sticky === 'sticky', JSON.stringify(metrics));
+    }
+    await page.setViewportSize({width:1440,height:1000});
+    await exportCard.getByText('启用订阅下发',{exact:true}).click();
     await exportCard.locator('.export-template summary').click();
     const template=exportCard.locator('textarea'),original=await template.inputValue();
     await template.fill('{');

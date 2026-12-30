@@ -76,6 +76,8 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
                 item['tolerance'] = tolerance
             groups.append(item)
         outer = {'name': region, 'type': region_mode, 'proxies': children, 'optional': True}
+        if not children:
+            outer.update(source_filter={'include_regex': pattern}, follow_sources=True)
         if region_mode in ('url-test', 'fallback'):
             outer.update(**probe, interval=region_interval)
         if region_mode == 'url-test':
@@ -186,7 +188,8 @@ def validate_config(config):
         require(isinstance(group, dict) and group.get('type') in ('select', 'fallback', 'url-test')
                 and isinstance(group.get('name'), str) and group['name'].strip() and strings(group.get('proxies', [])),
                 'INVALID_CLIENT_GROUP')
-        require(group['name'] not in group_names, 'INVALID_CLIENT_NAME')
+        require(group['name'] not in BUILTINS and not re.search(r'[,\r\n]', group['name'])
+                and group['name'] not in group_names, 'INVALID_CLIENT_NAME')
         group_names.add(group['name'])
         match = group.get('source_filter', {})
         require(isinstance(match, dict) and strings(match.get('sources', [])))
@@ -419,6 +422,7 @@ def validate_snapshot(doc):
         visit(name)
     for provider in doc['rule-providers'].values():
         require(provider.get('proxy', 'DIRECT') in names, 'INVALID_CLIENT_REFERENCE')
+    require(sum(line.startswith('MATCH,') for line in doc['rules']) == 1, 'INVALID_CLIENT_RULE')
     for rule in doc['rules']:
         fields = [s.strip() for s in rule.split(',')]
         if fields[-1] == 'no-resolve':
@@ -490,6 +494,11 @@ def render(layout, config):
         require(isinstance(provider, dict) and provider.get('type') == 'http' and provider.get('format') == 'mrs'
                 and provider.get('behavior') in ('domain', 'ipcidr') and url(provider.get('url'))
                 and urlsplit(provider['url']).path.endswith('.mrs'), 'INVALID_CLIENT_RULE')
+        path = provider.get('path', './ruleset/default.mrs')
+        interval = provider.get('interval', 86400)
+        require(isinstance(path, str) and path and not re.search(r'[:\\\x00-\x1f]', path)
+                and not path.startswith('/') and '..' not in path.split('/')
+                and type(interval) is int and interval > 0, 'INVALID_CLIENT_RULE')
         if config.get('rule_provider_url_prefix'):
             provider['url'] = config['rule_provider_url_prefix'].rstrip('/') + '/' + provider['url']
         if config.get('rule_provider_proxy'):
@@ -500,6 +509,17 @@ def render(layout, config):
               'dns': dns, 'hosts': hosts, 'proxies': proxies,
               'proxy-groups': expand_groups(config['proxy_groups'], nodes),
               'rule-providers': sets, 'rules': config['rules']}
+    # Never silently reroute traffic when an optional destination has no nodes.
+    remaining = {group['name'] for group in result['proxy-groups']}
+    pruned = {group['name'] for group in config['proxy_groups']} - remaining
+    for line in result['rules']:
+        parts = [part.strip() for part in line.split(',')]
+        if parts[-1] == 'no-resolve':
+            parts.pop()
+        require(not parts or parts[-1] not in pruned, 'CLIENT_REGION_EMPTY')
+    for provider in sets.values():
+        require(provider.get('proxy', 'DIRECT') not in pruned, 'CLIENT_REGION_EMPTY')
+    require(all(group['proxies'] for group in result['proxy-groups']), 'CLIENT_GROUP_EMPTY')
     validate_snapshot(result)
     return result, userinfo_header(infos)
 
@@ -546,13 +566,13 @@ def rotate_token(layout):
         return token
 
 
-def build(layout, validator=None):
+def build(layout, validator=None, *, pending=None):
     with operation_lock(layout):
         require_idle(layout)
         previous = status(layout)
         attempted = int(time.time())
         try:
-            config = load_config(layout)
+            config = pending[0] if pending else load_config(layout)
             require(config.get('enabled') is True, 'CLIENT_EXPORT_DISABLED')
             doc, header = render(layout, config)
             raw = yaml.safe_dump(doc, allow_unicode=True, sort_keys=False).encode()
@@ -576,10 +596,18 @@ def build(layout, validator=None):
                      'nodes': len(doc['proxies']), 'userinfo_header': header,
                      'built_at': int(time.time()), 'attempted_at': attempted, 'error': None}
             old = read_bytes(layout, LATEST, limit=LIMIT)
+            old_config = read_bytes(layout, CONFIG) if pending else None
             try:
                 private_write(layout, LATEST, raw, 0o640)
+                if pending:
+                    private_write(layout, CONFIG, pending[1])
                 save_status(layout, value)
             except Exception:
+                if pending:
+                    if old_config is None:
+                        layout.path(CONFIG).unlink(missing_ok=True)
+                    else:
+                        private_write(layout, CONFIG, old_config)
                 if old is None:
                     layout.path(LATEST).unlink(missing_ok=True)
                 else:
@@ -602,10 +630,16 @@ def save_config(layout, config, validator=None):
         except ManagementError as exc:
             save_status(layout, {**status(layout), 'attempted_at': int(time.time()), 'error': str(exc)})
             raise
-        if not config['enabled']:
-            save_status(layout, {**status(layout), 'enabled': False})
-        private_write(layout, CONFIG, raw)
-        return build(layout, validator) if config['enabled'] else status(layout)
+        if config['enabled']:
+            return build(layout, validator, pending=(config, raw))
+        previous = status(layout)
+        save_status(layout, {**previous, 'enabled': False, 'error': None})
+        try:
+            private_write(layout, CONFIG, raw)
+        except Exception:
+            save_status(layout, previous)
+            raise
+        return status(layout)
 
 
 def rebuild_if_enabled(layout):
