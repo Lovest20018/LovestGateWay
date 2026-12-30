@@ -4,7 +4,6 @@ import {accessNames, labels, helpTopics, modeNames, phaseNames, statusNames, mes
 import {el, card, newAddress, previewDescription, sourceExplanation} from './gateway-view.js';
 import {urlSummary} from './url-privacy.js';
 import {showToast} from './feedback.js';
-import {clientExportCard} from './client-export.js';
 
 const boxDefaults = {'route.block_bittorrent': true, 'route.block_quic': true, 'route.block_unknown': false};
 function boxOptions(raw) {
@@ -34,6 +33,7 @@ export function mountGateway(root, options) {
   function later(callback, ms) { const id = setTimeout(() => { timers.delete(id); if (!stopped) callback(); }, ms); timers.add(id); }
   function pause(ms) { return new Promise(resolve => { const finish = () => { clearTimeout(id); lifetime.signal.removeEventListener('abort', finish); resolve(); }; const id = setTimeout(finish, ms); lifetime.signal.addEventListener('abort', finish, {once: true}); }); }
   const dirty = new Map();
+  let clientExportCard, loadingClient = false, clientLoadFailed = false;
   let editor, clientExportView = null, mountEditor = options.mountEditor;
   const openHelp = new Set();
   let model, category = 'access', subscriptionPage = 'editor', subscriptionControls = null, sourceDraft = null, sourceDetails = null, sourceExpanded = null, searchQuery = '', appliedHashRoute = '', pendingFocusPassword = false;
@@ -732,7 +732,28 @@ export function mountGateway(root, options) {
       items.push(...cards);
     }
     else if (subscriptionPage==='source') items.push(sourceCard());
-    else if (subscriptionPage==='client-export') {
+    else if (showClientExport && !clientExportCard) {
+      const placeholder = el('div', {class:'card glass empty-state', role:'status'});
+      items.push(placeholder);
+      if (clientLoadFailed) {
+        placeholder.append('客户端订阅界面加载失败。', el('button', {class:'btn', text:'重试', onclick:() => {
+          clientLoadFailed = false;
+          render();
+        }}));
+      } else {
+        placeholder.textContent = '正在加载客户端订阅管理…';
+        if (!loadingClient) {
+          loadingClient = true;
+          import('./client-export.js').then(module => {
+            clientExportCard = module.clientExportCard;
+          }, () => { clientLoadFailed = true; }).finally(() => {
+            loadingClient = false;
+            if (!stopped && subscriptionPage === 'client-export') render();
+          });
+        }
+      }
+    }
+    else if (showClientExport) {
       clientExportView ||= clientExportCard({
         onDirtyChange: updateDirty,
         notify: (text, failed) => showToast(text, {tone: failed ? 'error' : 'info'}),

@@ -187,6 +187,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(dynamic_imports['route-assets.js'], {'gateway.js','editor.js'})
             self.assertLessEqual({'gateway-copy.js','gateway-view.js'}, static_imports['gateway.js'])
             self.assertIn('source-form.js', dynamic_imports['gateway.js'])
+            self.assertIn('client-export.js', dynamic_imports['gateway.js'])
             self.assertEqual(dynamic_imports['editor.js'], {'routing-dialog.js', 'routing-picker.js'})
             self.assertEqual(dynamic_imports['routing-icons.js'], {'routing-icons-data.js'})
             for route in ('gateway.js', 'proxies.js'):

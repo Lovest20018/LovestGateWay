@@ -86,12 +86,13 @@ jobs:
         with:
           python-version: '3.11'
       - name: Test dependencies
-        run: python3 -m pip install PyYAML
+        run: python3 -m pip install PyYAML pytest
       - name: Management and dashboard tests
         run: |
           python3 scripts/check-public-source.py
           node --test frontend/tests/*.test.mjs
           python3 -m unittest discover -s tests -v
+          python3 -m pytest -q tests/test_client_export.py
           sh -n FILES/usr/bin/ppg.sh
           sh -n FILES/usr/bin/nft.sh
           sh -n deploy/debian/install.sh
