@@ -691,13 +691,13 @@ export function mountGateway(root, options) {
     const showClientExport = editing && subscriptionPage === 'client-export';
     if (!showClientExport) clientExportView?.hideToken();
     const settingsTabs = [['access','访问与统计'],['network','网络与出站'],['advanced','高级选项'],['maintenance','维护与更新']];
-    const subscriptionTabs = [['editor','策略编辑'],['source','配置来源'],['client-export','客户端导出']];
+    const subscriptionTabs = [['editor','策略编辑'],['source','配置来源'],['client-export','客户端订阅管理']];
     const activeTabLabel = (editing ? subscriptionTabs : settingsTabs).find(([k]) => k === (editing ? subscriptionPage : category))?.[1] || '';
     root.closest('.ppgw-workspace').dataset.page = page;
     $('page-title').textContent = page === 'subscriptions' ? '订阅与策略' : '系统设置';
     $('page-description').textContent = page === 'subscriptions'
       ? (showClientExport
-        ? '基于网关已缓存的订阅节点生成标准 Mihomo / Bettbox 客户端配置，并通过独立只读链接下发。'
+        ? '管理订阅源、策略组、分流规则与 DNS，生成标准 Mihomo / Bettbox 客户端配置，并通过独立只读链接下发。'
         : '在同一编辑器中维护订阅、分组与规则，保存后应用到当前网关。')
       : '按需配置网关，应用前查看生效方式与影响。';
     window.dispatchEvent(new CustomEvent('ppgw-route-meta', {detail: {primary: page, subLabel: activeTabLabel}}));

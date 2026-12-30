@@ -1307,8 +1307,8 @@ export function clientExportCard({request, currentSources = () => []}) {
 
   const head = el('div', {class: 'export-head'}, [
     el('div', {}, [
-      el('h2', {text: '客户端订阅导出（Bettbox / Mihomo）'}),
-      el('p', {class: 'subtext', text: '复用网关已缓存的订阅节点，可视化管理客户端分组、直连白名单与 .mrs 分流规则，并通过独立只读链接下发。'}),
+      el('h2', {text: '客户端订阅配置管理（Bettbox / Mihomo）'}),
+      el('p', {class: 'subtext', text: '复用网关已缓存的订阅节点，统一管理订阅源、策略组、直连白名单、.mrs 分流规则与 DNS，并通过独立只读链接下发。'}),
     ]),
     el('div', {class: 'export-head-controls'}, [dirtyBadge, enabledLabel]),
   ]);
