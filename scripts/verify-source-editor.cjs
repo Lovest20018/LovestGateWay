@@ -84,6 +84,10 @@ else:
     const confirmation=(title,name)=>page.getByRole('dialog',{name:title,exact:true}).getByRole('button',{name,exact:true});
     await page.locator('#gateway-tab-client-export').click();
     const exportCard=page.locator('.client-export');
+    if(process.argv.includes('--docs')){
+      await exportCard.getByText('策略组管理',{exact:true}).waitFor();
+      await page.screenshot({path:path.join(root,'docs/images/client-subscription.png'),animations:'disabled'});
+    }
     await exportCard.getByLabel('匹配内容').fill('pending.example');
     await page.locator('#gateway-tab-editor').click();
     await page.locator('#gateway-tab-client-export').click();

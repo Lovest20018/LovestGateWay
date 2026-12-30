@@ -2,7 +2,7 @@
 
 首次使用从安装指南开始，日常设置通过 Web 完成。主线文档包含正式版之后的改动，已发布功能请对照相应版本的发布说明。
 
-版本 [v1.0.0](releases/1.0.0.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
+版本 [v1.0.1](releases/1.0.1.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
 
 | 需求 | 文档 |
 | --- | --- |
@@ -10,6 +10,7 @@
 | 独立网关和 LovestDNS 协作如何选择 | [接入方式与初始化](gateway-access.md) |
 | LovestDNS 协作模式首次配置、静态路由与排障 | [LovestDNS 首次接入](lovestdns-first-run.md) |
 | 安装、离线包与常见问题 | [Linux 安装指南](debian-deployment.md) |
+| 为 Bettbox / Mihomo 生成独立订阅 | [客户端订阅管理](debian-web-settings.md#客户端订阅管理) |
 | 面板导航、订阅、策略及设置 | [Web 使用说明](debian-web-settings.md) |
 | 在 LovestSub 中检索服务、GeoSite / GeoIP 与自定义图标 | [服务库与规则集](routing-library.md) |
 | 代理账号、故障转移和实时指标 | [首页常用设置](../README.md#常用设置) · [Web 详细说明](debian-web-settings.md) |

@@ -2,6 +2,7 @@
 
 README 使用真实前端源码和完全虚构的演示数据生成截图，不连接运行中的网关。节点名称、统计值、版本显示及文档示例地址均不代表真实部署或性能结果。
 
+- `client-subscription.png` 展示客户端订阅管理，运行 `node scripts/verify-source-editor.cjs frontend/dist --docs` 从本地构建和模拟数据生成。
 - `overview.png` 展示 v1.0.0 的亮色桌面概览和实时图表。
 - `setup.png` 展示独立网关的四步初始化和终端验证参数。
 - `proxies.png`：桌面代理页面，亮色。

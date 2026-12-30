@@ -12,6 +12,8 @@
 
 ![LovestGateWay 实时概览](docs/images/overview.png)
 
+[v1.0.1](docs/releases/1.0.1.md) 支持静态订阅和手动上传 YAML。通过[客户端订阅管理](docs/debian-web-settings.md#客户端订阅管理)，还可以为手机和电脑配置独立的分流规则，复用网关已缓存的节点。
+
 ## 如何接入
 
 | 使用场景 | DNS 和流量路径 | 首次验证 |

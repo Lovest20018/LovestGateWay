@@ -4,6 +4,13 @@
 
 LovestGateWay 源自 PaoPaoGateWay（GPL-3.0），现已面向 Linux amd64 原生部署独立演进和发版。 [历史基线与按需参考](docs/upstream-maintenance.md)
 
+## [v1.0.1](docs/releases/1.0.1.md) · 2026-12-30
+
+- LovestSub 支持添加本地静态订阅，也可以手动上传 YAML 更新节点。
+- 新增「客户端订阅管理」。复用网关缓存的节点，为 Bettbox / Mihomo 单独配置策略组、直连规则、规则集和 DNS，通过只读链接下发。
+- 编辑时可预览批量导入结果，离开页面前会提示未保存的修改。订阅构建失败时保留上一次可用的配置和文件。
+- 提供 Bettbox 的 Tailscale 覆写脚本和安卓局域网绕过网段计算工具。脚本参数只在浏览器中处理。
+
 ## [v1.0.0](docs/releases/1.0.0.md) · 2026-12-26
 
 - 在 Linux amd64 主机上运行，使用 systemd 和 nftables。安装向导支持 Debian、Ubuntu 等系统，网关核心采用静态链接。
