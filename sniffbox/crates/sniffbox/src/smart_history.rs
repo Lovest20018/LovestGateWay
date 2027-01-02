@@ -31,6 +31,8 @@ pub const SPIKE_SCALE: f64 = 0.2;
 pub const RANK_OFFSET_MS: f64 = 100.0;
 pub const PENALTY_WEIGHT: f64 = 0.2;
 pub const AVAILABILITY_POWER: f64 = 2.0;
+pub const FLAKY_MIN_FAILURES: usize = 2;
+pub const FLAKY_PERCENT: usize = 3;
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -244,6 +246,7 @@ pub struct DelayStats {
     pub spike_rate: Option<f64>,
     pub stability: Option<u32>,
     pub cost: f64,
+    pub flaky: bool,
 }
 
 impl Default for DelayStats {
@@ -258,6 +261,7 @@ impl Default for DelayStats {
             spike_rate: None,
             stability: None,
             cost: f64::INFINITY,
+            flaky: false,
         }
     }
 }
@@ -307,7 +311,8 @@ pub fn filter_outages(samples: &[PendingSample]) -> Vec<PendingSample> {
     let mut out = Vec::with_capacity(ordered.len());
     let mut start = 0;
     for i in 1..=ordered.len() {
-        if i < ordered.len() && ordered[i].sec.saturating_sub(ordered[i - 1].sec) <= CLUSTER_GAP_SECS
+        if i < ordered.len()
+            && ordered[i].sec.saturating_sub(ordered[i - 1].sec) <= CLUSTER_GAP_SECS
         {
             continue;
         }
@@ -335,11 +340,7 @@ pub fn is_outage_cluster(cluster: &[PendingSample]) -> bool {
 }
 
 pub fn summarize_hour(hour: i64, raws: &[RawSample]) -> HourBucket {
-    let mut delays: Vec<u32> = raws
-        .iter()
-        .map(|r| r.delay())
-        .filter(|&d| d > 0)
-        .collect();
+    let mut delays: Vec<u32> = raws.iter().map(|r| r.delay()).filter(|&d| d > 0).collect();
     let (mut median, mut p90, mut spikes) = (0u32, 0u32, 0usize);
     if !delays.is_empty() {
         delays.sort_unstable();
@@ -501,6 +502,7 @@ pub fn compute_stats(buckets: &[HourBucket], now: i64) -> DelayStats {
         }
     }
     stats.samples = buckets.len();
+    stats.flaky = is_flaky_buckets(buckets, now);
     if total_weight > 0.0 {
         stats.availability = ok_weight / total_weight;
     }
@@ -551,13 +553,73 @@ pub fn compute_stats(buckets: &[HourBucket], now: i64) -> DelayStats {
     let median_f = stats.median as f64;
     let penalty = clamp_unit(swing as f64 / median_f.max(SWING_FLOOR_MS))
         + clamp_unit(spike_rate / SPIKE_SCALE);
-    let raw_score = 100.0
-        * stats.availability.powf(AVAILABILITY_POWER)
-        * (1.0 - PENALTY_WEIGHT * penalty);
+    let raw_score =
+        100.0 * stats.availability.powf(AVAILABILITY_POWER) * (1.0 - PENALTY_WEIGHT * penalty);
     let stability = shrink_score(raw_score, stats.tests);
     stats.stability = Some(stability);
     stats.cost = rank_cost(Some(stability), stats.median);
     stats
+}
+
+/// Whether the combined current and previous natural-hour buckets show
+/// at least `FLAKY_MIN_FAILURES` failures and at least `FLAKY_PERCENT`% failure rate.
+pub fn is_flaky_buckets(buckets: &[HourBucket], now: i64) -> bool {
+    let cur_hour = hour_of(now);
+    if cur_hour < 0 {
+        return false;
+    }
+    let min_hour = cur_hour - 1;
+    let (mut tests, mut failures) = (0usize, 0usize);
+    for &b in buckets {
+        let h = b.hour();
+        if h >= min_hour && h <= cur_hour {
+            tests = tests.saturating_add(b.total());
+            failures = failures.saturating_add(b.total().saturating_sub(b.ok()));
+        }
+    }
+    failures >= FLAKY_MIN_FAILURES
+        && tests > 0
+        && failures.saturating_mul(100) >= tests.saturating_mul(FLAKY_PERCENT)
+}
+
+/// Whether long-term statistics have enough valid history to serve as a per-node baseline.
+pub fn has_reliable_history(stats: &DelayStats) -> bool {
+    stats.tests >= MIN_SCORE_TESTS
+        && stats.stability.is_some()
+        && stats.cost.is_finite()
+        && stats.median > 0
+        && stats.swing.is_some()
+}
+
+/// Per-node slow threshold: `median + max(level.margin() / 2, 2 * swing)`.
+pub fn smart_slow_limit(stats: &DelayStats, level: SmartSensitivity) -> Option<u32> {
+    if !has_reliable_history(stats) {
+        return None;
+    }
+    let swing = stats.swing?;
+    Some(
+        stats
+            .median
+            .saturating_add((level.margin() / 2).max(swing.saturating_mul(2))),
+    )
+}
+
+/// Whether a landing node (not a nested group) with reliable history and at least 2 recent
+/// probes is slow relative to its own historical median and swing, reusing asymmetric hysteresis.
+pub fn smart_is_slow(
+    stats: &DelayStats,
+    recent: &[Option<u32>],
+    level: SmartSensitivity,
+    kept: bool,
+    is_group: bool,
+) -> bool {
+    if is_group || recent.len() <= 1 {
+        return false;
+    }
+    let Some(limit) = smart_slow_limit(stats, level) else {
+        return false;
+    };
+    smart_over_limit(recent, limit, kept, level.entry())
 }
 
 /// P25-based dynamic upper gate limit for a set of fresh positive latencies.
@@ -749,7 +811,12 @@ impl SmartHistory {
                 }
                 for (key, items) in grouped {
                     let entry = g.entries.entry(key).or_default();
-                    let raws = append_raws(&entry.buckets, std::mem::take(&mut entry.raws), &items, now_sec);
+                    let raws = append_raws(
+                        &entry.buckets,
+                        std::mem::take(&mut entry.raws),
+                        &items,
+                        now_sec,
+                    );
                     let (buckets, raws) =
                         compact_entry(std::mem::take(&mut entry.buckets), raws, now_sec);
                     entry.buckets = buckets;
@@ -819,7 +886,8 @@ impl SmartHistory {
             let g = self.lock();
             let filtered = filter_outages(&g.pending);
             let mut wanted_keys: HashSet<String> = HashSet::with_capacity(members.len());
-            let mut stored_map: HashMap<String, StoredEntry> = HashMap::with_capacity(members.len());
+            let mut stored_map: HashMap<String, StoredEntry> =
+                HashMap::with_capacity(members.len());
             for &(node, proxy_type) in members {
                 let k = entry_key(url, node, proxy_type);
                 if wanted_keys.insert(k.clone())
@@ -1068,7 +1136,13 @@ mod tests {
         // Override grace_until for deterministic test
         h.lock().grace_until = 0;
         for i in 0..4 {
-            h.record("http://t/", "Sub_HK", "Trojan", Some(80 + i * 2), t0 + i as i64 * 70);
+            h.record(
+                "http://t/",
+                "Sub_HK",
+                "Trojan",
+                Some(80 + i * 2),
+                t0 + i as i64 * 70,
+            );
         }
         h.flush(true, t0 + 300);
         assert!(path.is_file());
@@ -1085,6 +1159,229 @@ mod tests {
                 .stats_for("http://t/", "Sub_HK", "Trojan", t0 + 400)
                 .tests,
             0
+        );
+    }
+
+    #[test]
+    fn slow_threshold_uses_margin_half_or_double_swing_with_asymmetric_hysteresis() {
+        let now = HISTORY_EPOCH + 30 * HOUR_SPAN;
+        let h = hour_of(now);
+        // median=80, p90=90 -> swing=10 -> 2*swing=20 < margin/2 (Balanced=50, Active=30)
+        let steady = compute_stats(&[HourBucket::new(h, 20, 20, 0, 80, 90)], now);
+        assert_eq!(
+            smart_slow_limit(&steady, SmartSensitivity::Balanced),
+            Some(130)
+        );
+        assert_eq!(smart_slow_limit(&steady, SmartSensitivity::Lazy), Some(130));
+        assert_eq!(
+            smart_slow_limit(&steady, SmartSensitivity::Active),
+            Some(110)
+        );
+
+        // median=80, p90=120 -> swing=40 -> 2*swing=80 > margin/2 (50) -> limit = 80 + 80 = 160
+        let swingy = compute_stats(&[HourBucket::new(h, 20, 20, 0, 80, 120)], now);
+        assert_eq!(
+            smart_slow_limit(&swingy, SmartSensitivity::Balanced),
+            Some(160)
+        );
+        assert_eq!(
+            smart_slow_limit(&swingy, SmartSensitivity::Active),
+            Some(160)
+        );
+
+        // Unreliable history (< MIN_SCORE_TESTS) or < 2 recent probes never mark slow
+        let unready = compute_stats(&[HourBucket::new(h, 2, 2, 0, 80, 90)], now);
+        assert_eq!(smart_slow_limit(&unready, SmartSensitivity::Balanced), None);
+        assert!(!smart_is_slow(
+            &unready,
+            &[Some(500), Some(500)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(500)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+
+        // Nested group is never judged slow against a single historical baseline
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(500), Some(500)],
+            SmartSensitivity::Balanced,
+            false,
+            true
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(500), Some(500)],
+            SmartSensitivity::Balanced,
+            true,
+            true
+        ));
+
+        // Boundary equality: delay == limit (130) is NOT slow; limit + 1 (131) IS slow
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(130), Some(130)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+        assert!(smart_is_slow(
+            &steady,
+            &[Some(80), Some(131)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+
+        // Asymmetric hysteresis for kept node: single spike tolerated, two consecutive slow probes mark slow
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(80), Some(200)],
+            SmartSensitivity::Balanced,
+            true,
+            false
+        ));
+        assert!(smart_is_slow(
+            &steady,
+            &[Some(131), Some(200)],
+            SmartSensitivity::Balanced,
+            true,
+            false
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(200), Some(80)],
+            SmartSensitivity::Balanced,
+            true,
+            false
+        ));
+
+        // Candidate entry hysteresis: Balanced/Lazy blocks previous positive slow probe, Active allows immediately
+        assert!(smart_is_slow(
+            &steady,
+            &[Some(200), Some(80)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+        assert!(smart_is_slow(
+            &steady,
+            &[Some(200), Some(80)],
+            SmartSensitivity::Lazy,
+            false,
+            false
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[Some(200), Some(80)],
+            SmartSensitivity::Active,
+            false,
+            false
+        ));
+        assert!(!smart_is_slow(
+            &steady,
+            &[None, Some(80)],
+            SmartSensitivity::Balanced,
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn flaky_checks_current_and_previous_natural_hour_thresholds_and_outage_filter() {
+        let now = HISTORY_EPOCH + 30 * HOUR_SPAN + 1200;
+        let cur = hour_of(now);
+
+        // Fewer than 2 failures is never flaky, even at 50%
+        assert!(!is_flaky_buckets(
+            &[HourBucket::new(cur, 2, 1, 0, 80, 90)],
+            now
+        ));
+
+        // Cross-hour boundary around 3%: 2/66 (3.03%) is flaky, 2/67 (2.985%) is not
+        assert!(is_flaky_buckets(
+            &[
+                HourBucket::new(cur - 1, 33, 32, 0, 80, 90),
+                HourBucket::new(cur, 33, 32, 0, 80, 90),
+            ],
+            now
+        ));
+        assert!(!is_flaky_buckets(
+            &[
+                HourBucket::new(cur - 1, 34, 33, 0, 80, 90),
+                HourBucket::new(cur, 33, 32, 0, 80, 90),
+            ],
+            now
+        ));
+
+        // Exact 3%: 3/100 is flaky, 3/101 is not
+        assert!(is_flaky_buckets(
+            &[
+                HourBucket::new(cur - 1, 50, 49, 0, 80, 90),
+                HourBucket::new(cur, 50, 48, 0, 80, 90),
+            ],
+            now
+        ));
+        assert!(!is_flaky_buckets(
+            &[
+                HourBucket::new(cur - 1, 51, 50, 0, 80, 90),
+                HourBucket::new(cur, 50, 48, 0, 80, 90),
+            ],
+            now
+        ));
+
+        // Failures from 2+ hours ago or future buckets do not count
+        let old_only = compute_stats(
+            &[
+                HourBucket::new(cur - 2, 10, 0, 0, 0, 0),
+                HourBucket::new(cur - 1, 10, 10, 0, 80, 90),
+                HourBucket::new(cur, 10, 9, 0, 80, 90),
+                HourBucket::new(cur + 1, 5, 0, 0, 0, 0),
+            ],
+            now,
+        );
+        assert!(!old_only.flaky);
+        assert!(!is_flaky_buckets(
+            &[HourBucket::new(0, 2, 0, 0, 0, 0)],
+            HISTORY_EPOCH - 1
+        ));
+
+        // Outage cluster (>=5 distinct nodes all failing within 10s gaps) must NOT mark nodes flaky
+        let h = SmartHistory::in_memory();
+        let t0 = HISTORY_EPOCH + 40 * HOUR_SPAN + 100;
+        for i in 0..4 {
+            h.record("http://t/", "N1", "Trojan", Some(80), t0 + i * 70);
+        }
+        // Two 5-node local outage waves (separated by 120s so dedup would have accepted them if unfiltered)
+        for wave in [t0 + 400, t0 + 520] {
+            for idx in 1..=5 {
+                h.record("http://t/", &format!("N{idx}"), "Trojan", None, wave + idx);
+            }
+        }
+        assert!(
+            !h.stats_for("http://t/", "N1", "Trojan", t0 + 600).flaky,
+            "filtered outage clusters must not mark candidate flaky"
+        );
+
+        // Two isolated node-specific failures (not an outage) DO mark the node flaky
+        h.record("http://t/", "N1", "Trojan", None, t0 + 700);
+        h.record("http://t/", "N1", "Trojan", None, t0 + 770);
+        assert!(
+            h.stats_for("http://t/", "N1", "Trojan", t0 + 800).flaky,
+            "two non-outage failures with >=3% rate must mark node flaky"
         );
     }
 }

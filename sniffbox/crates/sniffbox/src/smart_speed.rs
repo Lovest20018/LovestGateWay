@@ -2,7 +2,7 @@
 
 use crate::smart_history::{
     DelayStats, SmartHistory, SmartScope, SmartSensitivity, now_unix_secs, smart_gate_limit,
-    smart_over_limit, subscription_of,
+    smart_is_slow, smart_over_limit, subscription_of,
 };
 use crate::web_proxies::{RawNode, RawProviders, RawProxies};
 use serde_json::Value;
@@ -137,7 +137,6 @@ impl NodeHist {
 pub struct SmartStats(Mutex<HashMap<String, Value>>);
 
 impl SmartStats {
-
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Value>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -329,7 +328,6 @@ struct GroupState {
 }
 
 impl GroupState {
-
     fn observe(
         &mut self,
         node: &str,
@@ -479,6 +477,20 @@ pub struct Member {
     pub name: String,
     pub provider: Option<String>,
     pub proxy_type: String,
+    pub is_group: bool,
+}
+
+fn is_group_type(typ: &str) -> bool {
+    matches!(
+        typ,
+        "Selector" | "URLTest" | "Fallback" | "LoadBalance" | "Relay"
+    )
+}
+
+impl Member {
+    fn is_nested_group(&self) -> bool {
+        self.is_group || is_group_type(&self.proxy_type)
+    }
 }
 
 pub(crate) fn eligible_members(
@@ -504,14 +516,16 @@ pub(crate) fn eligible_members(
     }
     let mut out = Vec::new();
     for m in all {
-
         if m == SMART_HIDE_NODE || m.contains("@@") {
             continue;
         }
-        let (typ, provider) = match proxies.proxies.get(m) {
-            Some(p) => (p.typ.as_deref().unwrap_or(""), None),
+        let (typ, provider, is_group) = match proxies.proxies.get(m) {
+            Some(p) => {
+                let typ = p.typ.as_deref().unwrap_or("");
+                (typ, None, p.all.is_some() || is_group_type(typ))
+            }
             None => match prov_idx.get(m.as_str()) {
-                Some(&(pname, t)) => (t, Some(pname.to_string())),
+                Some(&(pname, t)) => (t, Some(pname.to_string()), false),
                 None => continue,
             },
         };
@@ -522,6 +536,7 @@ pub(crate) fn eligible_members(
             name: m.clone(),
             provider,
             proxy_type: typ.to_string(),
+            is_group,
         });
     }
     Some((out, now))
@@ -686,7 +701,6 @@ async fn runner(
 ) {
     let mut gap = CYCLE_GAP;
     loop {
-
         if !sock.exists() {
             st_log!("clash api {} not up yet, idle", sock.display());
             if sleep_or_shutdown(WAIT_CLASH, &mut cancel).await {
@@ -811,12 +825,98 @@ fn observe_and_publish(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CandidateTier {
+    Normal = 0,
+    Slow = 1,
+    Flaky = 2,
+}
+
+impl CandidateTier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Slow => "slow",
+            Self::Flaky => "flaky",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PickReason {
     Failover,
+    FailoverRefine,
     PrimaryRecover,
     GatedOut,
     BetterScore,
+    BetterTier {
+        from: CandidateTier,
+        to: CandidateTier,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct EvalItem<'a> {
+    member: &'a Member,
+    tier: CandidateTier,
+    cost: f64,
+    latest_delay: Option<u32>,
+}
+
+impl EvalItem<'_> {
+    fn cmp_rank(&self, other: &Self) -> std::cmp::Ordering {
+        self.tier
+            .cmp(&other.tier)
+            .then_with(|| self.cost.total_cmp(&other.cost))
+            .then_with(|| {
+                self.latest_delay
+                    .unwrap_or(u32::MAX)
+                    .cmp(&other.latest_delay.unwrap_or(u32::MAX))
+            })
+            .then_with(|| self.member.name.cmp(&other.member.name))
+    }
+}
+
+fn candidate_tier(
+    m: &Member,
+    st: &GroupState,
+    recent: &[Option<u32>],
+    level: SmartSensitivity,
+    is_kept: bool,
+) -> CandidateTier {
+    let long = st.long_stats.get(&m.name);
+    let flaky = long.is_some_and(|s| s.flaky);
+    let slow = long.is_some_and(|s| smart_is_slow(s, recent, level, is_kept, m.is_nested_group()));
+    if !is_kept && flaky {
+        CandidateTier::Flaky
+    } else if slow {
+        CandidateTier::Slow
+    } else {
+        CandidateTier::Normal
+    }
+}
+
+fn eval_item<'a>(
+    m: &'a Member,
+    st: &GroupState,
+    recent: &[Option<u32>],
+    level: SmartSensitivity,
+    is_kept: bool,
+    use_long: bool,
+) -> EvalItem<'a> {
+    EvalItem {
+        member: m,
+        tier: candidate_tier(m, st, recent, level, is_kept),
+        cost: st.effective_score(&m.name, use_long),
+        latest_delay: st.latest_delay(&m.name),
+    }
+}
+
+fn delay_strictly_over_125pct(kept_delay: Option<u32>, best_delay: Option<u32>) -> bool {
+    let (Some(kd), Some(bd)) = (kept_delay, best_delay) else {
+        return false;
+    };
+    kd > 0 && bd > 0 && u64::from(kd) * 4 > u64::from(bd) * 5
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -919,8 +1019,9 @@ fn evaluate_pool(
     }
 
     let mut gated = HashSet::new();
-    let mut best: Option<(&Member, f64)> = None;
-    let mut kept: Option<(&Member, f64)> = None;
+    let mut best: Option<EvalItem<'_>> = None;
+    let mut best_any: Option<EvalItem<'_>> = None;
+    let mut kept: Option<EvalItem<'_>> = None;
 
     for &m in &alive {
         let is_kept = current_in_pool == Some(m.name.as_str()) && !cur_down;
@@ -931,44 +1032,25 @@ fn evaluate_pool(
             global_limit
         };
         let recent = st.recent_vec(&m.name);
+        let item = eval_item(m, st, &recent, level, is_kept, use_long);
+        if best_any.is_none_or(|b| item.cmp_rank(&b).is_lt()) {
+            best_any = Some(item);
+        }
         if smart_over_limit(&recent, limit, is_kept, level.entry()) {
             gated.insert(m.name.clone());
             continue;
         }
-        let cost = st.effective_score(&m.name, use_long);
-        let better = match best {
-            None => true,
-            Some((bm, bc)) => {
-                cost < bc
-                    || (cost == bc
-                        && (
-                            st.latest_delay(&m.name).unwrap_or(u32::MAX),
-                            m.name.as_str(),
-                        ) < (
-                            st.latest_delay(&bm.name).unwrap_or(u32::MAX),
-                            bm.name.as_str(),
-                        ))
-            }
-        };
-        if better {
-            best = Some((m, cost));
+        if best.is_none_or(|b| item.cmp_rank(&b).is_lt()) {
+            best = Some(item);
         }
         if is_kept {
-            kept = Some((m, cost));
+            kept = Some(item);
         }
     }
 
-    let Some((best_m, best_cost)) = best else {
+    let Some(best_item) = best else {
         if cur_down || current_in_pool.is_none() {
-            let fallback = alive
-                .iter()
-                .copied()
-                .min_by(|a, b| {
-                    st.effective_score(&a.name, use_long)
-                        .total_cmp(&st.effective_score(&b.name, use_long))
-                        .then_with(|| a.name.cmp(&b.name))
-                })
-                .map(|m| m.name.clone());
+            let fallback = best_any.map(|item| item.member.name.clone());
             let reason = if cur_down {
                 Some(PickReason::Failover)
             } else {
@@ -979,16 +1061,32 @@ fn evaluate_pool(
         return (None, gated, None, use_long);
     };
 
-    if let Some((kept_m, kept_cost)) = kept {
-        if kept_cost <= best_cost * level.tolerance() {
-            return (Some(kept_m.name.clone()), gated, None, use_long);
+    if let Some(kept_item) = kept {
+        if kept_item.member.name == best_item.member.name {
+            return (Some(kept_item.member.name.clone()), gated, None, use_long);
         }
-        return (
-            Some(best_m.name.clone()),
-            gated,
-            Some(PickReason::BetterScore),
-            use_long,
-        );
+        if kept_item.cost > best_item.cost * level.tolerance() {
+            return (
+                Some(best_item.member.name.clone()),
+                gated,
+                Some(PickReason::BetterScore),
+                use_long,
+            );
+        }
+        if best_item.tier < kept_item.tier
+            && delay_strictly_over_125pct(kept_item.latest_delay, best_item.latest_delay)
+        {
+            return (
+                Some(best_item.member.name.clone()),
+                gated,
+                Some(PickReason::BetterTier {
+                    from: kept_item.tier,
+                    to: best_item.tier,
+                }),
+                use_long,
+            );
+        }
+        return (Some(kept_item.member.name.clone()), gated, None, use_long);
     }
 
     let reason = if cur_down {
@@ -998,7 +1096,7 @@ fn evaluate_pool(
     } else {
         Some(PickReason::PrimaryRecover)
     };
-    (Some(best_m.name.clone()), gated, reason, use_long)
+    (Some(best_item.member.name.clone()), gated, reason, use_long)
 }
 
 fn is_primary_member(m: &Member, scope_sub: &str, known_subs: &[String]) -> bool {
@@ -1014,11 +1112,7 @@ fn pick_best_member(
     cur_down: bool,
 ) -> PickDecision {
     let all_refs: Vec<&Member> = members.iter().collect();
-    let cur_in = |pool: &[&Member]| {
-        pool.iter()
-            .any(|m| m.name == current)
-            .then_some(current)
-    };
+    let cur_in = |pool: &[&Member]| pool.iter().any(|m| m.name == current).then_some(current);
 
     let (chosen, gated, reason, use_long) = match group.scope {
         SmartScope::Global => evaluate_pool(
@@ -1119,7 +1213,6 @@ async fn run_group_pass(
         None
     };
     let Some((members, now)) = eligible_members(&px, providers.as_ref(), group) else {
-
         st_log!("{group}: group not present in clash yet, skip this cycle");
         return Ok(unsettled);
     };
@@ -1281,10 +1374,13 @@ async fn run_group_pass(
         }
     }
     let sort_by_rank = |list: &mut Vec<&Member>, st: &GroupState| {
+        let level = group_cfg.sensitivity;
         list.sort_by(|a, b| {
-            st.effective_score(&a.name, true)
-                .total_cmp(&st.effective_score(&b.name, true))
-                .then_with(|| a.name.cmp(&b.name))
+            let ra = st.recent_vec(&a.name);
+            let rb = st.recent_vec(&b.name);
+            let ia = eval_item(a, st, &ra, level, false, true);
+            let ib = eval_item(b, st, &rb, level, false, true);
+            ia.cmp_rank(&ib)
         });
     };
     sort_by_rank(&mut primary_rest, st);
@@ -1292,6 +1388,7 @@ async fn run_group_pass(
 
     let clock = tokio::time::Instant::now();
     let mut skipped = 0usize;
+    let mut failover_from: Option<String> = None;
 
     // Phase 1: sweep primary candidates (or all members when not single_sub).
     // Only fail over immediately mid-sweep if `current` is confirmed down.
@@ -1316,6 +1413,7 @@ async fn run_group_pass(
                 m.name
             );
             spawn_drain(sock.to_path_buf(), group.to_string(), current.clone());
+            failover_from.get_or_insert_with(|| current.clone());
             current = m.name.clone();
             switched = true;
         }
@@ -1324,9 +1422,9 @@ async fn run_group_pass(
     // In SingleSub mode, probe other subscriptions only when all primary members are down
     // and fallback_other is enabled.
     if single_sub_active && group_cfg.fallback_other && !other_rest.is_empty() {
-        let any_primary_ok = members
-            .iter()
-            .any(|m| is_primary_member(m, &group_cfg.scope_sub, known_subs) && st.latest_ok(&m.name));
+        let any_primary_ok = members.iter().any(|m| {
+            is_primary_member(m, &group_cfg.scope_sub, known_subs) && st.latest_ok(&m.name)
+        });
         if !any_primary_ok {
             st_log!(
                 "{group}: primary subscription `{}` has no healthy node, probing {} fallback node(s)",
@@ -1355,6 +1453,7 @@ async fn run_group_pass(
                         group_cfg.scope_sub
                     );
                     spawn_drain(sock.to_path_buf(), group.to_string(), current.clone());
+                    failover_from.get_or_insert_with(|| current.clone());
                     current = m.name.clone();
                     switched = true;
                 }
@@ -1363,51 +1462,51 @@ async fn run_group_pass(
     }
 
     // Phase 2: refresh long-term stats once and run unified scoped P25 gate + hysteresis decision.
+    // When Phase 1 already performed an emergency failover, evaluate against the downed original
+    // node so the temporary failover node does not gain is_kept flaky exemption, hysteresis, or
+    // tolerance protection, while avoiding duplicate PUT/drain if it already matches the winner.
     refresh_long_stats(st, history, url, &members, now_unix_secs());
-    let cur_down = st.confirmed_down(&current);
-    let decision = pick_best_member(&members, group_cfg, known_subs, st, &current, cur_down);
+    let (eval_current, eval_cur_down) = match failover_from.as_deref() {
+        Some(dead) => (dead, true),
+        None => (current.as_str(), st.confirmed_down(&current)),
+    };
+    let decision = pick_best_member(
+        &members,
+        group_cfg,
+        known_subs,
+        st,
+        eval_current,
+        eval_cur_down,
+    );
     st.gated = decision.gated.clone();
 
-    if locked.is_none()
-        && decision.switched
-        && select_node(sock, group, &decision.selected).await?
-    {
+    let phase2_switch = decision.switched && decision.selected != current;
+    let phase2_reason = if failover_from.is_some() {
+        Some(PickReason::FailoverRefine)
+    } else {
+        decision.reason
+    };
+
+    if locked.is_none() && phase2_switch && select_node(sock, group, &decision.selected).await? {
         let old = current.clone();
         let cand_cost = st.effective_score(&decision.selected, decision.use_long);
         let cur_cost = st.effective_score(&old, decision.use_long);
-        match decision.reason {
-            Some(PickReason::Failover) => {
-                st_info!(
-                    "{group}: switch `{old}` -> `{}` (current node confirmed down)",
-                    decision.selected
-                );
-                spawn_drain(sock.to_path_buf(), group.to_string(), old);
-            }
-            Some(PickReason::PrimaryRecover) => {
-                st_info!(
-                    "{group}: switch `{old}` -> `{}` (primary subscription `{}` recovered, cost {})",
-                    decision.selected,
-                    group_cfg.scope_sub,
-                    fmt_score(cand_cost)
-                );
-            }
-            Some(PickReason::GatedOut) => {
-                st_info!(
-                    "{group}: switch `{old}` -> `{}` (current gated out, cost {} vs {})",
-                    decision.selected,
-                    fmt_score(cand_cost),
-                    fmt_score(cur_cost)
-                );
-            }
-            Some(PickReason::BetterScore) | None => {
-                st_info!(
-                    "{group}: switch `{old}` -> `{}` (cost {} < {}, tol={:.2})",
-                    decision.selected,
-                    fmt_score(cand_cost),
-                    fmt_score(cur_cost),
-                    group_cfg.sensitivity.tolerance()
-                );
-            }
+        let cur_delay = st.latest_delay(&old);
+        let cand_delay = st.latest_delay(&decision.selected);
+        let msg = format_switch_log(
+            group,
+            &old,
+            &decision.selected,
+            phase2_reason,
+            group_cfg,
+            cur_cost,
+            cand_cost,
+            cur_delay,
+            cand_delay,
+        );
+        st_info!("{msg}");
+        if matches!(phase2_reason, Some(PickReason::Failover)) {
+            spawn_drain(sock.to_path_buf(), group.to_string(), old);
         }
         current = decision.selected;
         switched = true;
@@ -1460,7 +1559,6 @@ async fn check_anchors(
             (_, a) => a,
         };
         if let Some(m) = target {
-
             match test_member(sock, &m, url, REGULAR_TIMEOUT_MS).await {
                 Some(d) => observe_and_publish(&g.name, url, &mut st, stats, history, &m, Some(d)),
                 None => {
@@ -1479,6 +1577,55 @@ async fn check_anchors(
         }
     }
     failed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_switch_log(
+    group: &str,
+    old: &str,
+    selected: &str,
+    reason: Option<PickReason>,
+    group_cfg: &SmartGroup,
+    cur_cost: f64,
+    cand_cost: f64,
+    cur_delay: Option<u32>,
+    cand_delay: Option<u32>,
+) -> String {
+    match reason {
+        Some(PickReason::Failover) => {
+            format!("{group}: switch `{old}` -> `{selected}` (current node confirmed down)")
+        }
+        Some(PickReason::FailoverRefine) => format!(
+            "{group}: switch `{old}` -> `{selected}` (refined after failover, cost {} vs {})",
+            fmt_score(cand_cost),
+            fmt_score(cur_cost)
+        ),
+        Some(PickReason::PrimaryRecover) => format!(
+            "{group}: switch `{old}` -> `{selected}` (primary subscription `{}` recovered, cost {})",
+            group_cfg.scope_sub,
+            fmt_score(cand_cost)
+        ),
+        Some(PickReason::GatedOut) => format!(
+            "{group}: switch `{old}` -> `{selected}` (current gated out, cost {} vs {})",
+            fmt_score(cand_cost),
+            fmt_score(cur_cost)
+        ),
+        Some(PickReason::BetterTier { from, to }) => format!(
+            "{group}: switch `{old}` -> `{selected}` (health tier {} -> {}, delay {}ms > 1.25x {}ms, cost {} vs {})",
+            from.as_str(),
+            to.as_str(),
+            cur_delay.unwrap_or(0),
+            cand_delay.unwrap_or(0),
+            fmt_score(cand_cost),
+            fmt_score(cur_cost)
+        ),
+        Some(PickReason::BetterScore) | None => format!(
+            "{group}: switch `{old}` -> `{selected}` (cost {} < {}, tol={:.2})",
+            fmt_score(cand_cost),
+            fmt_score(cur_cost),
+            group_cfg.sensitivity.tolerance()
+        ),
+    }
 }
 
 fn log_result(group: &str, name: &str, delay: Option<u32>, score: f64) {
@@ -1614,7 +1761,6 @@ async fn ladder_pass(
         };
         st_log!("{group}: ladder timeout={t}ms -> {ok}/{} ok", refs.len());
         if let Some((m, d)) = best {
-
             if m.name == now || select_node(sock, group, &m.name).await? {
                 st_info!("{group}: initial pick `{}` ({d}ms, lowest delay)", m.name);
             }
@@ -1868,6 +2014,7 @@ mod tests {
             name: name.to_string(),
             provider: None,
             proxy_type: "Socks5".to_string(),
+            is_group: false,
         }
     }
 
@@ -1909,7 +2056,6 @@ mod tests {
 
     #[test]
     fn score_prefers_stable_low_latency() {
-
         let stable = hist(&[Some(100), Some(100), Some(100), Some(100)]);
         let jittery = hist(&[Some(50), Some(300), Some(50), Some(300)]);
         assert!(stable.score() < jittery.score());
@@ -1995,7 +2141,6 @@ mod tests {
 
     #[test]
     fn eligible_members_locates_provider_nodes() {
-
         let px = rp(json!({"proxies":{
             "Grp":{"type":"Selector","now":"P1","all":["P1","smartspeedtest@hide","Ghost"]}
         }}));
@@ -2295,11 +2440,16 @@ mod tests {
         _dir: tempfile::TempDir,
         sock: PathBuf,
         log: Arc<Mutex<Vec<String>>>,
+        selects: Arc<Mutex<Vec<String>>>,
     }
 
     impl FakeClash {
         fn requests(&self) -> Vec<String> {
             self.log.lock().unwrap().clone()
+        }
+
+        fn selected_nodes(&self) -> Vec<String> {
+            self.selects.lock().unwrap().clone()
         }
     }
 
@@ -2317,12 +2467,14 @@ mod tests {
         let sock = dir.path().join("clash.sock");
         let ul = tokio::net::UnixListener::bind(&sock).unwrap();
         let log = Arc::new(Mutex::new(Vec::new()));
+        let selects = Arc::new(Mutex::new(Vec::new()));
         let mut delays: HashMap<String, VecDeque<Option<u32>>> = delays
             .iter()
             .map(|(n, d)| (n.to_string(), d.iter().copied().collect()))
             .collect();
         let body = proxies.to_string();
         let lg = Arc::clone(&log);
+        let sel = Arc::clone(&selects);
         tokio::spawn(async move {
             while let Ok((mut s, _)) = ul.accept().await {
                 let mut buf = vec![0u8; 16384];
@@ -2338,6 +2490,13 @@ mod tests {
                     .unwrap_or("")
                     .to_string();
                 lg.lock().unwrap().push(format!("{method} {path}"));
+                if method == "PUT"
+                    && let Some((_, req_body)) = head.split_once("\r\n\r\n")
+                    && let Ok(v) = serde_json::from_str::<Value>(req_body)
+                    && let Some(name) = v.get("name").and_then(Value::as_str)
+                {
+                    sel.lock().unwrap().push(name.to_string());
+                }
                 let delay_of = path
                     .strip_prefix("/proxies/")
                     .and_then(|p| p.strip_suffix("/delay"));
@@ -2382,6 +2541,7 @@ mod tests {
             _dir: dir,
             sock,
             log,
+            selects,
         }
     }
 
@@ -2493,7 +2653,6 @@ mod tests {
     #[tokio::test]
     async fn a_confirmed_dead_current_node_fails_over_despite_its_history() {
         for missed_before in [true, false] {
-
             let fc = fake_clash(
                 three_node_group("N1"),
                 &[("N1", &[None]), ("N2", &[Some(120)]), ("N3", &[None])],
@@ -2843,11 +3002,7 @@ mod tests {
     #[test]
     fn single_sub_scope_stays_in_primary_falls_back_when_all_down_and_recovers() {
         let subs = vec!["Main".into(), "Backup".into()];
-        let members = vec![
-            member("Main_HK1"),
-            member("Main_HK2"),
-            member("Backup_HK1"),
-        ];
+        let members = vec![member("Main_HK1"), member("Main_HK2"), member("Backup_HK1")];
         let mut cfg = SmartGroup::new("G", "http://t/");
         cfg.scope = SmartScope::SingleSub;
         cfg.scope_sub = "Main".into();
@@ -2981,9 +3136,19 @@ mod tests {
             SmartHistory::in_memory(),
         );
         let (_tx, rx) = watch::channel(false);
-        run_group_pass(&fc.sock, &cfg, "http://t/", &subs, &mut st, &stats, &fixed, &history, &rx)
-            .await
-            .unwrap();
+        run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &subs,
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
         let req = fc.requests();
         assert!(req.contains(&"GET /proxies/Main_HK1/delay".to_string()));
         assert!(req.contains(&"GET /proxies/Main_HK2/delay".to_string()));
@@ -2992,5 +3157,808 @@ mod tests {
             "other subscription should not be probed while primary is healthy: {req:?}"
         );
         assert!(!req.contains(&"PUT /proxies/G".to_string()));
+    }
+
+    fn group_member(name: &str, typ: &str) -> Member {
+        Member {
+            name: name.to_string(),
+            provider: None,
+            proxy_type: typ.to_string(),
+            is_group: true,
+        }
+    }
+
+    fn stats_fixture(median: u32, swing: u32, cost: f64, flaky: bool) -> DelayStats {
+        DelayStats {
+            samples: 4,
+            tests: 20,
+            availability: if flaky { 0.9 } else { 1.0 },
+            median,
+            p90: median.saturating_add(swing),
+            swing: Some(swing),
+            spike_rate: Some(0.0),
+            stability: Some(90),
+            cost,
+            flaky,
+        }
+    }
+
+    #[test]
+    fn eligible_members_distinguishes_nested_groups_from_leaf_nodes() {
+        let px = rp(json!({"proxies":{
+            "Policy":{"type":"Selector","now":"SubGrp","all":["SubGrp","Leaf","ProvLeaf","DIRECT",SMART_HIDE_NODE]},
+            "SubGrp":{"type":"URLTest","now":"Leaf","all":["Leaf"]},
+            "Leaf":{"type":"Trojan"},
+            "DIRECT":{"type":"Direct"}
+        }}));
+        let pv = rv(json!({"providers":{
+            "Air":{"proxies":[{"name":"ProvLeaf","type":"Vless"}]}
+        }}));
+        let (members, _) = eligible_members(&px, Some(&pv), "Policy").unwrap();
+        let by_name: HashMap<&str, bool> = members
+            .iter()
+            .map(|m| (m.name.as_str(), m.is_nested_group()))
+            .collect();
+        assert_eq!(by_name.get("SubGrp"), Some(&true));
+        assert_eq!(by_name.get("Leaf"), Some(&false));
+        assert_eq!(by_name.get("ProvLeaf"), Some(&false));
+        assert_eq!(by_name.get("DIRECT"), Some(&false));
+    }
+
+    #[test]
+    fn tier_priority_ranks_normal_over_slow_over_flaky_and_exempts_current_from_flaky() {
+        let members = vec![
+            member("Cur"),
+            member("Slow"),
+            member("Flaky"),
+            member("Normal"),
+        ];
+        let mut st = GroupState::default();
+        // Cur is normal with high cost; Flaky has the lowest cost; Slow has lower cost than Normal.
+        st.long_stats
+            .insert("Cur".into(), stats_fixture(100, 10, 400.0, false));
+        st.long_stats
+            .insert("Flaky".into(), stats_fixture(60, 5, 100.0, true));
+        st.long_stats
+            .insert("Slow".into(), stats_fixture(50, 5, 120.0, false));
+        st.long_stats
+            .insert("Normal".into(), stats_fixture(90, 10, 200.0, false));
+
+        for _ in 0..2 {
+            st.push("Cur", Some(100));
+            st.push("Flaky", Some(60));
+            st.push("Slow", Some(120)); // > 50 + max(50, 10) = 100 -> Slow, still below P25 gate
+            st.push("Normal", Some(90));
+        }
+        let cfg = SmartGroup::new("G", "http://t/");
+        let d = pick_best_member(&members, &cfg, &[], &st, "Cur", false);
+        assert!(d.switched);
+        assert_eq!(
+            d.selected, "Normal",
+            "Normal must beat Slow and Flaky even with higher cost"
+        );
+        assert_eq!(d.reason, Some(PickReason::BetterScore));
+
+        // Without Normal, Cur is genuinely down (latest_ok == false), so Slow must beat Flaky
+        let mut st_down = GroupState::default();
+        st_down.long_stats = st.long_stats.clone();
+        st_down.hist = st.hist.clone();
+        st_down.push("Cur", None);
+        let no_normal = vec![member("Cur"), member("Slow"), member("Flaky")];
+        let d2 = pick_best_member(&no_normal, &cfg, &[], &st_down, "Cur", true);
+        assert!(d2.switched);
+        assert_eq!(d2.selected, "Slow", "Slow must beat Flaky");
+        assert_eq!(d2.reason, Some(PickReason::Failover));
+
+        // Current node with flaky=true is NOT demoted to Flaky, so it stays over a lower-cost flaky candidate
+        let cur_flaky_members = vec![member("Cur"), member("Flaky")];
+        let mut st2 = GroupState::default();
+        st2.long_stats
+            .insert("Cur".into(), stats_fixture(100, 10, 200.0, true));
+        st2.long_stats
+            .insert("Flaky".into(), stats_fixture(60, 5, 100.0, true));
+        for _ in 0..2 {
+            st2.push("Cur", Some(100));
+            st2.push("Flaky", Some(60));
+        }
+        let d3 = pick_best_member(&cur_flaky_members, &cfg, &[], &st2, "Cur", false);
+        assert!(
+            !d3.switched && d3.selected == "Cur",
+            "current node is not demoted to flaky, so it beats a flaky candidate"
+        );
+    }
+
+    #[test]
+    fn better_tier_with_strictly_over_125pct_delay_switches_within_tolerance() {
+        let members = vec![member("Cur"), member("Cand")];
+        let cfg = SmartGroup::new("G", "http://t/"); // balanced tol=1.15
+
+        // Case 1: Cur is Slow (median=50, swing=5 -> slow limit=100), cost=150;
+        // Cand is Normal (median=100, swing=10 -> slow limit=150), cost=180 (worse cost than Cur!).
+        // Delay 125ms vs 100ms is EXACTLY 1.25x -> must NOT switch.
+        let mut st_exact = GroupState::default();
+        st_exact
+            .long_stats
+            .insert("Cur".into(), stats_fixture(50, 5, 150.0, false));
+        st_exact
+            .long_stats
+            .insert("Cand".into(), stats_fixture(100, 10, 180.0, false));
+        for _ in 0..2 {
+            st_exact.push("Cur", Some(125));
+            st_exact.push("Cand", Some(100));
+        }
+        let d_exact = pick_best_member(&members, &cfg, &[], &st_exact, "Cur", false);
+        assert!(
+            !d_exact.switched,
+            "125ms vs 100ms is exactly 1.25x, not strictly greater"
+        );
+
+        // Case 2: Delay 126ms vs 100ms is strictly > 1.25x -> MUST switch with BetterTier!
+        let mut st_over = GroupState::default();
+        st_over
+            .long_stats
+            .insert("Cur".into(), stats_fixture(50, 5, 150.0, false));
+        st_over
+            .long_stats
+            .insert("Cand".into(), stats_fixture(100, 10, 180.0, false));
+        for _ in 0..2 {
+            st_over.push("Cur", Some(126));
+            st_over.push("Cand", Some(100));
+        }
+        let d_over = pick_best_member(&members, &cfg, &[], &st_over, "Cur", false);
+        assert!(d_over.switched);
+        assert_eq!(d_over.selected, "Cand");
+        assert_eq!(
+            d_over.reason,
+            Some(PickReason::BetterTier {
+                from: CandidateTier::Slow,
+                to: CandidateTier::Normal,
+            })
+        );
+
+        // Case 3: Current has only 1 slow spike -> asymmetric hysteresis keeps it Normal -> no tier switch
+        let mut st_single = GroupState::default();
+        st_single
+            .long_stats
+            .insert("Cur".into(), stats_fixture(50, 5, 150.0, false));
+        st_single
+            .long_stats
+            .insert("Cand".into(), stats_fixture(100, 10, 180.0, false));
+        st_single.push("Cur", Some(50));
+        st_single.push("Cur", Some(150));
+        st_single.push("Cand", Some(100));
+        st_single.push("Cand", Some(100));
+        let d_single = pick_best_member(&members, &cfg, &[], &st_single, "Cur", false);
+        assert!(
+            !d_single.switched,
+            "single slow spike on current must stay Normal"
+        );
+
+        // Case 4: Same tier (both Normal) within tolerance does NOT switch even when delay > 1.25x
+        let mut st_same = GroupState::default();
+        st_same
+            .long_stats
+            .insert("Cur".into(), stats_fixture(120, 20, 160.0, false));
+        st_same
+            .long_stats
+            .insert("Cand".into(), stats_fixture(100, 10, 150.0, false));
+        for _ in 0..2 {
+            st_same.push("Cur", Some(140)); // <= 120 + 50 = 170 -> Normal
+            st_same.push("Cand", Some(100)); // Normal; 140 > 1.25 * 100, but 160 <= 150 * 1.15
+        }
+        let d_same = pick_best_member(&members, &cfg, &[], &st_same, "Cur", false);
+        assert!(
+            !d_same.switched,
+            "same-tier nodes must still respect cost tolerance"
+        );
+    }
+
+    #[test]
+    fn nested_group_is_not_demoted_to_slow_and_does_not_trigger_better_tier_switch() {
+        let members = vec![group_member("SubGrp", "URLTest"), member("Leaf")];
+        let mut st = GroupState::default();
+        st.long_stats
+            .insert("SubGrp".into(), stats_fixture(40, 5, 140.0, false));
+        st.long_stats
+            .insert("Leaf".into(), stats_fixture(100, 10, 170.0, false));
+        for _ in 0..2 {
+            st.push("SubGrp", Some(150)); // would exceed 40 + 50 = 90 if treated as a leaf node
+            st.push("Leaf", Some(100));
+        }
+        let cfg = SmartGroup::new("G", "http://t/");
+        let d = pick_best_member(&members, &cfg, &[], &st, "SubGrp", false);
+        assert!(
+            !d.switched && d.selected == "SubGrp",
+            "nested group must not be marked slow by comparing against mixed leaf history"
+        );
+    }
+
+    #[test]
+    fn per_sub_and_single_sub_preserve_scopes_with_health_tiers() {
+        let subs = vec!["Main".into(), "Backup".into()];
+        let members = vec![
+            member("Main_Slow"),
+            member("Main_Normal"),
+            member("Backup_Fast"),
+        ];
+        let mut st = GroupState::default();
+        st.long_stats
+            .insert("Main_Slow".into(), stats_fixture(50, 5, 140.0, false));
+        st.long_stats
+            .insert("Main_Normal".into(), stats_fixture(100, 10, 170.0, false));
+        st.long_stats
+            .insert("Backup_Fast".into(), stats_fixture(30, 5, 80.0, false));
+        for _ in 0..2 {
+            st.push("Main_Slow", Some(140)); // Slow (> 100) and > 1.25x Main_Normal (100ms)
+            st.push("Main_Normal", Some(100));
+            st.push("Backup_Fast", Some(30));
+        }
+
+        // SingleSub keeps selection inside Main, upgrading from Main_Slow to Main_Normal via BetterTier
+        let mut single = SmartGroup::new("G", "http://t/");
+        single.scope = SmartScope::SingleSub;
+        single.scope_sub = "Main".into();
+        let d = pick_best_member(&members, &single, &subs, &st, "Main_Slow", false);
+        assert!(d.switched);
+        assert_eq!(d.selected, "Main_Normal");
+        assert_eq!(
+            d.reason,
+            Some(PickReason::BetterTier {
+                from: CandidateTier::Slow,
+                to: CandidateTier::Normal,
+            })
+        );
+
+        // PerSub keeps independent P25 gates per subscription while applying health tiers and 1.25x switch
+        let per_subs = vec!["IPLC".into(), "Transit".into()];
+        let per_members = vec![
+            member("IPLC_1"),
+            member("IPLC_2"),
+            member("IPLC_3"),
+            member("Transit_Slow"),
+            member("Transit_Normal"),
+            member("Transit_Flaky"),
+        ];
+        let mut st_per = GroupState::default();
+        st_per
+            .long_stats
+            .insert("IPLC_1".into(), stats_fixture(30, 5, 200.0, false));
+        st_per
+            .long_stats
+            .insert("IPLC_2".into(), stats_fixture(35, 5, 210.0, false));
+        st_per
+            .long_stats
+            .insert("IPLC_3".into(), stats_fixture(40, 5, 220.0, false));
+        st_per
+            .long_stats
+            .insert("Transit_Slow".into(), stats_fixture(120, 10, 160.0, false));
+        st_per.long_stats.insert(
+            "Transit_Normal".into(),
+            stats_fixture(140, 10, 175.0, false),
+        );
+        st_per
+            .long_stats
+            .insert("Transit_Flaky".into(), stats_fixture(130, 10, 110.0, true));
+        for _ in 0..2 {
+            st_per.push("IPLC_1", Some(30));
+            st_per.push("IPLC_2", Some(35));
+            st_per.push("IPLC_3", Some(40));
+            st_per.push("Transit_Slow", Some(190)); // > 120 + max(50, 20) = 170 -> Slow, and > 1.25x 140
+            st_per.push("Transit_Normal", Some(140));
+            st_per.push("Transit_Flaky", Some(130));
+        }
+        let mut per_cfg = SmartGroup::new("G", "http://t/");
+        per_cfg.scope = SmartScope::PerSub;
+        let dp = pick_best_member(
+            &per_members,
+            &per_cfg,
+            &per_subs,
+            &st_per,
+            "Transit_Slow",
+            false,
+        );
+        assert!(
+            !dp.gated.contains("Transit_Normal") && !dp.gated.contains("Transit_Slow"),
+            "per_sub must compute Transit's P25 gate independently of IPLC"
+        );
+        assert!(dp.switched);
+        assert_eq!(
+            dp.selected, "Transit_Normal",
+            "PerSub must prefer Normal Transit_Normal over Flaky Transit_Flaky and higher-cost IPLC nodes"
+        );
+        assert_eq!(
+            dp.reason,
+            Some(PickReason::BetterTier {
+                from: CandidateTier::Slow,
+                to: CandidateTier::Normal,
+            })
+        );
+    }
+
+    #[test]
+    fn switch_log_formats_each_reason_accurately() {
+        let mut cfg = SmartGroup::new("G", "http://t/");
+        cfg.scope_sub = "Main".into();
+
+        let tier_msg = format_switch_log(
+            "G",
+            "Cur",
+            "Cand",
+            Some(PickReason::BetterTier {
+                from: CandidateTier::Slow,
+                to: CandidateTier::Normal,
+            }),
+            &cfg,
+            150.0,
+            180.0,
+            Some(126),
+            Some(100),
+        );
+        assert!(
+            tier_msg.contains("health tier slow -> normal"),
+            "{tier_msg}"
+        );
+        assert!(tier_msg.contains("delay 126ms > 1.25x 100ms"), "{tier_msg}");
+        assert!(tier_msg.contains("cost 180 vs 150"), "{tier_msg}");
+        assert!(
+            !tier_msg.contains('<'),
+            "must not claim higher cost is < lower cost: {tier_msg}"
+        );
+
+        let score_msg = format_switch_log(
+            "G",
+            "Cur",
+            "Cand",
+            Some(PickReason::BetterScore),
+            &cfg,
+            200.0,
+            120.0,
+            Some(150),
+            Some(100),
+        );
+        assert!(
+            score_msg.contains("cost 120 < 200, tol=1.15"),
+            "{score_msg}"
+        );
+
+        let refine_msg = format_switch_log(
+            "G",
+            "Temp",
+            "Better",
+            Some(PickReason::FailoverRefine),
+            &cfg,
+            166.0,
+            222.0,
+            Some(120),
+            Some(100),
+        );
+        assert!(
+            refine_msg.contains("refined after failover, cost 222 vs 166"),
+            "{refine_msg}"
+        );
+        assert!(!refine_msg.contains('<'), "{refine_msg}");
+    }
+
+    #[test]
+    fn all_gated_fallback_orders_by_tier_cost_delay_then_name() {
+        let cfg = SmartGroup::new("G", "http://t/"); // balanced: entry=true
+        let members = vec![
+            member("Dead"),
+            member("Flaky"),
+            member("Slow"),
+            member("Normal_B"),
+            member("Normal_A"),
+            member("Normal_Fast"),
+        ];
+        let mut st = GroupState::default();
+        st.push("Dead", None);
+        // Latest delays are 90-100ms -> P25=90 or 100 -> gate limit <= 200.
+        // Previous sample 250ms (> 200) gates out every alive candidate under entry=true.
+        st.long_stats
+            .insert("Flaky".into(), stats_fixture(220, 20, 100.0, true));
+        st.long_stats
+            .insert("Slow".into(), stats_fixture(100, 5, 150.0, false));
+        st.long_stats
+            .insert("Normal_B".into(), stats_fixture(220, 20, 300.0, false));
+        st.long_stats
+            .insert("Normal_A".into(), stats_fixture(220, 20, 300.0, false));
+        st.long_stats
+            .insert("Normal_Fast".into(), stats_fixture(220, 20, 300.0, false));
+        for (name, latest) in [
+            ("Flaky", 100),
+            ("Slow", 100),
+            ("Normal_B", 100),
+            ("Normal_A", 100),
+            ("Normal_Fast", 90),
+        ] {
+            st.push(name, Some(250));
+            st.push(name, Some(latest));
+        }
+
+        // All alive candidates gated; cur_down=true -> Normal beats Slow/Flaky, and lower latest_delay wins tie
+        let d = pick_best_member(&members, &cfg, &[], &st, "Dead", true);
+        assert!(d.switched);
+        assert_eq!(d.selected, "Normal_Fast");
+        assert_eq!(d.reason, Some(PickReason::Failover));
+        assert!(d.gated.contains("Normal_Fast") && d.gated.contains("Flaky"));
+
+        // Equal tier, cost, and latest_delay -> lexicographical name tie-break
+        let tie_members = vec![
+            member("Dead"),
+            member("Flaky"),
+            member("Slow"),
+            member("Normal_B"),
+            member("Normal_A"),
+        ];
+        let d_tie = pick_best_member(&tie_members, &cfg, &[], &st, "Dead", true);
+        assert_eq!(d_tie.selected, "Normal_A");
+
+        // Without Normal, Slow beats lower-cost Flaky
+        let slow_vs_flaky = vec![member("Dead"), member("Flaky"), member("Slow")];
+        let d_slow = pick_best_member(&slow_vs_flaky, &cfg, &[], &st, "Dead", true);
+        assert_eq!(d_slow.selected, "Slow");
+
+        // PrimaryRecover (current outside pool, !cur_down) also uses tier ordering
+        let d_rec = pick_best_member(&slow_vs_flaky, &cfg, &[], &st, "Other", false);
+        assert!(d_rec.switched);
+        assert_eq!(d_rec.selected, "Slow");
+        assert_eq!(d_rec.reason, Some(PickReason::PrimaryRecover));
+    }
+
+    #[tokio::test]
+    async fn failover_probes_healthy_before_flaky_low_cost_without_duplicate_put_or_drain() {
+        let snaps = vec![
+            json!({"connections": [conn_json("A", &["N1", "G"], 100, 100)]}),
+            json!({"connections": [conn_json("A", &["N1", "G"], 100, 100)]}),
+        ];
+        let fc = fake_clash_with_conns(
+            three_node_group("N1"),
+            &[("N1", &[None]), ("N2", &[Some(40)]), ("N3", &[Some(120)])],
+            snaps,
+        );
+        let mut st = GroupState::default();
+        st.push("N1", Some(100));
+        st.push("N2", Some(40));
+        st.push("N3", Some(120));
+        st.backoff.insert(
+            "N1".into(),
+            Backoff {
+                streak: 1,
+                until: None,
+            },
+        );
+
+        let history = SmartHistory::in_memory();
+        let now_sec = now_unix_secs();
+        // N2: flaky (2 isolated failures in the last ~6 minutes -> always in [cur_hour-1, cur_hour]),
+        // 18 ok at 40ms -> lower cost (~230) than N3 (~244).
+        for i in 0..18_i64 {
+            history.record(
+                "http://t/",
+                "N2",
+                "Socks5",
+                Some(40),
+                now_sec - 1600 + i * 70,
+            );
+        }
+        history.record("http://t/", "N2", "Socks5", None, now_sec - 340);
+        history.record("http://t/", "N2", "Socks5", None, now_sec - 270);
+        // N3: healthy Normal node in a completed past hour, 20 ok at 120ms -> higher cost (~244).
+        let past_hour =
+            crate::smart_history::hour_start(crate::smart_history::hour_of(now_sec) - 2);
+        for i in 0..20_i64 {
+            history.record("http://t/", "N3", "Socks5", Some(120), past_hour + i * 70);
+        }
+        history.flush(true, now_sec);
+
+        let (stats, fixed) = (
+            SmartStats::default(),
+            crate::smart_fixed::SmartFixed::in_memory(),
+        );
+        let (_tx, rx) = watch::channel(false);
+        let cfg = default_group("G");
+        run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert!(st.long_stats["N2"].flaky);
+        assert!(!st.long_stats["N3"].flaky);
+        assert!(st.long_stats["N2"].cost < st.long_stats["N3"].cost);
+
+        let reqs = fc.requests();
+        let n3_pos = reqs
+            .iter()
+            .position(|r| r == "GET /proxies/N3/delay")
+            .expect("N3 must be probed");
+        let n2_pos = reqs
+            .iter()
+            .position(|r| r == "GET /proxies/N2/delay")
+            .expect("N2 must be probed");
+        assert!(
+            n3_pos < n2_pos,
+            "healthy Normal candidate N3 must be probed before flaky lower-cost N2: {reqs:?}"
+        );
+        assert_eq!(
+            fc.selected_nodes(),
+            vec!["N3".to_string()],
+            "exactly one PUT selecting N3 with no duplicate PUT: {reqs:?}"
+        );
+        assert_eq!(st.anchor.as_ref().map(|m| m.name.as_str()), Some("N3"));
+        assert!(
+            reqs.contains(&"DELETE /connections/A".to_string()),
+            "{reqs:?}"
+        );
+        assert_eq!(
+            reqs.iter().filter(|r| *r == "GET /connections").count(),
+            2,
+            "only one drain task should run for N1: {reqs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn failover_phase2_refines_temporary_node_in_primary_and_single_sub_without_duplicate_drain()
+     {
+        // Part A: primary_rest fast failover picks N2 (probed first as Normal with 1 recent sample),
+        // N2 becomes Slow after its 2nd 120ms probe (still lower cost than N3 and <= 1.25x N3's 100ms).
+        // Phase 2 must NOT grant N2 is_kept protection, refining to Normal N3 without re-draining.
+        let snaps = vec![
+            json!({"connections": [
+                conn_json("A", &["N1", "G"], 100, 100),
+                conn_json("B", &["N2", "G"], 100, 100)
+            ]}),
+            json!({"connections": [
+                conn_json("A", &["N1", "G"], 100, 100),
+                conn_json("B", &["N2", "G"], 100, 100)
+            ]}),
+        ];
+        let fc = fake_clash_with_conns(
+            three_node_group("N1"),
+            &[("N1", &[None]), ("N2", &[Some(120)]), ("N3", &[Some(100)])],
+            snaps,
+        );
+        let mut st = GroupState::default();
+        st.push("N1", Some(100));
+        st.push("N2", Some(120));
+        st.push("N3", Some(100));
+        st.backoff.insert(
+            "N1".into(),
+            Backoff {
+                streak: 1,
+                until: None,
+            },
+        );
+
+        let history = SmartHistory::in_memory();
+        let now_sec = now_unix_secs();
+        let past_hour =
+            crate::smart_history::hour_start(crate::smart_history::hour_of(now_sec) - 2);
+        for i in 0..20_i64 {
+            let ts = past_hour + i * 70;
+            history.record("http://t/", "N2", "Socks5", Some(50), ts);
+            history.record("http://t/", "N3", "Socks5", Some(100), ts);
+        }
+        history.flush(true, now_sec);
+
+        let (stats, fixed) = (
+            SmartStats::default(),
+            crate::smart_fixed::SmartFixed::in_memory(),
+        );
+        let (_tx, rx) = watch::channel(false);
+        let cfg = default_group("G");
+        run_group_pass(
+            &fc.sock,
+            &cfg,
+            "http://t/",
+            &[],
+            &mut st,
+            &stats,
+            &fixed,
+            &history,
+            &rx,
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let reqs = fc.requests();
+        assert_eq!(
+            fc.selected_nodes(),
+            vec!["N2".to_string(), "N3".to_string()],
+            "fast failover to N2 then Phase 2 refinement to Normal N3: {reqs:?}"
+        );
+        assert_eq!(st.anchor.as_ref().map(|m| m.name.as_str()), Some("N3"));
+        assert!(
+            reqs.contains(&"DELETE /connections/A".to_string()),
+            "{reqs:?}"
+        );
+        assert!(
+            !reqs.contains(&"DELETE /connections/B".to_string()),
+            "Phase 2 refinement must not drain connections on temporary live node N2: {reqs:?}"
+        );
+        assert_eq!(
+            reqs.iter().filter(|r| *r == "GET /connections").count(),
+            2,
+            "only one drain task for N1 should run: {reqs:?}"
+        );
+
+        // Part B: SingleSub other_rest temporary fallback node also loses is_kept protection in Phase 2.
+        let px_sub = json!({"proxies": {
+            "G": {"type": "Selector", "now": "Main_Dead", "all": ["Main_Dead", "Other_Temp", "Other_Better", SMART_HIDE_NODE]},
+            "Main_Dead": {"type": "Socks5"},
+            "Other_Temp": {"type": "Socks5"},
+            "Other_Better": {"type": "Socks5"}
+        }});
+        let sub_snaps = vec![
+            json!({"connections": [
+                conn_json("A", &["Main_Dead", "G"], 100, 100),
+                conn_json("B", &["Other_Temp", "G"], 100, 100)
+            ]}),
+            json!({"connections": [
+                conn_json("A", &["Main_Dead", "G"], 100, 100),
+                conn_json("B", &["Other_Temp", "G"], 100, 100)
+            ]}),
+        ];
+        let fc_sub = fake_clash_with_conns(
+            px_sub,
+            &[
+                ("Main_Dead", &[None]),
+                ("Other_Temp", &[Some(120)]),
+                ("Other_Better", &[Some(100)]),
+            ],
+            sub_snaps,
+        );
+        let mut st_sub = GroupState::default();
+        st_sub.push("Main_Dead", Some(100));
+        st_sub.push("Other_Temp", Some(120));
+        st_sub.push("Other_Better", Some(100));
+        st_sub.backoff.insert(
+            "Main_Dead".into(),
+            Backoff {
+                streak: 1,
+                until: None,
+            },
+        );
+        let history_sub = SmartHistory::in_memory();
+        for i in 0..20_i64 {
+            let ts = past_hour + i * 70;
+            history_sub.record("http://t/", "Other_Temp", "Socks5", Some(50), ts);
+            history_sub.record("http://t/", "Other_Better", "Socks5", Some(100), ts);
+        }
+        history_sub.flush(true, now_sec);
+
+        let mut cfg_sub = SmartGroup::new("G", "http://t/");
+        cfg_sub.scope = SmartScope::SingleSub;
+        cfg_sub.scope_sub = "Main".into();
+        cfg_sub.fallback_other = true;
+        let subs = vec!["Main".into(), "Other".into()];
+        run_group_pass(
+            &fc_sub.sock,
+            &cfg_sub,
+            "http://t/",
+            &subs,
+            &mut st_sub,
+            &SmartStats::default(),
+            &crate::smart_fixed::SmartFixed::in_memory(),
+            &history_sub,
+            &rx,
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let sub_reqs = fc_sub.requests();
+        assert_eq!(
+            fc_sub.selected_nodes(),
+            vec!["Other_Temp".to_string(), "Other_Better".to_string()],
+            "SingleSub fallback should fast-failover to Other_Temp then refine to Normal Other_Better: {sub_reqs:?}"
+        );
+        assert_eq!(
+            st_sub.anchor.as_ref().map(|m| m.name.as_str()),
+            Some("Other_Better")
+        );
+        assert!(
+            sub_reqs.contains(&"DELETE /connections/A".to_string()),
+            "{sub_reqs:?}"
+        );
+        assert!(
+            !sub_reqs.contains(&"DELETE /connections/B".to_string()),
+            "{sub_reqs:?}"
+        );
+        assert_eq!(
+            sub_reqs.iter().filter(|r| *r == "GET /connections").count(),
+            2,
+            "{sub_reqs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_group_pass_switches_on_better_tier_when_unlocked_and_holds_when_locked() {
+        for locked_n1 in [false, true] {
+            let fc = fake_clash(
+                three_node_group("N1"),
+                &[("N1", &[Some(140)]), ("N2", &[Some(100)]), ("N3", &[None])],
+            );
+            let mut st = GroupState::default();
+            st.push("N1", Some(140));
+            st.push("N2", Some(100));
+            st.push("N3", Some(100));
+
+            // Seed all baseline samples into a single completed natural hour (cur_hour - 2)
+            // and flush into compacted HourBuckets so the baseline never straddles an hour boundary
+            // or conflicts with live samples recorded at now_unix_secs() during run_group_pass.
+            let history = SmartHistory::in_memory();
+            let now_sec = now_unix_secs();
+            let past_hour_start =
+                crate::smart_history::hour_start(crate::smart_history::hour_of(now_sec) - 2);
+            for i in 0..20_i64 {
+                let ts = past_hour_start + i * 70;
+                history.record("http://t/", "N1", "Socks5", Some(50), ts);
+                history.record("http://t/", "N2", "Socks5", Some(100), ts);
+            }
+            history.flush(true, now_sec);
+
+            let stats = SmartStats::default();
+            let fixed = crate::smart_fixed::SmartFixed::in_memory();
+            if locked_n1 {
+                fixed.set("G", "N1");
+            }
+            let (_tx, rx) = watch::channel(false);
+            let cfg = default_group("G");
+            run_group_pass(
+                &fc.sock,
+                &cfg,
+                "http://t/",
+                &[],
+                &mut st,
+                &stats,
+                &fixed,
+                &history,
+                &rx,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                st.long_stats.get("N1").map(|s| (s.median, s.swing)),
+                Some((50, Some(0)))
+            );
+            assert_eq!(
+                st.long_stats.get("N2").map(|s| (s.median, s.swing)),
+                Some((100, Some(0)))
+            );
+            let reqs = fc.requests();
+            assert!(
+                reqs.contains(&"GET /proxies/N1/delay".to_string()),
+                "{reqs:?}"
+            );
+            assert!(
+                reqs.contains(&"GET /proxies/N2/delay".to_string()),
+                "{reqs:?}"
+            );
+            let switched = reqs.contains(&"PUT /proxies/G".to_string());
+            assert_eq!(switched, !locked_n1, "locked_n1={locked_n1}, reqs={reqs:?}");
+            assert_eq!(
+                fc.selected_nodes(),
+                if locked_n1 {
+                    Vec::<String>::new()
+                } else {
+                    vec!["N2".to_string()]
+                }
+            );
+            assert_eq!(
+                st.anchor.as_ref().map(|m| m.name.as_str()),
+                Some(if locked_n1 { "N1" } else { "N2" })
+            );
+        }
     }
 }

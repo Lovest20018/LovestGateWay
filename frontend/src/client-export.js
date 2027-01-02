@@ -1372,6 +1372,7 @@ export function clientExportCard({request, currentSources = () => [], onDirtyCha
   refreshTsScript();
   const tsSteps = el('ol', {class: 'export-steps'}, [
     el('li', {text: '客户端安装 Bettbox Standard 版，导入上方只读订阅链接（订阅中不含 Tailscale 私钥）。'}),
+    el('li', {text: '下发配置中的 url-test 策略组默认自带标准测速地址（url）并保持标准 Mihomo 格式、不含网关私有字段；在 Bettbox v1.20.7+ 中开启智能选点 / 节点健康度即可自动接管这些 url-test 组，无需额外覆写。'}),
     el('li', {text: '在 Bettbox「覆写 → 覆写脚本」中新建全局覆写并粘贴下方脚本，按注释替换为自己的 Tailscale Key（下方参数仅在浏览器本地生成脚本，不上传也不保存到网关）。'}),
     el('li', {text: 'Windows 与 Android 均开启 TUN；安卓如需连接车机互联（如三星车联 / CarLife+ / Carlink），建议在「访问控制 → 排除模式」排除对应应用，并按下方自动算出的精准网段替换「绕过局域网」，最后用 WebDAV 备份即可双端一键恢复。'}),
   ]);
@@ -1437,7 +1438,7 @@ export function clientExportCard({request, currentSources = () => [], onDirtyCha
       el('strong', {text: '一键测速模式与图标设置'}),
       actions(undoMode, applyModeOnlyBtn),
     ]),
-    el('p', {class: 'export-hint', text: '批量应用会覆盖各地区及子组的单独设置。地区故障转移间隔最多 120 秒。业务组模式、规则和 DNS 保持原样。'}),
+    el('p', {class: 'export-hint', text: '批量应用会覆盖各地区及子组的单独设置。地区故障转移间隔最多 120 秒。url-test 组默认附带标准测速地址，兼容 Mihomo 与 Bettbox v1.20.7+ 节点健康度接管；业务组模式、规则和 DNS 保持原样。'}),
     el('div', {class: 'export-grid'}, [
       field('地区组模式', regionMode),
       field('单订阅子组模式', subMode),

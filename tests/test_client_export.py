@@ -403,3 +403,92 @@ def test_duplicate_node_names_and_listen_7874(layout):
     with pytest.raises(ManagementError, match='INVALID_REQUEST'):
         export.preset(layout, {'unknown_key': True})
 
+
+def test_url_test_groups_are_standard_mihomo_without_gateway_private_fields(layout):
+    private_keys = {
+        'smart', 'smart_sensitivity', 'smart_scope', 'smart_sub', 'smart_fallback_other',
+        'source_filter', 'follow_sources', 'optional', 'max_failed_times',
+    }
+    for opts in (None, {'region_mode': 'url-test', 'sub_mode': 'url-test', 'interval': 240, 'tolerance': 40}):
+        cfg = dict(export.preset(layout, opts), enabled=True)
+        doc, _ = export.render(layout, cfg)
+        assert all(p['name'] != 'smartspeedtest@hide' for p in doc['proxies'])
+        url_tests = [g for g in doc['proxy-groups'] if g['type'] == 'url-test']
+        assert url_tests
+        for group in doc['proxy-groups']:
+            assert private_keys.isdisjoint(group.keys())
+            assert 'smartspeedtest@hide' not in group['proxies']
+        for group in url_tests:
+            assert group.get('url', '').startswith(('https://', 'http://'))
+            assert isinstance(group.get('interval'), int) and group['interval'] >= 30
+            assert isinstance(group.get('tolerance'), int) and group['tolerance'] >= 0
+
+
+def test_advanced_json_strips_smart_private_keys_fills_url_test_url_and_keeps_draft(layout):
+    cfg = enabled(layout)
+    cfg['proxy_groups'] = [
+        {
+            'name': '节点选择',
+            'type': 'select',
+            'smart': False,
+            'proxies': ['手动自动', '显式测速', '兜底组', 'DIRECT'],
+        },
+        {
+            'name': '手动自动',
+            'type': 'url-test',
+            'interval': 180,
+            'tolerance': 40,
+            'smart': True,
+            'smart_sensitivity': 'active',
+            'smart_scope': 'per_sub',
+            'smart_sub': 'alpha',
+            'smart_fallback_other': False,
+            'smart_custom': 'ignored',
+            'expected-status': '204',
+            'disable-udp': False,
+            'interface-name': 'eth0',
+            'source_filter': {'sources': ['alpha']},
+        },
+        {
+            'name': '显式测速',
+            'type': 'url-test',
+            'url': 'https://cp.cloudflare.com/generate_204',
+            'interval': 240,
+            'tolerance': 30,
+            'smart': True,
+            'smart_sensitivity': 'lazy',
+            'expected-status': '200/204',
+            'source_filter': {'sources': ['self']},
+        },
+        {
+            'name': '兜底组',
+            'type': 'fallback',
+            'interval': 120,
+            'smart_scope': 'global',
+            'expected-status': '204',
+            'source_filter': {'sources': ['alpha']},
+        },
+    ]
+    cfg['rules'] = ['MATCH,节点选择']
+    draft_before = json.loads(json.dumps(cfg))
+
+    with patch('client_export.subprocess.run', side_effect=AssertionError):
+        export.save_config(layout, cfg)
+
+    # Original in-memory draft and saved draft on disk remain untouched.
+    assert cfg == draft_before
+    assert export.load_config(layout) == draft_before
+
+    doc = yaml.safe_load(layout.path(export.LATEST).read_bytes())
+    groups = {g['name']: g for g in doc['proxy-groups']}
+    for group in groups.values():
+        assert all(k != 'smart' and not k.startswith('smart_') for k in group)
+    assert groups['手动自动']['url'] == export.DEFAULT_PROBE_URL
+    assert groups['手动自动']['expected-status'] == '204'
+    assert groups['手动自动']['disable-udp'] is False
+    assert groups['手动自动']['interface-name'] == 'eth0'
+    assert groups['显式测速']['url'] == 'https://cp.cloudflare.com/generate_204'
+    assert groups['显式测速']['expected-status'] == '200/204'
+    assert groups['兜底组']['expected-status'] == '204'
+    assert 'url' not in groups['节点选择']
+

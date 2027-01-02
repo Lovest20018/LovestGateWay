@@ -14,8 +14,8 @@ LovestGateWay 以 GPL-3.0-only 发布，完整许可文本见 [LICENSE](LICENSE)
 
 - 项目：[Bettbox](https://github.com/appshubcc/Bettbox)、[bett-rules](https://github.com/appshubcc/bett-rules)
 - 许可证：GPL-3.0
-- 用途：服务库的服务和集合元数据改编自 Bettbox 的 `routing.json`。规则库索引引用 Bett-rules 和 MetaCubeX 的 Geo 数据。Smart 选点的统计设计思路也参考 Bettbox。
-- 说明：LovestGateWay 的 Smart 调度器是 Rust 独立实现。服务库生成器排除了 Bettbox 的脚本、图标和运行配置。对应版本、提交和文件树记录在 [`frontend/src/routing-data.js`](frontend/src/routing-data.js)。
+- 用途：服务库的服务和集合元数据改编自 Bettbox 的 `routing.json`。规则库索引引用 Bett-rules 和 MetaCubeX 的 Geo 数据。Smart 选点的统计评分、门控与节点健康分级设计思路也参考 Bettbox（含 [v1.20.7 `core/smart_pick.go`](https://github.com/appshubcc/Bettbox/blob/v1.20.7/core/smart_pick.go)）。
+- 说明：LovestGateWay 的 Smart 调度器是 Rust 独立实现，并保留与扩展了自身灵敏度容差、故障秒切、节点锁定及多订阅分范围/兜底能力。服务库生成器排除了 Bettbox 的脚本、图标和运行配置。对应版本、提交和文件树记录在 [`frontend/src/routing-data.js`](frontend/src/routing-data.js)。
 - 致谢：[Bettbox contributors](https://github.com/appshubcc/Bettbox/graphs/contributors)。
 
 ## Mihomo 与 MetaCubeX 规则数据

@@ -12,7 +12,7 @@
 
 ![LovestGateWay 实时概览](docs/images/overview.png)
 
-[v1.0.1](docs/releases/1.0.1.md) 支持静态订阅和手动上传 YAML。通过[客户端订阅管理](docs/debian-web-settings.md#客户端订阅管理)，还可以为手机和电脑配置独立的分流规则，复用网关已缓存的节点。
+[v1.0.2](docs/releases/1.0.2.md) 改进了[智能测速](docs/debian-web-settings.md#智能测速与订阅范围)，优先避开持续变慢或近期频繁失败的节点。[客户端订阅管理](docs/debian-web-settings.md#客户端订阅管理) 会为缺少测速地址的 `url-test` 组补齐默认地址。
 
 ## 如何接入
 

@@ -41,12 +41,12 @@ curl -fsSL https://raw.githubusercontent.com/Lovest20018/LovestGateWay/main/inst
 
 ## 离线安装或指定版本
 
-从 [Releases](https://github.com/Lovest20018/LovestGateWay/releases) 下载安装包及同名 `.sha256`，传到目标机器。示例使用 `1.0.1`。
+从 [Releases](https://github.com/Lovest20018/LovestGateWay/releases) 下载安装包及同名 `.sha256`，传到目标机器。示例使用 `1.0.2`。
 
 ```sh
-sha256sum -c lovestgateway-1.0.1-debian-amd64.tar.gz.sha256
-tar -xzf lovestgateway-1.0.1-debian-amd64.tar.gz
-cd lovestgateway-1.0.1-debian-amd64
+sha256sum -c lovestgateway-1.0.2-debian-amd64.tar.gz.sha256
+tar -xzf lovestgateway-1.0.2-debian-amd64.tar.gz
+cd lovestgateway-1.0.2-debian-amd64
 sudo sh install.sh
 ```
 

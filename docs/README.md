@@ -2,7 +2,7 @@
 
 首次使用从安装指南开始，日常设置通过 Web 完成。主线文档包含正式版之后的改动，已发布功能请对照相应版本的发布说明。
 
-版本 [v1.0.1](releases/1.0.1.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
+版本 [v1.0.2](releases/1.0.2.md) · [更新记录](../CHANGELOG.md) · [正式安装包](https://github.com/Lovest20018/LovestGateWay/releases/latest)
 
 | 需求 | 文档 |
 | --- | --- |

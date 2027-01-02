@@ -23,6 +23,7 @@ LATEST = DIRECTORY + '/latest.yaml'
 STATUS = DIRECTORY + '/status.json'
 LIMIT = 8 * 1024 * 1024
 EXCLUDE = '(?i)剩余流量|到期|官网|Traffic|Expire|Reset'
+DEFAULT_PROBE_URL = 'https://www.gstatic.com/generate_204'
 REGIONS = [('香港', '(?i)香港|港澳|HK|Hong Kong|🇭🇰'),
            ('美国', '(?i)美国|美國|美|US|USA|United States|Seattle|San Jose|Los Angeles|LAX|🇺🇸'),
            ('日本', '(?i)日本|JP|Japan|🇯🇵'),
@@ -62,7 +63,7 @@ def default_preset(sub_names, *, region_mode='fallback', sub_mode='url-test',
                            if include_icons and g['name'] in GROUP_ICONS else g)
     groups = [with_icon({'name': main, 'type': 'select', 'proxies': [*regions, all_nodes, 'DIRECT']})]
     region_interval = min(interval, 120) if region_mode == 'fallback' else interval
-    probe = {'url': 'https://www.gstatic.com/generate_204', 'lazy': True}
+    probe = {'url': DEFAULT_PROBE_URL, 'lazy': True}
     for region, pattern in REGIONS:
         children = []
         for name in names:
@@ -360,6 +361,8 @@ def expand_groups(templates, nodes):
         match = group.pop('source_filter', None)
         if group.pop('optional', match is not None):
             optional.add(group['name'])
+        for key in [k for k in group if isinstance(k, str) and (k == 'smart' or k.startswith('smart_'))]:
+            group.pop(key, None)
         members = group.setdefault('proxies', [])
         if match is not None:
             include, exclude = regex(match.get('include_regex', '')), regex(match.get('exclude_regex', ''))
@@ -378,6 +381,9 @@ def expand_groups(templates, nodes):
                 group.pop(key, None)
         elif group.get('type') == 'fallback':
             group.pop('tolerance', None)
+        elif group.get('type') == 'url-test':
+            if not group.get('url'):
+                group['url'] = DEFAULT_PROBE_URL
         if not group.get('icon'):
             group.pop('icon', None)
         result.append(group)
